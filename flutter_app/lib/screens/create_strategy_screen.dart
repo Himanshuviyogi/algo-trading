@@ -491,6 +491,18 @@ class _CSS extends State<CreateStrategyScreen> {
   bool   _trailSl         = false;
   bool   _paperTrade      = false;
 
+  // ── SL / Target mode: '% of entry' or '₹ amount' ─────────────────────────
+  String _slMode  = '%';   // '%' | '₹'
+  String _tgtMode = '%';   // '%' | '₹'
+
+  // ── Square-off behaviour (uTrade: Partial vs Complete) ────────────────────
+  // 'complete' → any leg hitting SL/Target closes ALL legs
+  // 'partial'  → only the triggered leg closes; others keep running
+  String _sqOffBehaviour = 'complete';
+
+  // ── Move SL to Cost (breakeven stop) ─────────────────────────────────────
+  bool   _moveSLtoCost   = false;
+
   // ── Trading schedule (uTrade: start time / end time / trading days) ────────
   String _startTime   = '09:20 AM';
   String _endTime     = '03:00 PM';
@@ -705,6 +717,10 @@ class _CSS extends State<CreateStrategyScreen> {
       _trailSl    = d['trailing_sl']   as bool?   ?? _trailSl;
       _paperTrade = d['paper_trade']   as bool?   ?? _paperTrade;
       _timeExit   = d['time_exit']     as String? ?? _timeExit;
+      _slMode         = d['sl_mode']          as String? ?? _slMode;
+      _tgtMode        = d['tgt_mode']         as String? ?? _tgtMode;
+      _sqOffBehaviour = d['sqoff_behaviour']  as String? ?? _sqOffBehaviour;
+      _moveSLtoCost   = d['move_sl_to_cost']  as bool?   ?? _moveSLtoCost;
 
       // Trading schedule
       _startTime = d['start_time'] as String? ?? _startTime;
@@ -965,6 +981,10 @@ class _CSS extends State<CreateStrategyScreen> {
       'locked_profit_min': double.tryParse(_lockedProfitCtrl.text.trim()),
       'paper_trade':      _paperTrade,
       'time_exit':        _timeExit,
+      'sl_mode':          _slMode,
+      'tgt_mode':         _tgtMode,
+      'sqoff_behaviour':  _sqOffBehaviour,
+      'move_sl_to_cost':  _moveSLtoCost,
       'start_time':       _startTime,
       'end_time':         _endTime,
       'trading_days':     _tradingDays.toList(),
@@ -1444,8 +1464,8 @@ class _CSS extends State<CreateStrategyScreen> {
     final lotSize = _kLotSizes[_underlying] ?? 65.0;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      // Legs tab bar: Legs | Payoff
-      _SegBar(options: const ['Strategy Legs', 'Payoff'], sel: _legsTab, onChanged: (v) => setState(() => _legsTab = v)),
+      // Legs tab bar: Legs | Full Payoff
+      _SegBar(options: const ['Strategy Legs', 'Full Payoff'], sel: _legsTab, onChanged: (v) => setState(() => _legsTab = v)),
       const SizedBox(height: 14),
       if (_legsTab == 'Strategy Legs') ...[
         ...List.generate(_legs.length, (i) => _LegCard(
@@ -1475,8 +1495,12 @@ class _CSS extends State<CreateStrategyScreen> {
         _PositionSizingInputs(mode: _posSizing, lotsCtrl: _lotsCtrl, capitalCtrl: _capitalCtrl, pctCapCtrl: _pctCapCtrl, lotSize: _kLotSizes[_underlying] ?? 65, underlying: _underlying),
         const SizedBox(height: 14),
         _MarginEstimate(legs: _legs, underlying: _underlying, lots: int.tryParse(_lotsCtrl.text) ?? 1, lotSize: lotSize, spotPrice: spot),
+
+        // ── Always-visible live payoff mini chart ───────────────────────────
+        const SizedBox(height: 16),
+        _InlinePayoff(legs: _legs, spotPrice: spot, lotSize: lotSize, onExpand: () => setState(() => _legsTab = 'Full Payoff')),
       ],
-      if (_legsTab == 'Payoff') _payoffContent(),
+      if (_legsTab == 'Full Payoff') _payoffContent(),
     ]);
   }
 
@@ -1553,154 +1577,255 @@ class _CSS extends State<CreateStrategyScreen> {
   // ════════════════════════════════════════════════════════════════════════════
   // SECTION 4 — RISK & EXIT
   // ════════════════════════════════════════════════════════════════════════════
-  Widget _riskContent() => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-    // SL + Target — quick-pick chips with custom fallback
-    _QuickChipField(
-      ctrl:    _slCtrl,
-      label:   'Stop Loss %',
-      hint:    'e.g. 50',
-      presets: const ['25', '50', '75', '100'],
-      suffix:  '%',
-    ),
-    const SizedBox(height: 14),
-    _QuickChipField(
-      ctrl:    _tgtCtrl,
-      label:   'Target %',
-      hint:    'e.g. 100',
-      presets: const ['50', '100', '150', '200'],
-      suffix:  '%',
-    ),
-    const SizedBox(height: 12),
-    Row(children: [
-      Expanded(child: _NumField(ctrl: _maxLossCtrl, label: 'Max Loss ₹', hint: 'e.g. 5000', prefix: '₹')),
-      const SizedBox(width: 12),
-      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Trailing SL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _K.t3)),
-        const SizedBox(height: 4),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: _K.divider)),
-          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            const Text('Enabled', style: TextStyle(fontSize: 12, color: _K.t2)),
-            SizedBox(height: 20, child: Switch.adaptive(value: _trailSl, onChanged: (v) => setState(() => _trailSl = v), activeColor: _K.primary)),
-          ]),
-        ),
-      ])),
-    ]),
-    const SizedBox(height: 16),
-    Divider(color: _K.divider),
-    const SizedBox(height: 12),
-    // Locked profit
-    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-      const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Locked Profit', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t1)),
-        SizedBox(height: 2),
-        Text('Lock a floor once a profit threshold is hit', style: TextStyle(fontSize: 11, color: _K.t3)),
-      ]),
-      Switch(
-        value: _lockedProfitCtrl.text.isNotEmpty || _lockAtCtrl.text.isNotEmpty,
-        onChanged: (v) => setState(() { if (!v) { _lockedProfitCtrl.clear(); _lockAtCtrl.clear(); } }),
-        activeColor: _K.profit,
+  Widget _riskContent() {
+    // Live ₹ equivalents — computed from entry price × pct
+    final sym        = _stratType == _StratType.options ? _underlying : _stockSymbol;
+    final entryPrice = widget.prefillPrice ?? _liveSpot(sym);
+
+    double? _slEquiv() {
+      final v = double.tryParse(_slCtrl.text.trim());
+      if (v == null || v <= 0) return null;
+      if (_slMode == '%' && entryPrice > 0) return entryPrice * v / 100;
+      return null; // already ₹
+    }
+    double? _tgtEquiv() {
+      final v = double.tryParse(_tgtCtrl.text.trim());
+      if (v == null || v <= 0) return null;
+      if (_tgtMode == '%' && entryPrice > 0) return entryPrice * v / 100;
+      return null;
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+
+      // ── SL ────────────────────────────────────────────────────────────────
+      _RiskModeField(
+        label:     'Stop Loss',
+        ctrl:      _slCtrl,
+        mode:      _slMode,
+        onMode:    (m) => setState(() { _slMode = m; _slCtrl.clear(); }),
+        presetsPct: const ['25', '50', '75', '100'],
+        presetsRs:  const ['500', '1000', '2000', '5000'],
+        equiv:     _slMode == '%' ? _slEquiv() : null,
+        equivLabel: _slMode == '%' ? '≈ ₹ loss at current price' : null,
+        isLoss:    true,
       ),
-    ]),
-    if (_lockedProfitCtrl.text.isNotEmpty || _lockAtCtrl.text.isNotEmpty) ...[
+
+      const SizedBox(height: 14),
+
+      // ── Target ────────────────────────────────────────────────────────────
+      _RiskModeField(
+        label:     'Target Profit',
+        ctrl:      _tgtCtrl,
+        mode:      _tgtMode,
+        onMode:    (m) => setState(() { _tgtMode = m; _tgtCtrl.clear(); }),
+        presetsPct: const ['50', '100', '150', '200'],
+        presetsRs:  const ['1000', '2000', '5000', '10000'],
+        equiv:     _tgtMode == '%' ? _tgtEquiv() : null,
+        equivLabel: _tgtMode == '%' ? '≈ ₹ gain at current price' : null,
+        isLoss:    false,
+      ),
+
+      const SizedBox(height: 14),
+
+      // ── Max Loss + Trailing SL ────────────────────────────────────────────
+      Row(children: [
+        Expanded(child: _NumField(ctrl: _maxLossCtrl, label: 'Max Loss ₹', hint: 'e.g. 5000', prefix: '₹')),
+        const SizedBox(width: 12),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Trailing SL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _K.t3)),
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: _K.divider)),
+            child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              const Text('Enabled', style: TextStyle(fontSize: 12, color: _K.t2)),
+              SizedBox(height: 20, child: Switch.adaptive(value: _trailSl, onChanged: (v) => setState(() => _trailSl = v), activeColor: _K.primary)),
+            ]),
+          ),
+        ])),
+      ]),
+
+      const SizedBox(height: 16),
+      Divider(color: _K.divider),
+      const SizedBox(height: 14),
+
+      // ── Square-off Behaviour (uTrade feature) ─────────────────────────────
+      const Text('Square-off Behaviour', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t1)),
+      const SizedBox(height: 4),
+      const Text('What happens when one leg hits its SL or Target', style: TextStyle(fontSize: 11, color: _K.t3)),
       const SizedBox(height: 10),
       Row(children: [
-        Expanded(child: _NumField(ctrl: _lockAtCtrl,       label: 'Profit hits ₹',  hint: 'e.g. 6000', prefix: '₹')),
-        const SizedBox(width: 12),
-        Expanded(child: _NumField(ctrl: _lockedProfitCtrl, label: 'Lock minimum ₹', hint: 'e.g. 3000', prefix: '₹')),
+        Expanded(child: _SqOffCard(
+          title:    'Complete',
+          subtitle: 'All legs close when any one is triggered',
+          icon:     Icons.close_fullscreen_rounded,
+          selected: _sqOffBehaviour == 'complete',
+          onTap:    () => setState(() => _sqOffBehaviour = 'complete'),
+        )),
+        const SizedBox(width: 10),
+        Expanded(child: _SqOffCard(
+          title:    'Partial',
+          subtitle: 'Only the triggered leg closes; others run',
+          icon:     Icons.cut_rounded,
+          selected: _sqOffBehaviour == 'partial',
+          onTap:    () => setState(() => _sqOffBehaviour = 'partial'),
+        )),
       ]),
-    ],
-    const SizedBox(height: 16),
-    Divider(color: _K.divider),
-    const SizedBox(height: 12),
-    // Time exit
-    _Label('Square-off Time'),
-    _Drop(
-      value: _timeExit,
-      items: const ['Square off at 3:15 PM', 'Square off at 3:00 PM', 'Square off at 2:30 PM', 'No time-based exit'],
-      onChanged: (v) => setState(() => _timeExit = v!),
-    ),
-    const SizedBox(height: 16),
-    // Trading schedule
-    Row(children: [
-      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Start Time', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _K.t3)),
-        const SizedBox(height: 4),
-        _MiniDrop(value: _startTime, items: const ['09:15 AM', '09:20 AM', '09:30 AM', '10:00 AM', '10:30 AM', '11:00 AM'], onChanged: (v) => setState(() => _startTime = v!)),
-      ])),
-      const SizedBox(width: 12),
-      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('End Time', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _K.t3)),
-        const SizedBox(height: 4),
-        _MiniDrop(value: _endTime, items: const ['01:00 PM', '02:00 PM', '02:30 PM', '03:00 PM', '03:15 PM'], onChanged: (v) => setState(() => _endTime = v!)),
-      ])),
-    ]),
-    const SizedBox(height: 12),
-    const Text('Trading Days', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _K.t3)),
-    const SizedBox(height: 8),
-    Wrap(spacing: 8, runSpacing: 8, children: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((day) {
-      final sel = _tradingDays.contains(day);
-      return GestureDetector(
-        onTap: () => setState(() { if (sel) { if (_tradingDays.length > 1) _tradingDays.remove(day); } else _tradingDays.add(day); }),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          width: 48, height: 36,
-          decoration: BoxDecoration(color: sel ? _K.primary : _K.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: sel ? _K.primary : _K.divider)),
-          child: Center(child: Text(day, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2))),
+
+      const SizedBox(height: 14),
+
+      // ── Move SL to Cost (uTrade feature) ──────────────────────────────────
+      Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: _moveSLtoCost ? _K.profit.withValues(alpha: 0.05) : _K.surfaceAlt,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: _moveSLtoCost ? _K.profit.withValues(alpha: 0.3) : _K.divider),
         ),
-      );
-    }).toList()),
-    const SizedBox(height: 16),
-    Divider(color: _K.divider),
-    const SizedBox(height: 12),
-    // Paper trade
-    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-      const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [Text('🧪 ', style: TextStyle(fontSize: 15)), Text('Paper Trade', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t1))]),
-        SizedBox(height: 2),
-        Text('Simulate without real orders', style: TextStyle(fontSize: 11, color: _K.t3)),
-      ]),
-      Switch(value: _paperTrade, onChanged: (v) => setState(() => _paperTrade = v), activeColor: const Color(0xFFD97706)),
-    ]),
-    const SizedBox(height: 16),
-    Divider(color: _K.divider),
-    const SizedBox(height: 12),
-    // Re-entry
-    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-      const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [Icon(Icons.replay_rounded, color: _K.primary, size: 15), SizedBox(width: 6), Text('Re-entry After Exit', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t1))]),
-        SizedBox(height: 2),
-        Text('Re-enter after SL or target hit', style: TextStyle(fontSize: 11, color: _K.t3)),
-      ]),
-      Switch(value: _reEntry, onChanged: (v) => setState(() => _reEntry = v), activeColor: _K.primary),
-    ]),
-    if (_reEntry) ...[
-      const SizedBox(height: 12),
-      _Chips(options: const ['Time-based', 'Signal-based'], sel: _reEntryMode, onTap: (v) => setState(() => _reEntryMode = v)),
-      if (_reEntryMode == 'Time-based') ...[
-        const SizedBox(height: 10),
-        const Text('Wait before re-entering', style: TextStyle(fontSize: 11, color: _K.t3)),
-        const SizedBox(height: 6),
-        Wrap(spacing: 6, runSpacing: 6, children: ['15', '30', '45', '60', '90'].map((m) {
-          final sel = _reEntryWait == m;
-          return GestureDetector(
-            onTap: () => setState(() => _reEntryWait = m),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-              decoration: BoxDecoration(
-                color: sel ? _K.primary : _K.surfaceAlt,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: sel ? _K.primary : _K.divider),
-              ),
-              child: Text('${m}m', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2)),
+        child: Row(children: [
+          Container(
+            width: 36, height: 36,
+            decoration: BoxDecoration(
+              color: _moveSLtoCost ? _K.profit.withValues(alpha: 0.12) : _K.surface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: _moveSLtoCost ? _K.profit.withValues(alpha: 0.3) : _K.divider),
             ),
-          );
-        }).toList()),
+            child: Icon(Icons.shield_rounded, size: 18, color: _moveSLtoCost ? _K.profit : _K.t3),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Move SL to Cost', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t1)),
+            const SizedBox(height: 2),
+            const Text('Once profit is locked, move stop-loss to entry price (breakeven)', style: TextStyle(fontSize: 11, color: _K.t3, height: 1.4)),
+          ])),
+          const SizedBox(width: 10),
+          Switch.adaptive(value: _moveSLtoCost, onChanged: (v) => setState(() => _moveSLtoCost = v), activeColor: _K.profit),
+        ]),
+      ),
+
+      const SizedBox(height: 16),
+      Divider(color: _K.divider),
+      const SizedBox(height: 12),
+
+      // ── Locked profit ─────────────────────────────────────────────────────
+      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Locked Profit', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t1)),
+          SizedBox(height: 2),
+          Text('Lock a floor once a profit threshold is hit', style: TextStyle(fontSize: 11, color: _K.t3)),
+        ]),
+        Switch(
+          value: _lockedProfitCtrl.text.isNotEmpty || _lockAtCtrl.text.isNotEmpty,
+          onChanged: (v) => setState(() { if (!v) { _lockedProfitCtrl.clear(); _lockAtCtrl.clear(); } }),
+          activeColor: _K.profit,
+        ),
+      ]),
+      if (_lockedProfitCtrl.text.isNotEmpty || _lockAtCtrl.text.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: _NumField(ctrl: _lockAtCtrl,       label: 'Profit hits ₹',  hint: 'e.g. 6000', prefix: '₹')),
+          const SizedBox(width: 12),
+          Expanded(child: _NumField(ctrl: _lockedProfitCtrl, label: 'Lock minimum ₹', hint: 'e.g. 3000', prefix: '₹')),
+        ]),
       ],
-    ],
-  ]);
+
+      const SizedBox(height: 16),
+      Divider(color: _K.divider),
+      const SizedBox(height: 12),
+
+      // ── Time exit ─────────────────────────────────────────────────────────
+      _Label('Square-off Time'),
+      _Drop(
+        value: _timeExit,
+        items: const ['Square off at 3:15 PM', 'Square off at 3:00 PM', 'Square off at 2:30 PM', 'No time-based exit'],
+        onChanged: (v) => setState(() => _timeExit = v!),
+      ),
+      const SizedBox(height: 16),
+
+      // ── Trading schedule ──────────────────────────────────────────────────
+      Row(children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Start Time', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _K.t3)),
+          const SizedBox(height: 4),
+          _MiniDrop(value: _startTime, items: const ['09:15 AM', '09:20 AM', '09:30 AM', '10:00 AM', '10:30 AM', '11:00 AM'], onChanged: (v) => setState(() => _startTime = v!)),
+        ])),
+        const SizedBox(width: 12),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('End Time', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _K.t3)),
+          const SizedBox(height: 4),
+          _MiniDrop(value: _endTime, items: const ['01:00 PM', '02:00 PM', '02:30 PM', '03:00 PM', '03:15 PM'], onChanged: (v) => setState(() => _endTime = v!)),
+        ])),
+      ]),
+      const SizedBox(height: 12),
+      const Text('Trading Days', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _K.t3)),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, children: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((day) {
+        final sel = _tradingDays.contains(day);
+        return GestureDetector(
+          onTap: () => setState(() { if (sel) { if (_tradingDays.length > 1) _tradingDays.remove(day); } else _tradingDays.add(day); }),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: 48, height: 36,
+            decoration: BoxDecoration(color: sel ? _K.primary : _K.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: sel ? _K.primary : _K.divider)),
+            child: Center(child: Text(day, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2))),
+          ),
+        );
+      }).toList()),
+
+      const SizedBox(height: 16),
+      Divider(color: _K.divider),
+      const SizedBox(height: 12),
+
+      // ── Paper trade ───────────────────────────────────────────────────────
+      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [Text('🧪 ', style: TextStyle(fontSize: 15)), Text('Paper Trade', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t1))]),
+          SizedBox(height: 2),
+          Text('Simulate without real orders', style: TextStyle(fontSize: 11, color: _K.t3)),
+        ]),
+        Switch(value: _paperTrade, onChanged: (v) => setState(() => _paperTrade = v), activeColor: const Color(0xFFD97706)),
+      ]),
+
+      const SizedBox(height: 16),
+      Divider(color: _K.divider),
+      const SizedBox(height: 12),
+
+      // ── Re-entry ──────────────────────────────────────────────────────────
+      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [Icon(Icons.replay_rounded, color: _K.primary, size: 15), SizedBox(width: 6), Text('Re-entry After Exit', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t1))]),
+          SizedBox(height: 2),
+          Text('Re-enter after SL or target hit', style: TextStyle(fontSize: 11, color: _K.t3)),
+        ]),
+        Switch(value: _reEntry, onChanged: (v) => setState(() => _reEntry = v), activeColor: _K.primary),
+      ]),
+      if (_reEntry) ...[
+        const SizedBox(height: 12),
+        _Chips(options: const ['Time-based', 'Signal-based'], sel: _reEntryMode, onTap: (v) => setState(() => _reEntryMode = v)),
+        if (_reEntryMode == 'Time-based') ...[
+          const SizedBox(height: 10),
+          const Text('Wait before re-entering', style: TextStyle(fontSize: 11, color: _K.t3)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 6, children: ['15', '30', '45', '60', '90'].map((m) {
+            final sel = _reEntryWait == m;
+            return GestureDetector(
+              onTap: () => setState(() => _reEntryWait = m),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                decoration: BoxDecoration(
+                  color: sel ? _K.primary : _K.surfaceAlt,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: sel ? _K.primary : _K.divider),
+                ),
+                child: Text('${m}m', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2)),
+              ),
+            );
+          }).toList()),
+        ],
+      ],
+    ]);
+  }
 
   // ════════════════════════════════════════════════════════════════════════════
   // SECTION 5 — BACKTEST
@@ -3901,6 +4026,396 @@ class _RChip extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
     decoration: BoxDecoration(color: color.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(20), border: Border.all(color: color.withValues(alpha: 0.2))),
     child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color)),
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// _RiskModeField
+// Dual-mode SL/Target field: % of entry  OR  flat ₹ amount.
+// Two selector cards at the top, then the chip+custom input below.
+// When in % mode, shows a live ₹ equivalent beneath the field.
+// ─────────────────────────────────────────────────────────────────────────────
+class _RiskModeField extends StatefulWidget {
+  const _RiskModeField({
+    required this.label,
+    required this.ctrl,
+    required this.mode,
+    required this.onMode,
+    required this.presetsPct,
+    required this.presetsRs,
+    this.equiv,
+    this.equivLabel,
+    this.isLoss = true,
+  });
+  final String label;
+  final TextEditingController ctrl;
+  final String mode;                   // '%' | '₹'
+  final ValueChanged<String> onMode;
+  final List<String> presetsPct;
+  final List<String> presetsRs;
+  final double? equiv;                 // live ₹ equivalent when mode == '%'
+  final String? equivLabel;
+  final bool isLoss;
+
+  @override
+  State<_RiskModeField> createState() => _RiskModeFieldState();
+}
+
+class _RiskModeFieldState extends State<_RiskModeField> {
+  bool _showCustom = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.ctrl.addListener(_rebuild);
+    _showCustom = widget.ctrl.text.trim().isNotEmpty &&
+        !_currentPresets().contains(widget.ctrl.text.trim());
+  }
+
+  @override
+  void dispose() {
+    widget.ctrl.removeListener(_rebuild);
+    super.dispose();
+  }
+
+  void _rebuild() { if (mounted) setState(() {}); }
+
+  List<String> _currentPresets() =>
+      widget.mode == '%' ? widget.presetsPct : widget.presetsRs;
+
+  String _activeSuffix() => widget.mode == '%' ? '%' : '₹';
+
+  @override
+  Widget build(BuildContext context) {
+    final presets    = _currentPresets();
+    final currentVal = widget.ctrl.text.trim();
+    final isPreset   = presets.contains(currentVal);
+    final color      = widget.isLoss ? _K.loss : _K.profit;
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      // Label
+      Text(widget.label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t1)),
+      const SizedBox(height: 8),
+
+      // ── Mode selector cards ──────────────────────────────────────────────
+      Row(children: [
+        Expanded(child: _ModeCard(
+          label:    '% of Entry',
+          sublabel: 'e.g. SL at 50%',
+          selected: widget.mode == '%',
+          color:    color,
+          onTap:    () { widget.onMode('%'); setState(() { _showCustom = false; }); },
+        )),
+        const SizedBox(width: 10),
+        Expanded(child: _ModeCard(
+          label:    '₹ Amount',
+          sublabel: 'e.g. SL at ₹2,000',
+          selected: widget.mode == '₹',
+          color:    color,
+          onTap:    () { widget.onMode('₹'); setState(() { _showCustom = false; }); },
+        )),
+      ]),
+      const SizedBox(height: 10),
+
+      // ── Preset chips ──────────────────────────────────────────────────────
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        ...presets.map((p) {
+          final sel = isPreset && currentVal == p && !_showCustom;
+          return GestureDetector(
+            onTap: () => setState(() { widget.ctrl.text = p; _showCustom = false; }),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              decoration: BoxDecoration(
+                color: sel ? color : _K.surfaceAlt,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: sel ? color : _K.divider),
+              ),
+              child: Text(
+                '${widget.mode == '₹' ? '₹' : ''}$p${widget.mode == '%' ? '%' : ''}',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2),
+              ),
+            ),
+          );
+        }),
+        // Custom chip
+        GestureDetector(
+          onTap: () => setState(() {
+            _showCustom = true;
+            if (isPreset) widget.ctrl.clear();
+          }),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            decoration: BoxDecoration(
+              color: _showCustom ? color.withValues(alpha: 0.08) : _K.surfaceAlt,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: _showCustom ? color.withValues(alpha: 0.5) : _K.divider),
+            ),
+            child: Text('✏️ Custom', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _showCustom ? color : _K.t2)),
+          ),
+        ),
+      ]),
+
+      // ── Custom input ──────────────────────────────────────────────────────
+      if (_showCustom) ...[
+        const SizedBox(height: 8),
+        Container(
+          decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: color.withValues(alpha: 0.4))),
+          child: TextField(
+            controller: widget.ctrl,
+            autofocus: true,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t1),
+            decoration: InputDecoration(
+              hintText: widget.mode == '%' ? 'e.g. 75' : 'e.g. 3500',
+              hintStyle: const TextStyle(fontSize: 12, color: _K.t3),
+              suffixText: _activeSuffix(),
+              suffixStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: color),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              border: InputBorder.none,
+            ),
+          ),
+        ),
+      ],
+
+      // ── Live ₹ equivalent ─────────────────────────────────────────────────
+      if (widget.equiv != null && widget.equiv! > 0) ...[
+        const SizedBox(height: 6),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: color.withValues(alpha: 0.2)),
+          ),
+          child: Row(children: [
+            Icon(Icons.info_outline_rounded, size: 12, color: color),
+            const SizedBox(width: 6),
+            Text(
+              '${widget.equivLabel ?? ''}: ₹${widget.equiv!.toStringAsFixed(0)}',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color),
+            ),
+          ]),
+        ),
+      ],
+    ]);
+  }
+}
+
+class _ModeCard extends StatelessWidget {
+  const _ModeCard({required this.label, required this.sublabel, required this.selected, required this.color, required this.onTap});
+  final String label, sublabel; final bool selected; final Color color; final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onTap: onTap,
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 150),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: selected ? color.withValues(alpha: 0.08) : _K.surfaceAlt,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: selected ? color : _K.divider, width: selected ? 1.5 : 1),
+      ),
+      child: Row(children: [
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          width: 16, height: 16,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: selected ? color : Colors.transparent,
+            border: Border.all(color: selected ? color : _K.t4, width: 1.5),
+          ),
+          child: selected ? const Icon(Icons.check_rounded, size: 10, color: Colors.white) : null,
+        ),
+        const SizedBox(width: 8),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: selected ? color : _K.t1)),
+          Text(sublabel, style: const TextStyle(fontSize: 10, color: _K.t3)),
+        ])),
+      ]),
+    ),
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// _SqOffCard — Square-off behaviour selector card (Partial / Complete)
+// ─────────────────────────────────────────────────────────────────────────────
+class _SqOffCard extends StatelessWidget {
+  const _SqOffCard({required this.title, required this.subtitle, required this.icon, required this.selected, required this.onTap});
+  final String title, subtitle; final IconData icon; final bool selected; final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    onTap: onTap,
+    child: AnimatedContainer(
+      duration: const Duration(milliseconds: 150),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: selected ? _K.primaryBg : _K.surfaceAlt,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: selected ? _K.primary : _K.divider, width: selected ? 1.5 : 1),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            width: 30, height: 30,
+            decoration: BoxDecoration(
+              color: selected ? _K.primary : _K.surface,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: selected ? _K.primary : _K.divider),
+            ),
+            child: Icon(icon, size: 15, color: selected ? Colors.white : _K.t3),
+          ),
+          const Spacer(),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            width: 16, height: 16,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: selected ? _K.primary : Colors.transparent,
+              border: Border.all(color: selected ? _K.primary : _K.t4, width: 1.5),
+            ),
+            child: selected ? const Icon(Icons.check_rounded, size: 10, color: Colors.white) : null,
+          ),
+        ]),
+        const SizedBox(height: 8),
+        Text(title, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: selected ? _K.primary : _K.t1)),
+        const SizedBox(height: 3),
+        Text(subtitle, style: const TextStyle(fontSize: 10, color: _K.t3, height: 1.4)),
+      ]),
+    ),
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// _InlinePayoff
+// Always-visible mini payoff chart shown below legs on the Strategy Legs tab.
+// Redraws automatically as legs change. Tapping "Full View" switches the tab.
+// ─────────────────────────────────────────────────────────────────────────────
+class _InlinePayoff extends StatelessWidget {
+  const _InlinePayoff({
+    required this.legs,
+    required this.spotPrice,
+    required this.lotSize,
+    required this.onExpand,
+  });
+  final List<_Leg> legs;
+  final double spotPrice, lotSize;
+  final VoidCallback onExpand;
+
+  @override
+  Widget build(BuildContext context) {
+    if (legs.isEmpty) return const SizedBox.shrink();
+
+    final pts    = _computePayoff(legs: legs, spotPrice: spotPrice, lotSize: lotSize);
+    final maxPnl = pts.map((p) => p.pnl).reduce(math.max);
+    final minPnl = pts.map((p) => p.pnl).reduce(math.min);
+    final range  = (maxPnl - minPnl).abs().clamp(1.0, double.infinity);
+
+    final isProfit  = maxPnl.abs() >= minPnl.abs();
+    final _ = isProfit; // used for future coloring
+
+    return Container(
+      decoration: BoxDecoration(
+        color: _K.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _K.divider),
+        boxShadow: _K.shadow,
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // Header row
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+          child: Row(children: [
+            Container(
+              width: 28, height: 28,
+              decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(8)),
+              child: const Icon(Icons.show_chart_rounded, size: 15, color: _K.primary),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(child: Text('Payoff at Expiry', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _K.t1))),
+            GestureDetector(
+              onTap: onExpand,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(20)),
+                child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text('Full View', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: _K.primary)),
+                  SizedBox(width: 3),
+                  Icon(Icons.open_in_full_rounded, size: 10, color: _K.primary),
+                ]),
+              ),
+            ),
+          ]),
+        ),
+
+        // Max Profit / Max Loss chips
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+          child: Row(children: [
+            _InlineMetChip(
+              label: 'Max Profit',
+              value: maxPnl >= 1e9 ? 'Unlimited' : '₹${_fmtPnl(maxPnl)}',
+              color: _K.profit,
+            ),
+            const SizedBox(width: 8),
+            _InlineMetChip(
+              label: 'Max Loss',
+              value: minPnl <= -1e9 ? 'Unlimited' : '₹${_fmtPnl(minPnl)}',
+              color: _K.loss,
+            ),
+          ]),
+        ),
+
+        // Chart
+        Padding(
+          padding: const EdgeInsets.fromLTRB(0, 8, 0, 0),
+          child: SizedBox(
+            height: 110,
+            child: CustomPaint(
+              painter: _PayoffPainter(points: pts, minPnl: minPnl, range: range),
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+
+        // Spot range label
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Text('₹${_fmtPnl(pts.first.spot)}', style: const TextStyle(fontSize: 9, color: _K.t3)),
+            Text('← Spot price range →', style: const TextStyle(fontSize: 9, color: _K.t3)),
+            Text('₹${_fmtPnl(pts.last.spot)}', style: const TextStyle(fontSize: 9, color: _K.t3)),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  static String _fmtPnl(double v) {
+    final a = v.abs();
+    if (a >= 100000) return '${(v / 100000).toStringAsFixed(1)}L';
+    if (a >= 1000)   return '${(v / 1000).toStringAsFixed(1)}K';
+    return v.toStringAsFixed(0);
+  }
+}
+
+class _InlineMetChip extends StatelessWidget {
+  const _InlineMetChip({required this.label, required this.value, required this.color});
+  final String label, value; final Color color;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: color.withValues(alpha: 0.2)),
+    ),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      Text('$label: ', style: TextStyle(fontSize: 10, color: color.withValues(alpha: 0.7), fontWeight: FontWeight.w500)),
+      Text(value, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: color)),
+    ]),
   );
 }
 

@@ -49,6 +49,7 @@ class AlgoOrder extends Equatable {
     required this.placedAt,
     required this.updatedAt,
     this.paperTrade = false,
+    this.orderRole = '',
   });
 
   final String id;
@@ -81,6 +82,11 @@ class AlgoOrder extends Equatable {
   /// True when this was a simulated paper trade — no real money moved.
   final bool paperTrade;
 
+  /// Role of this order in the strategy lifecycle.
+  /// "entry" | "exit" | "bracket_sl" | "bracket_target"
+  /// Empty string for orders placed before this field was added.
+  final String orderRole;
+
   // ── Convenience getters ────────────────────────────────────────────────────
 
   bool get isBuy      => action.toUpperCase() == 'BUY';
@@ -88,6 +94,13 @@ class AlgoOrder extends Equatable {
   bool get isActive   => status.isActive;
   bool get isTerminal => status.isTerminal;
   bool get isFilled   => status == OrderStatus.complete;
+
+  /// True for the opening leg of a trade.
+  bool get isEntry         => orderRole == 'entry' || orderRole.isEmpty;
+  /// True for the closing leg of a trade.
+  bool get isExit          => orderRole == 'exit';
+  /// True for bracket stop-loss or target legs.
+  bool get isBracketLeg    => orderRole == 'bracket_sl' || orderRole == 'bracket_target';
 
   // ── fromFirestore ──────────────────────────────────────────────────────────
 
@@ -108,6 +121,7 @@ class AlgoOrder extends Equatable {
       status:          _parseStatus(d['status'] as String?),
       rejectionReason: d['rejection_reason'] as String?,
       paperTrade:      d['paper_trade']      as bool? ?? false,
+      orderRole:       d['order_role']       as String? ?? '',
       placedAt:        d['placed_at'] is Timestamp
           ? (d['placed_at'] as Timestamp).toDate()
           : DateTime.now(),
@@ -133,6 +147,7 @@ class AlgoOrder extends Equatable {
         'status':           status.value,
         'rejection_reason': rejectionReason,
         'paper_trade':      paperTrade,
+        'order_role':       orderRole,
         'placed_at':        Timestamp.fromDate(placedAt),
         'updated_at':       Timestamp.fromDate(updatedAt),
       };
@@ -156,6 +171,7 @@ class AlgoOrder extends Equatable {
     DateTime?     placedAt,
     DateTime?     updatedAt,
     bool?         paperTrade,
+    String?       orderRole,
   }) =>
       AlgoOrder(
         id:              id              ?? this.id,
@@ -174,6 +190,7 @@ class AlgoOrder extends Equatable {
         placedAt:        placedAt        ?? this.placedAt,
         updatedAt:       updatedAt       ?? this.updatedAt,
         paperTrade:      paperTrade      ?? this.paperTrade,
+        orderRole:       orderRole       ?? this.orderRole,
       );
 
   @override
@@ -181,6 +198,6 @@ class AlgoOrder extends Equatable {
         id, signalId, userId, symbol, exchange,
         action, orderType, quantity, price, triggerPrice,
         angelOrderId, status, rejectionReason, placedAt, updatedAt,
-        paperTrade,
+        paperTrade, orderRole,
       ];
 }

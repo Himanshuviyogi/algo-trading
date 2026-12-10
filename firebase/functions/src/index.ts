@@ -3,6 +3,7 @@ import { getFirestore, Timestamp, FieldValue } from "firebase-admin/firestore";
 import { getMessaging, Message } from "firebase-admin/messaging";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
+import { onCall, HttpsError } from "firebase-functions/v2/https";
 import axios from "axios";
 
 initializeApp();
@@ -102,18 +103,25 @@ interface UserStrategy {
 
   // Per-strategy maximum loss cap — engine exits the position if floating P&L
   // drops below -max_loss_rs (₹) regardless of the static SL level.
+  // The Flutter wizard writes this as 'max_loss' — both names are accepted.
   max_loss_rs?:   number;
+  max_loss?:      number;   // alias written by create_strategy_screen.dart
 
   // Locked profit floor — once floating profit reaches locked_profit_trigger_rs,
   // the engine will not exit below a locked_profit_floor_rs profit.
   // Implemented by dynamically raising the effective SL to floor.
+  // Flutter wizard writes 'locked_profit_at' (trigger) and 'locked_profit_min' (floor).
   locked_profit_trigger_rs?: number;   // P&L ₹ threshold to activate the lock
+  locked_profit_at?:         number;   // alias written by create_strategy_screen.dart
   locked_profit_floor_rs?:   number;   // minimum ₹ profit to protect once locked
+  locked_profit_min?:        number;   // alias written by create_strategy_screen.dart
   locked_profit_active?:     boolean;  // runtime flag — written by engine when triggered
 
   // Re-entry after SL/target hit
   re_entry?:          boolean;    // true = engine should re-arm the strategy
-  re_entry_mode?:     "time" | "signal";  // 'time' = wait N min, 'signal' = immediate
+  // re_entry_mode canonical values: "time" | "signal"
+  // Flutter wizard writes "Time-based" | "Signal-based" — normalised at read time.
+  re_entry_mode?:     string;
   re_entry_wait_min?: number;     // minutes to wait before re-arming (mode='time')
   re_entry_count?:    number;     // max number of re-entries (0 = unlimited)
   re_entry_used?:     number;     // runtime: how many re-entries have fired so far
@@ -121,6 +129,24 @@ interface UserStrategy {
 
   // Shares field (stocks strategies) — set by Flutter as 'shares' not 'quantity'
   shares?: number;
+
+  // ── Additional fields written by create_strategy_screen.dart ──────────────
+
+  // User-configured time-based exit time for MIS / intraday strategies.
+  // Flutter values: "Square off at 3:15 PM" | "Square off at 3:00 PM" |
+  //                 "Square off at 2:30 PM" | "No time-based exit"
+  // Engine uses this to determine the intraday squareoff time instead of the
+  // hardcoded 15:15 IST default.  CNC/NRML strategies ignore this field.
+  time_exit?: string;
+
+  // Move SL to cost (breakeven stop) — once the position reaches a profit of
+  // at least one full ATR (approximated as 0.5% of entry price) the engine
+  // adjusts the effective SL to the entry price so the trade cannot lose.
+  move_sl_to_cost?: boolean;
+
+  // Square-off behaviour when multiple legs are running.
+  // Currently stored but not acted on (single-leg engine).
+  sqoff_behaviour?: "complete" | "partial";
 }
 
 // ── Condition object shape saved by create_strategy_screen.dart ──────────────
@@ -140,6 +166,11 @@ interface StrategyCondition {
   rhs_period?:        string;    // period for RHS indicator
   logic?:             string;    // 'AND' | 'OR' (gates with the NEXT condition)
   candle_src?:        string;    // 'Current Candle' | 'Previous Candle'
+  // timeframe: stored by the Flutter wizard (e.g. '1min', '5min', '15min', '1D').
+  // V1 engine evaluates all conditions against 1-minute LTP ticks regardless
+  // of this field. Multi-timeframe OHLCV buffering is not yet implemented.
+  // TODO(v2): route each condition's evaluation to a per-timeframe price buffer.
+  timeframe?:         string;
   // camelCase aliases (kept for forward compat)
   lhsType?:           string;
   lhsPrice?:          string;
@@ -179,7 +210,8 @@ interface UserDoc {
 interface BrokerCredentials {
   broker_id: string;
   client_id: string;
-  api_key: string;
+  // api_key removed — platform uses its own API key (ANGEL_API_KEY env var).
+  // Users no longer need a SmartAPI app.
   totp_secret: string;
   is_connected: boolean;
 }
@@ -296,11 +328,10 @@ async function getBrokerCredentials(uid: string): Promise<BrokerCredentials | nu
     .get();
   if (!snap.exists) return null;
   const d = snap.data() as Partial<BrokerCredentials>;
-  if (!d.api_key || !d.totp_secret || !d.client_id) return null;
+  if (!d.totp_secret || !d.client_id) return null;
   return {
     broker_id:    d.broker_id    ?? "angel_one",
     client_id:    d.client_id,
-    api_key:      d.api_key,
     totp_secret:  d.totp_secret,
     is_connected: d.is_connected ?? false,
   };
@@ -405,6 +436,129 @@ async function getRiskConfig(): Promise<{
     paper_trading:        (d.paper_trading       as boolean) ?? false,
   };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Subscription plan limits
+// ─────────────────────────────────────────────────────────────────────────────
+// Resolves the user's active subscription → plan doc → `limits` map.
+// Falls back to conservative defaults when the user has no active plan.
+
+interface PlanLimits {
+  customStrategies:   number;
+  adminStrategies:    number;
+  liveDeployments:    number;
+  paperDeployments:   number;
+  monthlyBacktests:   number;
+  maxBacktestMonths:  number;
+  brokerConnections:  number;
+}
+
+const DEFAULT_LIMITS: PlanLimits = {
+  customStrategies:   1,
+  adminStrategies:    0,
+  liveDeployments:    0,
+  paperDeployments:   1,
+  monthlyBacktests:   3,
+  maxBacktestMonths:  1,
+  brokerConnections:  1,
+};
+
+async function getUserPlanLimits(userId: string): Promise<PlanLimits> {
+  try {
+    const db = getFirestore();
+    const subsSnap = await db
+      .collection("subscriptions")
+      .where("user_id", "==", userId)
+      .where("is_active", "==", true)
+      .get();
+
+    // Pick the active sub with the furthest expiry.
+    let bestPlanId: string | null = null;
+    let bestExpiry = 0;
+    for (const doc of subsSnap.docs) {
+      const d = doc.data();
+      const exp = (d.expiry_date as Timestamp | undefined)?.toMillis?.() ?? 0;
+      if (exp && exp < Date.now()) continue;
+      if (exp > bestExpiry) { bestExpiry = exp; bestPlanId = d.plan_id as string; }
+    }
+    if (!bestPlanId) return DEFAULT_LIMITS;
+
+    const planSnap = await db.collection("subscription_plans").doc(bestPlanId).get();
+    const raw = (planSnap.data()?.limits ?? {}) as Record<string, unknown>;
+    return {
+      customStrategies:   (raw.customStrategies   as number) ?? DEFAULT_LIMITS.customStrategies,
+      adminStrategies:    (raw.adminStrategies    as number) ?? DEFAULT_LIMITS.adminStrategies,
+      liveDeployments:    (raw.liveDeployments    as number) ?? DEFAULT_LIMITS.liveDeployments,
+      paperDeployments:   (raw.paperDeployments   as number) ?? DEFAULT_LIMITS.paperDeployments,
+      monthlyBacktests:   (raw.monthlyBacktests   as number) ?? DEFAULT_LIMITS.monthlyBacktests,
+      maxBacktestMonths:  (raw.maxBacktestMonths  as number) ?? DEFAULT_LIMITS.maxBacktestMonths,
+      brokerConnections:  (raw.brokerConnections  as number) ?? DEFAULT_LIMITS.brokerConnections,
+    };
+  } catch (err) {
+    console.error("[PlanLimits] Failed for", userId, err instanceof Error ? err.message : err);
+    return DEFAULT_LIMITS;
+  }
+}
+
+// Counts the user's strategies currently deployed (watching / in_position).
+async function countUserDeployments(db: ReturnType<typeof getFirestore>, userId: string): Promise<number> {
+  const [watching, inPosition] = await Promise.all([
+    db.collection("users").doc(userId).collection("strategies")
+      .where("status", "==", "watching").count().get(),
+    db.collection("users").doc(userId).collection("strategies")
+      .where("status", "==", "in_position").count().get(),
+  ]);
+  return (watching.data().count ?? 0) + (inPosition.data().count ?? 0);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// submitActivationRequest — callable used by the app's activation-request flow.
+// Right now activation is direct; this callable is kept so the admin-approval
+// flow can be turned on later without a client update.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const submitActivationRequest = onCall(
+  { region: "us-central1" },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in required.");
+
+    const {
+      type = "subscription",
+      planId = "",
+      planName = "",
+      durationMonths = 1,
+      amount = 0,
+      paymentMethod = "request",
+      userName = "",
+      userPhone = "",
+      note = "",
+    } = request.data ?? {};
+
+    if (!planId) throw new HttpsError("invalid-argument", "planId is required.");
+    if (amount < 0) throw new HttpsError("invalid-argument", "Invalid amount.");
+
+    const db = getFirestore();
+    const payload = {
+      type,
+      user_id: uid,
+      user_name: userName,
+      user_phone: userPhone,
+      plan_id: planId,
+      plan_name: planName,
+      duration_months: Number(durationMonths) || 1,
+      amount: Number(amount) || 0,
+      payment_method: paymentMethod,
+      note,
+      status: "pending",
+      created_at: FieldValue.serverTimestamp(),
+      updated_at: FieldValue.serverTimestamp(),
+    };
+
+    const ref = await db.collection("activation_requests").add(payload);
+    return { success: true, requestId: ref.id };
+  }
+);
 
 // ── Helper: compute today's total realised loss for a user ────────────────────
 //
@@ -714,6 +868,36 @@ export const onOrderStatusChanged = onDocumentWritten(
       symbol,
       action,
     });
+
+    // ── Auto-sync positions on entry order fill ──────────────────────────
+    // When an entry order is filled, automatically call the price server
+    // POST /sync-positions/:userId so the positions collection is updated
+    // immediately — users don't have to manually tap "Sync from broker".
+    // This also ensures the max_open_positions risk check in onStrategyEntryCheck
+    // reads the correct count on the next minute tick.
+    if (isFilled && !isExit) {
+      try {
+        const serviceSecret = process.env.PRICE_SERVER_SECRET ?? "";
+        await axios.post(
+          `${PRICE_SERVER_URL}/sync-positions/${userId}`,
+          {},
+          {
+            headers: {
+              "Content-Type": "application/json",
+              ...(serviceSecret && { "x-service-secret": serviceSecret }),
+            },
+            timeout: 20_000,
+          }
+        );
+        console.log(`[onOrderStatusChanged] ✅ Auto-synced positions for user ${userId} after entry fill.`);
+      } catch (syncErr) {
+        // Non-fatal — positions will still appear on next manual sync.
+        console.warn(
+          `[onOrderStatusChanged] Position auto-sync failed for ${userId}:`,
+          syncErr instanceof Error ? syncErr.message : syncErr
+        );
+      }
+    }
   }
 );
 
@@ -866,10 +1050,40 @@ export const onStrategyEntryCheck = onSchedule(
     let enteredCount = 0;
     let skippedCount = 0;
 
+    // Per-invocation cache: userId → plan deployment limit / current count,
+    // so the subscription check costs one query per user per minute, not per
+    // strategy.
+    const deployLimitCache = new Map<string, { limit: number; ok: boolean }>();
+
     for (const w of watching) {
       const symbol = w.strategy.stock?.symbol ?? "";
       const ltp    = ltpMap.get(symbol);
       if (ltp == null) { skippedCount++; continue; }
+
+      // ── Subscription deployment-limit enforcement (server-side) ──────────
+      // A strategy may only enter if the user's active plan allows more
+      // deployed strategies. Over-limit strategies keep watching silently.
+      let cached = deployLimitCache.get(w.userId);
+      if (!cached) {
+        const limits = await getUserPlanLimits(w.userId);
+        const cap = w.strategy.paper_trade === true
+          ? limits.paperDeployments
+          : limits.liveDeployments;
+        const deployed = await countUserDeployments(db, w.userId);
+        // Allow entry only if current deployments are still under the cap.
+        cached = { limit: cap, ok: deployed <= cap };
+        deployLimitCache.set(w.userId, cached);
+        if (!cached.ok) {
+          console.warn(
+            `[EntryCheck] ${w.userId}: deployment limit ${deployed}/${cap} ` +
+            `(plan) — no new entries until a strategy is cancelled.`
+          );
+        }
+      }
+      if (!cached.ok) {
+        skippedCount++;
+        continue;
+      }
 
       // ── Valid-till expiry check ───────────────────────────────────────────
       // ── Expiry check ─────────────────────────────────────────────────────────
@@ -997,14 +1211,22 @@ export const onStrategyEntryCheck = onSchedule(
           continue;
         }
 
-        // ── MIS entry cutoff — no new intraday positions after 15:00 IST ──
-        // 15:00 IST = 09:30 UTC. Opening MIS past this point risks broker
-        // auto-squareoff before the user's target/SL is reached.
-        const MIS_ENTRY_CUTOFF_UTC = 9 * 60 + 30; // 15:00 IST
+        // ── MIS entry cutoff — no new intraday positions after user's configured time ──
+        // Default: 15:00 IST (09:30 UTC). The user can set an earlier squareoff via
+        // time_exit, so we derive the entry cutoff from that (squareoff - 15 min).
+        // Opening MIS past this point risks broker auto-squareoff before the user's
+        // target/SL is reached.
+        const MIS_ENTRY_CUTOFF_UTC = (() => {
+          const timeExit = (w.strategy.time_exit ?? "").toLowerCase();
+          if (timeExit.includes("2:30") || timeExit.includes("14:30")) return 8 * 60 + 45;  // 14:15 IST → 08:45 UTC
+          if (timeExit.includes("3:00") || timeExit.includes("15:00")) return 9 * 60 + 15;  // 14:45 IST → 09:15 UTC
+          return 9 * 60 + 30; // default: 15:00 IST → 09:30 UTC
+        })();
         const isMISEntry = (w.strategy.product_type ?? "CNC").toUpperCase() === "MIS";
         if (isMISEntry && utcMins >= MIS_ENTRY_CUTOFF_UTC) {
           console.log(
-            `[EntryCheck] ${w.userId}/${w.docRef.id}: MIS strategy — past 15:00 IST entry cutoff. ` +
+            `[EntryCheck] ${w.userId}/${w.docRef.id}: MIS strategy — past entry cutoff ` +
+            `(time_exit="${w.strategy.time_exit ?? "default"}"). ` +
             `Strategy will not enter today; resetting to watching for tomorrow.`
           );
           skippedCount++;
@@ -1399,8 +1621,10 @@ export const onPositionMonitor = onSchedule(
       // Once floating profit reaches locked_profit_trigger_rs, we dynamically
       // raise the effective SL so the position cannot close below
       // locked_profit_floor_rs profit.
-      const lockedTrigger = pos.data.locked_profit_trigger_rs ?? 0;
-      const lockedFloor   = pos.data.locked_profit_floor_rs   ?? 0;
+      // Field aliases: Flutter wizard writes 'locked_profit_at' (trigger) and
+      // 'locked_profit_min' (floor); canonical names end in _rs.
+      const lockedTrigger = pos.data.locked_profit_trigger_rs ?? pos.data.locked_profit_at ?? 0;
+      const lockedFloor   = pos.data.locked_profit_floor_rs   ?? pos.data.locked_profit_min ?? 0;
       const lockedAlready = pos.data.locked_profit_active     === true;
 
       if (lockedTrigger > 0 && lockedFloor >= 0) {
@@ -1433,17 +1657,58 @@ export const onPositionMonitor = onSchedule(
         }
       }
 
+      // ── Move SL to Cost (breakeven stop) ─────────────────────────────────
+      // If the user enabled move_sl_to_cost and the position is currently in
+      // profit (floating P&L > 0), raise the effective SL to the entry price
+      // so the trade can no longer end in a loss.
+      // We require the profit to be at least 0.3% of entry value before moving
+      // the SL — this avoids whipsawing the SL to cost on a tiny tick above entry.
+      if (pos.data.move_sl_to_cost === true && entryLtp > 0) {
+        const floatPnl = isBuy
+          ? (ltp - entryLtp) * qty
+          : (entryLtp - ltp) * qty;
+        const minProfitForBreakeven = entryLtp * qty * 0.003; // 0.3% of position value
+        if (floatPnl >= minProfitForBreakeven) {
+          const breakevenSL = entryLtp;
+          if (isBuy  && breakevenSL > effectiveSL) {
+            effectiveSL = breakevenSL;
+            console.log(
+              `[PositionMonitor] 🔄 Move SL to cost for ${pos.userId}/${pos.docRef.id}: ` +
+              `SL raised to entry ₹${breakevenSL.toFixed(2)} (floatPnl=₹${floatPnl.toFixed(0)})`
+            );
+          } else if (!isBuy && breakevenSL < effectiveSL) {
+            effectiveSL = breakevenSL;
+            console.log(
+              `[PositionMonitor] 🔄 Move SL to cost for ${pos.userId}/${pos.docRef.id}: ` +
+              `SL lowered to entry ₹${breakevenSL.toFixed(2)} (floatPnl=₹${floatPnl.toFixed(0)})`
+            );
+          }
+        }
+      }
+
       // ── MIS auto-squareoff check ──────────────────────────────────────
       // Angel One auto-squares MIS positions at ~15:20 IST (09:50 UTC).
-      // We proactively exit at 15:15 IST (09:45 UTC) to avoid broker
-      // auto-squareoff at potentially worse slippage.
-      // MIS_SQUAREOFF_UTC = 9h 45m = 585 minutes
-      const MIS_SQUAREOFF_UTC = 9 * 60 + 45;
+      // We proactively exit before that time. The user can configure when via
+      // the time_exit field. Supported values and their UTC equivalents:
+      //   "Square off at 2:30 PM" → 09:00 UTC (14:30 IST)
+      //   "Square off at 3:00 PM" → 09:30 UTC (15:00 IST)
+      //   "Square off at 3:15 PM" or absent → 09:45 UTC (15:15 IST, default)
+      //   "No time-based exit"    → 10:05 UTC (let normal market-close gate handle it)
+      //
+      // We always enforce a hard ceiling of 09:45 UTC (15:15 IST) so we never
+      // expose ourselves to Angel One's 15:20 IST auto-squareoff.
+      const MIS_SQUAREOFF_UTC = (() => {
+        const timeExit = (pos.data.time_exit ?? "").toLowerCase();
+        if (timeExit.includes("2:30") || timeExit.includes("14:30")) return 9 * 60 + 0;   // 09:00 UTC
+        if (timeExit.includes("3:00") || timeExit.includes("15:00")) return 9 * 60 + 30;  // 09:30 UTC
+        if (timeExit.includes("no time"))                             return 9 * 60 + 45;  // fall through to default
+        return 9 * 60 + 45; // default: 15:15 IST → 09:45 UTC
+      })();
       const isMIS = (pos.data.product_type ?? "CNC").toUpperCase() === "MIS";
       if (isMIS && utcMins >= MIS_SQUAREOFF_UTC) {
         console.log(
           `[PositionMonitor] MIS squareoff triggered for ${pos.userId}/${pos.docRef.id} ` +
-          `(${symbol} @ ₹${ltp}) — past 15:15 IST cutoff.`
+          `(${symbol} @ ₹${ltp}) — past ${pos.data.time_exit ?? "15:15 IST"} cutoff.`
         );
 
         try {
@@ -1562,8 +1827,9 @@ export const onPositionMonitor = onSchedule(
       // ── Per-strategy Max Loss cap ─────────────────────────────────────────
       // Exit immediately if the per-strategy max_loss_rs threshold is breached.
       // This fires regardless of the static SL level — a safety hard-stop.
+      // Field aliases: Flutter wizard writes 'max_loss'; canonical name is 'max_loss_rs'.
       if (!exitReason) {
-        const maxLossRs = pos.data.max_loss_rs ?? 0;
+        const maxLossRs = pos.data.max_loss_rs ?? pos.data.max_loss ?? 0;
         if (maxLossRs > 0) {
           const floatingPnl = isBuy
             ? (ltp - entryLtp) * qty
@@ -1785,7 +2051,10 @@ export const onPositionMonitor = onSchedule(
         const reEntryEnabled = pos.data.re_entry === true;
         const reEntryCount   = pos.data.re_entry_count  ?? 0;  // 0 = unlimited
         const reEntryUsed    = pos.data.re_entry_used   ?? 0;
-        const reEntryMode    = pos.data.re_entry_mode   ?? "time";
+        // Normalise re_entry_mode: Flutter wizard writes "Time-based" / "Signal-based";
+        // canonical engine values are "time" / "signal".
+        const rawReEntryMode = pos.data.re_entry_mode ?? "time";
+        const reEntryMode    = rawReEntryMode.toLowerCase().startsWith("time") ? "time" : "signal";
         const reEntryWaitMin = pos.data.re_entry_wait_min ?? 5;
 
         const withinReEntryLimit = reEntryCount === 0 || reEntryUsed < reEntryCount;

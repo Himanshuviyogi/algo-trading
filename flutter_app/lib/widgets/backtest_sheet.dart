@@ -9,30 +9,42 @@
 library;
 
 import 'dart:async';
+import 'dart:ui' show ImageFilter, FontFeature;
 import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
+import 'package:shimmer/shimmer.dart';
 import 'package:http/http.dart' as http;
 
-import '../screens/backtest_result_screen.dart';
+import '../cubits/entitlement_cubit.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared design tokens (neutral — works over both _K and _UT colour systems)
 // ─────────────────────────────────────────────────────────────────────────────
 abstract final class _C {
-  static const surface  = Color(0xFFFFFFFF);
-  static const surface2 = Color(0xFFF1F0EA);
-  static const divider  = Color(0xFFE7E4DA);
-  static const primary  = Color(0xFF2563EB);
-  static const profit   = Color(0xFF0E7C6B);
-  static const loss     = Color(0xFFD1483F);
-  static const warning  = Color(0xFFBF7A16);
-  static const info     = Color(0xFF2C6FB0);
-  static const t1       = Color(0xFF14161D);
-  static const t2       = Color(0xFF5B5D66);
-  static const t3       = Color(0xFF9C9DA6);
+  static const glass = LinearGradient(
+    begin: Alignment.topLeft, end: Alignment.bottomRight,
+    colors: [Color(0xF5FFFFFF), Color(0xDDEAF4FA)],
+  );
+  static const ambient = LinearGradient(
+    begin: Alignment.topLeft, end: Alignment.bottomRight,
+    colors: [Color(0xF5F4F7FC), Color(0xF5E0F3F1), Color(0xF5DCE8FC)],
+  );
+  static const surface  = Color(0xEFFFFFFF);
+  static const surface2 = Color(0xFFEAF2F8);
+  static const divider  = Color(0xFFD5E0ED);
+  static const primary  = Color(0xFF087F83);
+  static const profit   = Color(0xFF087F59);
+  static const loss     = Color(0xFFC43853);
+  static const warning  = Color(0xFFA36308);
+  static const info     = Color(0xFF3467B5);
+  static const t1       = Color(0xFF14253C);
+  static const t2       = Color(0xFF52647B);
+  static const t3       = Color(0xFF64748B);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -205,12 +217,12 @@ class BtResult {
 // Returns the BtResult if the user ran a successful backtest, null otherwise.
 // ─────────────────────────────────────────────────────────────────────────────
 Future<BtResult?> showBacktestSheet(
-  BuildContext context, {
-  required String strategyName,
-  required Map<String, dynamic> payload,   // ready-to-POST backtest payload
-  String initialRange = '3 Months',
-  BtResult? existingResult,               // show a previous result immediately
-}) {
+    BuildContext context, {
+      required String strategyName,
+      required Map<String, dynamic> payload,   // ready-to-POST backtest payload
+      String initialRange = '3 Months',
+      BtResult? existingResult,               // show a previous result immediately
+    }) {
   return showModalBottomSheet<BtResult>(
     context: context,
     isScrollControlled: true,
@@ -250,7 +262,7 @@ class BacktestSheet extends StatefulWidget {
 class _BacktestSheetState extends State<BacktestSheet>
     with TickerProviderStateMixin {
 
-  static const _ranges = ['1 Month', '3 Months', '6 Months', '1 Year', '2 Years'];
+  static const _allRanges = ['1 Month', '3 Months', '6 Months', '1 Year', '2 Years'];
 
   late String _range;
   bool    _running = false;
@@ -273,7 +285,16 @@ class _BacktestSheetState extends State<BacktestSheet>
   @override
   void initState() {
     super.initState();
-    _range  = widget.initialRange;
+    // Clamp the initial range to what the user's plan allows.
+    final ent = context.read<EntitlementCubit>();
+    final allowed = ent.state.allowedRanges(_allRanges);
+    if (allowed.isNotEmpty && !allowed.contains(widget.initialRange)) {
+      _range = allowed.first;
+    } else {
+      _range = allowed.contains(widget.initialRange)
+          ? widget.initialRange
+          : (allowed.isNotEmpty ? allowed.first : '1 Month');
+    }
     _result = widget.existingResult;
 
     _sheetCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 380))
@@ -306,6 +327,25 @@ class _BacktestSheetState extends State<BacktestSheet>
   }
 
   Future<void> _run() async {
+    if (_running || !mounted) return;
+
+    // ── Subscription quota gate ─────────────────────────────────────────────
+    final entCubit = context.read<EntitlementCubit>();
+    final ent = entCubit.state;
+    if (!ent.allowedRanges(_allRanges).contains(_range)) {
+      setState(() => _error =
+          'Your plan allows backtests up to ${ent.limits.maxBacktestMonths} '
+          'month(s) of data. Upgrade for longer ranges.');
+      return;
+    }
+    final remaining = await entCubit.remainingBacktests();
+    if (!mounted) return;
+    if (remaining <= 0) {
+      setState(() => _error = ent.backtestLimitReason
+          ?? 'Monthly backtest limit reached — upgrade your plan.');
+      return;
+    }
+
     setState(() { _running = true; _result = null; _error = null; });
     _curveCtrl.reset();
     _metricsCtrl.reset();
@@ -318,14 +358,14 @@ class _BacktestSheetState extends State<BacktestSheet>
 
       final res = await http
           .post(
-            Uri.parse('$_kBtUrl/backtest'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-              if (token != null) 'Authorization': 'Bearer $token',
-            },
-            body: jsonEncode(body),
-          )
+        Uri.parse('$_kBtUrl/backtest'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          if (token != null) 'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode(body),
+      )
           .timeout(const Duration(seconds: 60));
 
       if (!mounted) return;
@@ -351,9 +391,12 @@ class _BacktestSheetState extends State<BacktestSheet>
       }
 
       final result = BtResult.fromJson(json, range: _range);
+      // Count this run against the user's monthly backtest quota.
+      await entCubit.recordBacktest();
+      if (!mounted) return;
       setState(() => _result = result);
-      await _curveCtrl.forward();
-      await _metricsCtrl.forward();
+      _curveCtrl.forward();
+      _metricsCtrl.forward();
     } on TimeoutException {
       if (mounted) {
         setState(() => _error = 'Backtest timed out — try a shorter range or higher timeframe.');
@@ -374,188 +417,199 @@ class _BacktestSheetState extends State<BacktestSheet>
       opacity: _fadeAnim,
       child: SlideTransition(
         position: _slideAnim,
-        child: Container(
-          decoration: const BoxDecoration(
-            color: _C.surface,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // ── Drag handle ──────────────────────────────────────────
-              const SizedBox(height: 12),
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: _C.divider,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
+        child: ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+            child: Container(
+              decoration: const BoxDecoration(
+                gradient: _C.ambient,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
               ),
-              const SizedBox(height: 16),
-
-              // ── Header row ───────────────────────────────────────────
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // ── Drag handle ──────────────────────────────────────────
+                  const SizedBox(height: 12),
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
                       decoration: BoxDecoration(
-                        color: _C.primary.withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(12),
+                        color: _C.divider,
+                        borderRadius: BorderRadius.circular(2),
                       ),
-                      child: const Icon(Icons.analytics_rounded, color: _C.primary, size: 22),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
+                  ),
+                  const SizedBox(height: 16),
+
+                  // ── Header row ───────────────────────────────────────────
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: _C.primary.withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Icon(Icons.analytics_rounded, color: _C.primary, size: 22),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Backtest',
+                                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: _C.t1),
+                              ),
+                              Text(
+                                widget.strategyName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12, color: _C.t2),
+                              ),
+                            ],
+                          ),
+                        ),
+                        GestureDetector(
+                          onTap: _close,
+                          child: Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              color: _C.surface2,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(Icons.close_rounded, size: 18, color: _C.t2),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // ── Scrollable body ──────────────────────────────────────
+                  Flexible(
+                    child: SingleChildScrollView(
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          // Period chips
                           const Text(
-                            'Backtest',
-                            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: _C.t1),
+                            'PERIOD',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: _C.t3,
+                              letterSpacing: 0.8,
+                            ),
                           ),
-                          Text(
-                            widget.strategyName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12, color: _C.t2),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            // Only show the ranges the user's plan allows.
+                            children: (context
+                                    .watch<EntitlementCubit>()
+                                    .state
+                                    .allowedRanges(_allRanges))
+                                .map((r) {
+                              final sel = _range == r;
+                              return GestureDetector(
+                                onTap: () {
+                                  if (_running) return;
+                                  setState(() {
+                                    _range  = r;
+                                    _result = null;
+                                    _error  = null;
+                                  });
+                                  _curveCtrl.reset();
+                                  _metricsCtrl.reset();
+                                },
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 140),
+                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: sel ? _C.primary : _C.surface2,
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                      color: sel ? _C.primary : _C.divider,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    r,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: sel ? Colors.white : _C.t2,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+
+                          const SizedBox(height: 20),
+
+                          // State card
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 300),
+                            transitionBuilder: (child, anim) => FadeTransition(
+                              opacity: anim,
+                              child: SlideTransition(
+                                position: Tween<Offset>(
+                                  begin: const Offset(0, 0.06),
+                                  end: Offset.zero,
+                                ).animate(anim),
+                                child: child,
+                              ),
+                            ),
+                            child: _running
+                                ? _buildLoadingCard()
+                                : _error != null
+                                ? _buildErrorCard()
+                                : _result == null
+                                ? _buildIdleCard()
+                                : _buildResultCard(),
+                          ),
+
+                          const SizedBox(height: 16),
+
+                          // Disclaimer
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: _C.surface2,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(Icons.info_outline_rounded, size: 14, color: _C.t3),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Simulated results. Past performance does not guarantee future returns.',
+                                    style: TextStyle(fontSize: 11, color: _C.t3, height: 1.4),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ),
                     ),
-                    GestureDetector(
-                      onTap: _close,
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: _C.surface2,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(Icons.close_rounded, size: 18, color: _C.t2),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 20),
-
-              // ── Scrollable body ──────────────────────────────────────
-              Flexible(
-                child: SingleChildScrollView(
-                  physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Period chips
-                      const Text(
-                        'PERIOD',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: _C.t3,
-                          letterSpacing: 0.8,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: _ranges.map((r) {
-                          final sel = _range == r;
-                          return GestureDetector(
-                            onTap: () {
-                              if (_running) return;
-                              setState(() {
-                                _range  = r;
-                                _result = null;
-                                _error  = null;
-                              });
-                              _curveCtrl.reset();
-                              _metricsCtrl.reset();
-                            },
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 140),
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: sel ? _C.primary : _C.surface2,
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: sel ? _C.primary : _C.divider,
-                                ),
-                              ),
-                              child: Text(
-                                r,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: sel ? Colors.white : _C.t2,
-                                ),
-                              ),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-
-                      const SizedBox(height: 20),
-
-                      // State card
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 300),
-                        transitionBuilder: (child, anim) => FadeTransition(
-                          opacity: anim,
-                          child: SlideTransition(
-                            position: Tween<Offset>(
-                              begin: const Offset(0, 0.06),
-                              end: Offset.zero,
-                            ).animate(anim),
-                            child: child,
-                          ),
-                        ),
-                        child: _running
-                            ? _buildLoadingCard()
-                            : _error != null
-                                ? _buildErrorCard()
-                                : _result == null
-                                    ? _buildIdleCard()
-                                    : _buildResultCard(),
-                      ),
-
-                      const SizedBox(height: 16),
-
-                      // Disclaimer
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: _C.surface2,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(Icons.info_outline_rounded, size: 14, color: _C.t3),
-                            SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Simulated results. Past performance does not guarantee future returns.',
-                                style: TextStyle(fontSize: 11, color: _C.t3, height: 1.4),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -567,7 +621,7 @@ class _BacktestSheetState extends State<BacktestSheet>
     key: const ValueKey('idle'),
     padding: const EdgeInsets.all(24),
     decoration: BoxDecoration(
-      color: _C.primary.withValues(alpha: 0.04),
+      gradient: _C.glass,
       borderRadius: BorderRadius.circular(20),
       border: Border.all(color: _C.primary.withValues(alpha: 0.18)),
     ),
@@ -629,15 +683,15 @@ class _BacktestSheetState extends State<BacktestSheet>
   // ── Loading ─────────────────────────────────────────────────────────────────
   Widget _buildLoadingCard() => Container(
     key: const ValueKey('loading'),
-    padding: const EdgeInsets.all(32),
+    padding: const EdgeInsets.all(20),
     decoration: BoxDecoration(
-      color: _C.surface,
+      gradient: _C.glass,
       borderRadius: BorderRadius.circular(20),
       border: Border.all(color: _C.divider),
     ),
     child: Column(
       children: [
-        _PulsingRingLoader(color: _C.primary),
+        const _BacktestSkeleton(),
         const SizedBox(height: 20),
         const Text(
           'Running backtest…',
@@ -699,7 +753,7 @@ class _BacktestSheetState extends State<BacktestSheet>
     return Container(
       key: const ValueKey('result'),
       decoration: BoxDecoration(
-        color: _C.surface,
+        gradient: _C.glass,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: _C.divider),
       ),
@@ -721,7 +775,7 @@ class _BacktestSheetState extends State<BacktestSheet>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        '${isProfit ? '+' : ''}₹${BtResult.fmt(r.totalPnl)}',
+                        '${isProfit ? '+' : '-'}₹${BtResult.fmt(r.totalPnl.abs())}',
                         style: TextStyle(
                           fontSize: 28,
                           fontWeight: FontWeight.w900,
@@ -811,7 +865,7 @@ class _BacktestSheetState extends State<BacktestSheet>
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: const Text(
-                          'LIVE DATA',
+                          'HISTORICAL DATA',
                           style: TextStyle(
                             fontSize: 8,
                             fontWeight: FontWeight.w800,
@@ -883,13 +937,12 @@ class _BacktestSheetState extends State<BacktestSheet>
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: GestureDetector(
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => BacktestResultScreen(
-                    result:       r,
-                    strategyName: widget.strategyName,
-                  ),
-                ),
+              onTap: () => context.push(
+                '/backtest-result',
+                extra: {
+                  'result':       r,
+                  'strategyName': widget.strategyName,
+                },
               ),
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 13),
@@ -967,7 +1020,7 @@ class BtEquityCurvePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (curve.isEmpty) return;
+    if (curve.length < 2) return;
     final minV  = curve.reduce(math.min);
     final maxV  = curve.reduce(math.max);
     final range = (maxV - minV).abs().clamp(1.0, double.infinity);
@@ -1172,4 +1225,44 @@ class _PulsingRingLoaderState extends State<_PulsingRingLoader>
       ]),
     );
   }
+}
+
+// Result-shaped placeholders, visible only while the request is running.
+class _BacktestSkeleton extends StatelessWidget {
+  const _BacktestSkeleton();
+
+  Widget _bar(double height, {double? width}) => Container(
+    height: height, width: width,
+    decoration: BoxDecoration(
+      color: Colors.white, borderRadius: BorderRadius.circular(10),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: Shimmer.fromColors(
+      baseColor: const Color(0xFFD5E0ED),
+      highlightColor: const Color(0xFFF8FAFC),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _bar(30, width: 150),
+          const SizedBox(height: 10),
+          _bar(12, width: 110),
+          const SizedBox(height: 20),
+          _bar(100, width: double.infinity),
+          const SizedBox(height: 16),
+          for (var i = 0; i < 2; i++) ...[
+            Row(children: [
+              Expanded(child: _bar(56)),
+              const SizedBox(width: 10),
+              Expanded(child: _bar(56)),
+            ]),
+            const SizedBox(height: 10),
+          ],
+          _bar(44, width: double.infinity),
+        ],
+      ),
+    ),
+  );
 }

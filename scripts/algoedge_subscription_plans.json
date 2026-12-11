@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "currency": "INR",
+  "priceUnit": "rupees",
+  "taxIncluded": false,
+  "billingDurations": [
+    {
+      "months": 1,
+      "pricingKey": "oneMonth",
+      "label": "Monthly",
+      "advertisedDiscountPercent": 0
+    },
+    {
+      "months": 3,
+      "pricingKey": "threeMonth",
+      "label": "Quarterly",
+      "advertisedDiscountPercent": 15
+    },
+    {
+      "months": 6,
+      "pricingKey": "sixMonth",
+      "label": "Half-yearly",
+      "advertisedDiscountPercent": 25
+    },
+    {
+      "months": 12,
+      "pricingKey": "oneYear",
+      "label": "Yearly",
+      "advertisedDiscountPercent": 40
+    }
+  ],
+  "plans": [
+    {
+      "id": "starter",
+      "name": "Starter",
+      "isActive": true,
+      "isRecommended": false,
+      "sortOrder": 0,
+      "pricing": {
+        "oneMonth": 1999,
+        "threeMonth": 5099,
+        "sixMonth": 8999,
+        "oneYear": 14399
+      },
+      "limits": {
+        "customStrategies": 1,
+        "adminStrategies": 1,
+        "liveDeployments": 2,
+        "paperDeployments": 2,
+        "monthlyBacktests": 30,
+        "maxBacktestMonths": 3,
+        "brokerConnections": 1
+      },
+      "features": {
+        "stockStrategies": true,
+        "optionsStrategies": true,
+        "multiLegOptions": true,
+        "autoExecution": true,
+        "stopLoss": true,
+        "targets": true,
+        "trailingStopLoss": true,
+        "customIndicatorConditions": true,
+        "strategyCloning": false,
+        "advancedReports": false,
+        "livePnlMonitoring": true,
+        "riskManagement": true,
+        "personalOnboarding": false
+      },
+      "supportLevel": "standard"
+    },
+    {
+      "id": "professional",
+      "name": "Professional",
+      "isActive": true,
+      "isRecommended": true,
+      "sortOrder": 1,
+      "pricing": {
+        "oneMonth": 3499,
+        "threeMonth": 8899,
+        "sixMonth": 15749,
+        "oneYear": 25199
+      },
+      "limits": {
+        "customStrategies": 3,
+        "adminStrategies": 3,
+        "liveDeployments": 6,
+        "paperDeployments": 6,
+        "monthlyBacktests": 100,
+        "maxBacktestMonths": 12,
+        "brokerConnections": 1
+      },
+      "features": {
+        "stockStrategies": true,
+        "optionsStrategies": true,
+        "multiLegOptions": true,
+        "autoExecution": true,
+        "stopLoss": true,
+        "targets": true,
+        "trailingStopLoss": true,
+        "customIndicatorConditions": true,
+        "strategyCloning": true,
+        "advancedReports": true,
+        "livePnlMonitoring": true,
+        "riskManagement": true,
+        "personalOnboarding": false
+      },
+      "supportLevel": "priority"
+    },
+    {
+      "id": "elite",
+      "name": "Elite",
+      "isActive": true,
+      "isRecommended": false,
+      "sortOrder": 2,
+      "pricing": {
+        "oneMonth": 4999,
+        "threeMonth": 12749,
+        "sixMonth": 22499,
+        "oneYear": 35999
+      },
+      "limits": {
+        "customStrategies": 5,
+        "adminStrategies": 5,
+        "liveDeployments": 10,
+        "paperDeployments": 10,
+        "monthlyBacktests": 300,
+        "maxBacktestMonths": 24,
+        "brokerConnections": 1
+      },
+      "features": {
+        "stockStrategies": true,
+        "optionsStrategies": true,
+        "multiLegOptions": true,
+        "autoExecution": true,
+        "stopLoss": true,
+        "targets": true,
+        "trailingStopLoss": true,
+        "customIndicatorConditions": true,
+        "strategyCloning": true,
+        "advancedReports": true,
+        "livePnlMonitoring": true,
+        "riskManagement": true,
+        "personalOnboarding": true
+      },
+      "supportLevel": "premium"
+    }
+  ],
+  "addOns": [
+    {
+      "id": "custom_slot",
+      "name": "Additional custom strategy",
+      "price": 499,
+      "billingUnit": "month",
+      "limitKey": "customStrategies",
+      "quantity": 1
+    },
+    {
+      "id": "admin_slot",
+      "name": "Additional admin strategy",
+      "price": 699,
+      "billingUnit": "month",
+      "limitKey": "adminStrategies",
+      "quantity": 1
+    },
+    {
+      "id": "live_slot",
+      "name": "Additional live deployment",
+      "price": 299,
+      "billingUnit": "month",
+      "limitKey": "liveDeployments",
+      "quantity": 1
+    },
+    {
+      "id": "backtest_pack",
+      "name": "Additional backtests",
+      "price": 299,
+      "billingUnit": "one_time",
+      "limitKey": "monthlyBacktests",
+      "quantity": 50
+    },
+    {
+      "id": "configuration_session",
+      "name": "Personal strategy configuration session",
+      "price": 999,
+      "billingUnit": "one_time",
+      "limitKey": null,
+      "quantity": 1
+    }
+  ]
+}

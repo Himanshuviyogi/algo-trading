@@ -47,12 +47,34 @@ service cloud.firestore {
         // Delete: owner only
         allow delete: if isAuthenticated() && request.auth.uid == userId;
       }
+
+      // Usage tracking (backtest quota, feature counters) — owner-only.
+      // Doc: users/{uid}/usage/subscription  { period, backtests, ... }
+      match /usage/{usageDocId} {
+        allow read:  if isAuthenticated() && request.auth.uid == userId;
+        allow write: if isAuthenticated() && request.auth.uid == userId;
+      }
     }
     
     // Subscriptions collection
+    // TEMPORARY direct-activation model: users may create and update their OWN
+    // subscription doc (activate / extend / cancel). Later this will be
+    // replaced by admin-approved activation requests, at which point the
+    // update rules below are removed again.
     match /subscriptions/{subscriptionId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
+      allow read: if isAuthenticated()
+                  && (resource == null
+                      || resource.data.user_id == request.auth.uid
+                      || isAdmin());
+      // Doc id convention: {userId}_{planId} — owner-scoped.
+      allow create: if isAuthenticated()
+                    && request.resource.data.user_id == request.auth.uid
+                    && subscriptionId == request.auth.uid + '_' + request.resource.data.plan_id;
+      allow update: if isAuthenticated()
+                    && resource.data.user_id == request.auth.uid
+                    && request.resource.data.user_id == request.auth.uid
+                    && request.resource.data.plan_id == resource.data.plan_id;
+      allow delete: if false;
     }
     
     // Plans collection

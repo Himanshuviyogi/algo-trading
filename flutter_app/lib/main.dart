@@ -212,6 +212,7 @@ class _SessionManagerState extends State<_SessionManager> {
   late NotificationCubit _notificationCubit;
   late LivePriceCubit _livePriceCubit;
   late BrokerCubit _brokerCubit;
+  late EntitlementCubit _entitlementCubit;
   String? _currentUid;
 
   @override
@@ -239,6 +240,7 @@ class _SessionManagerState extends State<_SessionManager> {
     );
     _feedCubit = FeedCubit(recommendationRepository: recRepo);
     _plansCubit = PlansCubit(planRepository: planRepo);
+    _entitlementCubit = EntitlementCubit(planRepository: planRepo, userId: '');
 
     // NotificationCubit is created ONCE and kept alive for the entire app session.
     // The foreground message subscription must never be recreated — doing so
@@ -273,6 +275,7 @@ class _SessionManagerState extends State<_SessionManager> {
     _feedCubit.close();
     _plansCubit.close();
     _brokerCubit.close();
+    _entitlementCubit.close();
 
     _subscriptionCubit = SubscriptionCubit(
       subscriptionRepository: subRepo,
@@ -283,6 +286,8 @@ class _SessionManagerState extends State<_SessionManager> {
 
     _feedCubit = FeedCubit(recommendationRepository: recRepo);
     _plansCubit = PlansCubit(planRepository: planRepo)..loadPlans();
+    _entitlementCubit =
+        EntitlementCubit(planRepository: planRepo, userId: uid)..load();
 
     // Create a fresh BrokerCubit for this session and start streaming.
     final brokerRepo = context.read<BrokerRepository>();
@@ -309,6 +314,7 @@ class _SessionManagerState extends State<_SessionManager> {
     _notificationCubit.close();
     _livePriceCubit.close();
     _brokerCubit.close();
+    _entitlementCubit.close();
   }
 
   void _resetToIdle() {
@@ -316,6 +322,7 @@ class _SessionManagerState extends State<_SessionManager> {
     _feedCubit.close();
     _plansCubit.close();
     _brokerCubit.close();
+    _entitlementCubit.close();
     // NotificationCubit stays alive — just clear the userId
     _notificationCubit.updateUserId('');
     // LivePriceCubit stays alive — disconnect the socket on logout
@@ -335,6 +342,7 @@ class _SessionManagerState extends State<_SessionManager> {
     );
     _feedCubit = FeedCubit(recommendationRepository: recRepo);
     _plansCubit = PlansCubit(planRepository: planRepo);
+    _entitlementCubit = EntitlementCubit(planRepository: planRepo, userId: '');
 
     // Reset BrokerCubit to idle (uid = '') on logout.
     final brokerRepo = context.read<BrokerRepository>();
@@ -371,6 +379,7 @@ class _SessionManagerState extends State<_SessionManager> {
           BlocProvider<FeedCubit>.value(value: _feedCubit),
           BlocProvider<LivePriceCubit>.value(value: _livePriceCubit),
           BlocProvider<BrokerCubit>.value(value: _brokerCubit),
+          BlocProvider<EntitlementCubit>.value(value: _entitlementCubit),
         ],
         child: _AppShell(router: widget.router),
       ),

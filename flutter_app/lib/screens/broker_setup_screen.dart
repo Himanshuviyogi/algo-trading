@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../cubits/cubits.dart';
 import '../models/broker_connection.dart';
 import '../repositories/broker_repository.dart';
-import '../utils/app_theme.dart';
+import 'dart:ui' show ImageFilter;
+import 'package:shimmer/shimmer.dart';
 
 // ── BrokerSetupScreen ─────────────────────────────────────────────────────────
 //
@@ -15,12 +17,20 @@ import '../utils/app_theme.dart';
 //   • The setup form             (no connection, or user tapped "Reconfigure")
 
 class BrokerSetupScreen extends StatelessWidget {
-  const BrokerSetupScreen({super.key});
+  const BrokerSetupScreen({super.key, this.isOnboarding = false, this.onDone});
+
+  /// True when shown as part of the post-subscription onboarding flow.
+  /// Adds a "Skip for now" button and changes the title/subtitle.
+  final bool isOnboarding;
+
+  /// Called after a successful connect OR when the user taps "Skip".
+  /// The router uses this to mark broker onboarding done and cache the flag.
+  final Future<void> Function()? onDone;
 
   @override
   Widget build(BuildContext context) {
     return BlocConsumer<BrokerCubit, BrokerState>(
-      listener: (context, state) {
+      listener: (context, state) async {
         if (state is BrokerSaveSuccess) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -32,13 +42,18 @@ class BrokerSetupScreen extends StatelessWidget {
                   Text('Broker connected successfully'),
                 ],
               ),
-              backgroundColor: const Color(0xFF10B981),
+              backgroundColor: const Color(0xFF087F59),
               behavior: SnackBarBehavior.floating,
               margin: const EdgeInsets.all(16),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12)),
             ),
           );
+          // In onboarding mode, navigate forward after success
+          if (isOnboarding) {
+            await onDone?.call();
+            if (context.mounted) context.go('/home/dashboard');
+          }
         }
         if (state is BrokerSaveFailed) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -51,7 +66,7 @@ class BrokerSetupScreen extends StatelessWidget {
                   Expanded(child: Text(state.message)),
                 ],
               ),
-              backgroundColor: const Color(0xFFEF4444),
+              backgroundColor: const Color(0xFFC43853),
               behavior: SnackBarBehavior.floating,
               margin: const EdgeInsets.all(16),
               shape: RoundedRectangleBorder(
@@ -61,10 +76,28 @@ class BrokerSetupScreen extends StatelessWidget {
         }
       },
       builder: (context, state) {
-        return Scaffold(
-          backgroundColor: AuroraColors.background,
-          appBar: _buildAppBar(context),
-          body: _buildBody(context, state),
+        // Paint one continuous background across the entire route, not the
+        // scroll content. Keep the Scaffold's normal app-bar layout/insets.
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            const Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Color(0xFFF4F7FC), Color(0xFFE0F3F1), Color(0xFFDCE8FC)],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  ),
+                ),
+              ),
+            ),
+            Scaffold(
+              backgroundColor: Colors.transparent,
+              appBar: _buildAppBar(context),
+              body: SizedBox.expand(child: _buildBody(context, state)),
+            ),
+          ],
         );
       },
     );
@@ -72,30 +105,52 @@ class BrokerSetupScreen extends StatelessWidget {
 
   PreferredSizeWidget _buildAppBar(BuildContext context) {
     return AppBar(
-      backgroundColor: Colors.white,
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
-      titleSpacing: 0,
-      leading: IconButton(
+      titleSpacing: isOnboarding ? 20 : 0,
+      automaticallyImplyLeading: !isOnboarding,
+      leading: isOnboarding
+          ? null // no back button during onboarding
+          : IconButton(
         icon: const Icon(Icons.arrow_back_ios_new_rounded,
-            color: Color(0xFF111827), size: 20),
+            color: Color(0xFF14253C), size: 20),
         onPressed: () => Navigator.of(context).pop(),
       ),
-      title: const Text(
-        'Broker Setup',
-        style: TextStyle(
+      title: Text(
+        isOnboarding ? 'Connect Your Broker' : 'Broker Setup',
+        style: const TextStyle(
           fontWeight: FontWeight.w800,
           fontSize: 20,
-          color: Color(0xFF111827),
+          color: Color(0xFF14253C),
         ),
       ),
+      actions: isOnboarding
+          ? [
+        TextButton(
+          onPressed: () async {
+            await onDone?.call();
+            if (context.mounted) context.go('/home/dashboard');
+          },
+          child: const Text(
+            'Skip',
+            style: TextStyle(
+              color: Color(0xFF52647B),
+              fontWeight: FontWeight.w600,
+              fontSize: 14,
+            ),
+          ),
+        ),
+      ]
+          : null,
     );
   }
 
   Widget _buildBody(BuildContext context, BrokerState state) {
-    // Show spinner only on initial load (no data yet)
+    // Show layout-matched shimmer on initial load (no data yet)
     if (state is BrokerLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return const _BrokerSkeleton();
     }
 
     // Find Angel One connection if it exists
@@ -106,35 +161,41 @@ class BrokerSetupScreen extends StatelessWidget {
 
     final isSaving = state is BrokerSaving;
 
-    return Container(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [AuroraColors.background, Color(0xFFEFF2FB)],
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-        ),
-      ),
+    return SizedBox.expand(
       child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
           20,
-          20,
+          12,
           20,
           MediaQuery.of(context).padding.bottom + 24,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Onboarding progress hint
+            if (isOnboarding) ...[
+              _OnboardingStepBanner(),
+              const SizedBox(height: 20),
+            ],
             _BrokerSelectorHeader(selected: BrokerType.angelOne),
-            const SizedBox(height: 24),
+            const SizedBox(height: 14),
             if (existing != null && existing.isConnected)
               _ConnectedCard(
                 connection: existing,
                 isSaving: isSaving,
               )
             else
-              _SetupForm(isSaving: isSaving),
-            const SizedBox(height: 24),
+              _SetupForm(isSaving: isSaving, isOnboarding: isOnboarding),
+            const SizedBox(height: 14),
             _HelpCard(),
+            // Onboarding skip nudge at bottom
+            if (isOnboarding) ...[
+              const SizedBox(height: 8),
+              _SkipNudge(onSkip: () async {
+                await onDone?.call();
+                if (context.mounted) context.go('/home/dashboard');
+              }),
+            ],
           ],
         ),
       ),
@@ -154,80 +215,23 @@ class _BrokerSelectorHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Select Broker',
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: Colors.black54,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: BrokerType.values.map((broker) {
-            final isSelected = broker == selected;
-            return AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(14),
-                gradient: isSelected
-                    ? const LinearGradient(
-                        colors: [
-                          AuroraColors.violet,
-                          AuroraColors.violetLight
-                        ],
-                      )
-                    : null,
-                color: isSelected ? null : Colors.white,
-                border: Border.all(
-                  color: isSelected
-                      ? AuroraColors.violet
-                      : Colors.grey.shade200,
-                  width: 1.5,
-                ),
-                boxShadow: isSelected
-                    ? [
-                        BoxShadow(
-                          color: AuroraColors.violet.withOpacity(0.25),
-                          blurRadius: 12,
-                          offset: const Offset(0, 4),
-                        )
-                      ]
-                    : null,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.account_balance_rounded,
-                    size: 16,
-                    color:
-                        isSelected ? Colors.white : AuroraColors.violet,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    broker.displayName,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: isSelected
-                          ? Colors.white
-                          : const Color(0xFF374151),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }).toList(),
-        ),
-      ],
+    return _BrokerGlassCard(
+      padding: const EdgeInsets.all(12),
+      child: Row(children: [
+        Container(width: 42, height: 42,
+            decoration: BoxDecoration(color: const Color(0xFFE0F3F1),
+                borderRadius: BorderRadius.circular(10)),
+            child: const Icon(Icons.account_balance_rounded, color: Color(0xFF087F83))),
+        const SizedBox(width: 12),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(selected.displayName, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF14253C))),
+          const SizedBox(height: 3),
+          const Text('Trading account', style: TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+        ])),
+        const Icon(Icons.check_circle_rounded, size: 17, color: Color(0xFF087F83)),
+        const SizedBox(width: 5),
+        const Text('Selected', style: TextStyle(color: Color(0xFF087F83), fontSize: 11, fontWeight: FontWeight.w700)),
+      ]),
     );
   }
 }
@@ -254,95 +258,36 @@ class _ConnectedCard extends StatelessWidget {
 
     return Column(
       children: [
-        // ── Status card ──────────────────────────────────────────────────────
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.all(20),
-          decoration: _cardDecoration(),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    height: 44,
-                    width: 44,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFD1FAE5),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(
-                      Icons.check_circle_rounded,
-                      color: Color(0xFF059669),
-                      size: 24,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          connection.displayName,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF111827),
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        const Text(
-                          'Connected',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF059669),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  // Live indicator dot
-                  Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF10B981),
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color:
-                              const Color(0xFF10B981).withOpacity(0.5),
-                          blurRadius: 6,
-                          spreadRadius: 1,
-                        )
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 18),
-              const Divider(height: 1),
-              const SizedBox(height: 16),
-
-              _detailRow(
-                Icons.person_rounded,
-                'Client ID',
-                connection.clientId,
-              ),
-              const SizedBox(height: 10),
-              _detailRow(
-                Icons.access_time_rounded,
-                'Last verified',
-                verifiedText,
-              ),
-            ],
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [Color(0xFF064C58), Color(0xFF087F83), Color(0xFF197E78)]),
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: [BoxShadow(color: const Color(0xFF087F83).withOpacity(.18), blurRadius: 20, offset: const Offset(0, 8))],
           ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Icon(Icons.verified_rounded, color: Colors.white, size: 27),
+              const SizedBox(width: 10),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('BROKER ACCOUNT', style: TextStyle(color: Color(0xFFD3F3EB), fontSize: 10, letterSpacing: 1)),
+                const SizedBox(height: 4),
+                Text(connection.displayName, style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w700)),
+              ])),
+              Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5), decoration: BoxDecoration(color: const Color(0xFFD3F3EB), borderRadius: BorderRadius.circular(6)), child: const Text('Connected', style: TextStyle(color: Color(0xFF075D52), fontWeight: FontWeight.w700, fontSize: 11))),
+            ]),
+            const SizedBox(height: 18),
+            const Divider(color: Color(0x55FFFFFF), height: 1),
+            const SizedBox(height: 14),
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: _memberDetail('CLIENT ID', connection.clientId)),
+              const SizedBox(width: 12),
+              Expanded(child: _memberDetail('LAST VERIFIED', verifiedText)),
+            ]),
+          ]),
         ),
-
-        const SizedBox(height: 16),
-
+        const SizedBox(height: 14),
         // ── Action buttons ───────────────────────────────────────────────────
         Row(
           children: [
@@ -363,7 +308,7 @@ class _ConnectedCard extends StatelessWidget {
                 icon: Icons.edit_rounded,
                 loading: false,
                 onTap: () => _showReconfigureSheet(context),
-                color: AuroraColors.violet,
+                color: Color(0xFF087F83),
               ),
             ),
           ],
@@ -380,16 +325,24 @@ class _ConnectedCard extends StatelessWidget {
     );
   }
 
+  Widget _memberDetail(String label, String value) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Text(label, style: const TextStyle(color: Color(0xFFD3F3EB), fontSize: 10, letterSpacing: .5)),
+    const SizedBox(height: 5),
+    Text(value, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+  ],
+  );
+
   Widget _detailRow(IconData icon, String label, String value) {
     return Row(
       children: [
         Container(
           padding: const EdgeInsets.all(8),
           decoration: BoxDecoration(
-            color: const Color(0xFFEEF2FF),
+            color: const Color(0xFFE0F3F1),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: Icon(icon, size: 14, color: AuroraColors.violet),
+          child: Icon(icon, size: 14, color: Color(0xFF087F83)),
         ),
         const SizedBox(width: 10),
         Column(
@@ -484,7 +437,7 @@ class _ConnectedCard extends StatelessWidget {
                         cubit.delete(connection.brokerId);
                       },
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFFEF4444),
+                        backgroundColor: const Color(0xFFC43853),
                         minimumSize: const Size.fromHeight(48),
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14)),
@@ -507,67 +460,25 @@ class _ConnectedCard extends StatelessWidget {
 // Inline form shown when no broker is connected yet.
 
 class _SetupForm extends StatelessWidget {
-  const _SetupForm({required this.isSaving});
+  const _SetupForm({required this.isSaving, this.isOnboarding = false});
   final bool isSaving;
+  final bool isOnboarding;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Info banner
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: const Color(0xFFEEF2FF),
-            borderRadius: BorderRadius.circular(14),
-            border:
-                Border.all(color: AuroraColors.violet.withOpacity(0.2)),
-          ),
-          child: const Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.info_outline_rounded,
-                  color: AuroraColors.violet, size: 18),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Connect your Angel One account to enable auto order execution '
-                  'when trade signals are published.',
-                  style: TextStyle(fontSize: 13, color: Color(0xFF374151)),
-                ),
-              ),
-            ],
-          ),
-        ),
-
+    return _BrokerGlassCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Account credentials', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Color(0xFF14253C))),
+            SizedBox(height: 5),
+            Text('Connect and verify your broker account.', style: TextStyle(fontSize: 12, color: Color(0xFF52647B))),
+          ])),
+          Container(width: 36, height: 36, decoration: BoxDecoration(color: const Color(0xFFE0F3F1), borderRadius: BorderRadius.circular(10)), child: const Icon(Icons.lock_outline_rounded, color: Color(0xFF087F83), size: 19)),
+        ]),
         const SizedBox(height: 20),
-
-        // Form card
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(20),
-          decoration: _cardDecoration(),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Angel One Credentials',
-                style: TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Your credentials are encrypted and only used for order placement.',
-                style: TextStyle(
-                    fontSize: 12, color: Colors.grey.shade500),
-              ),
-              const SizedBox(height: 20),
-              _AngelOneForm(isSaving: isSaving),
-            ],
-          ),
-        ),
-      ],
+        _AngelOneForm(isSaving: isSaving),
+      ]),
     );
   }
 }
@@ -588,31 +499,28 @@ class _AngelOneForm extends StatefulWidget {
 class _AngelOneFormState extends State<_AngelOneForm> {
   final _formKey = GlobalKey<FormState>();
   final _clientIdCtrl = TextEditingController();
-  final _apiKeyCtrl = TextEditingController();
   final _totpCtrl = TextEditingController();
   final _pinCtrl = TextEditingController();
 
-  bool _obscureApiKey = true;
   bool _obscureTotp = true;
   bool _obscurePin = true;
 
   @override
   void dispose() {
     _clientIdCtrl.dispose();
-    _apiKeyCtrl.dispose();
     _totpCtrl.dispose();
     _pinCtrl.dispose();
     super.dispose();
   }
 
   void _submit() {
+    if (widget.isSaving || context.read<BrokerCubit>().state is BrokerSaving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
     FocusScope.of(context).unfocus();
 
     final input = BrokerConnectionInput(
       broker: BrokerType.angelOne,
       clientId: _clientIdCtrl.text.trim().toUpperCase(),
-      apiKey: _apiKeyCtrl.text.trim(),
       totpSecret: _totpCtrl.text.trim(),
       pin: _pinCtrl.text.trim(),
     );
@@ -646,24 +554,30 @@ class _AngelOneFormState extends State<_AngelOneForm> {
           ),
           const SizedBox(height: 14),
           _FormField(
-            controller: _apiKeyCtrl,
-            label: 'API Key',
-            hint: 'Your Angel One API key',
-            icon: Icons.vpn_key_outlined,
-            obscureText: _obscureApiKey,
+            controller: _pinCtrl,
+            label: 'MPIN',
+            hint: '4-digit login PIN',
+            icon: Icons.pin_outlined,
+            obscureText: _obscurePin,
+            keyboardType: TextInputType.number,
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(4),
+            ],
             suffixIcon: IconButton(
               icon: Icon(
-                _obscureApiKey
+                _obscurePin
                     ? Icons.visibility_outlined
                     : Icons.visibility_off_outlined,
                 size: 18,
                 color: Colors.grey,
               ),
               onPressed: () =>
-                  setState(() => _obscureApiKey = !_obscureApiKey),
+                  setState(() => _obscurePin = !_obscurePin),
             ),
             validator: (v) {
-              if (v == null || v.trim().isEmpty) return 'API key is required';
+              if (v == null || v.trim().isEmpty) return 'MPIN is required';
+              if (v.trim().length != 4) return 'MPIN must be exactly 4 digits';
               return null;
             },
           ),
@@ -671,7 +585,7 @@ class _AngelOneFormState extends State<_AngelOneForm> {
           _FormField(
             controller: _totpCtrl,
             label: 'TOTP Secret',
-            hint: 'Base-32 encoded secret key',
+            hint: 'Enter your TOTP secret',
             icon: Icons.lock_outline_rounded,
             obscureText: _obscureTotp,
             suffixIcon: IconButton(
@@ -697,62 +611,18 @@ class _AngelOneFormState extends State<_AngelOneForm> {
               return null;
             },
           ),
-          const SizedBox(height: 14),
-          _FormField(
-            controller: _pinCtrl,
-            label: 'MPIN (4-digit login PIN)',
-            hint: 'Your Angel One login PIN',
-            icon: Icons.pin_outlined,
-            obscureText: _obscurePin,
-            keyboardType: TextInputType.number,
-            inputFormatters: [
-              FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(4),
-            ],
-            suffixIcon: IconButton(
-              icon: Icon(
-                _obscurePin
-                    ? Icons.visibility_outlined
-                    : Icons.visibility_off_outlined,
-                size: 18,
-                color: Colors.grey,
-              ),
-              onPressed: () =>
-                  setState(() => _obscurePin = !_obscurePin),
-            ),
-            validator: (v) {
-              if (v == null || v.trim().isEmpty) return 'MPIN is required';
-              if (v.trim().length != 4) return 'MPIN must be exactly 4 digits';
-              return null;
-            },
-          ),
-          const SizedBox(height: 24),
-          SizedBox(
+          const Padding(padding: EdgeInsets.only(top: 8, bottom: 16), child: Align(alignment: Alignment.centerLeft, child: Text('Use the TOTP secret, not the temporary OTP.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
+          Container(
             width: double.infinity,
-            height: 52,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: saving ? [const Color(0xFF52647B), const Color(0xFF52647B)] : [const Color(0xFF087F83), const Color(0xFF245F9D)]),
+              borderRadius: BorderRadius.circular(10),
+              boxShadow: [BoxShadow(color: const Color(0xFF087F83).withOpacity(.16), blurRadius: 12, offset: const Offset(0, 5))],
+            ),
             child: ElevatedButton(
               onPressed: saving ? null : _submit,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AuroraColors.violet,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16)),
-              ),
-              child: saving
-                  ? const SizedBox(
-                      height: 20,
-                      width: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Text(
-                      'Connect & Verify',
-                      style: TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 15),
-                    ),
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.transparent, disabledBackgroundColor: Colors.transparent, foregroundColor: Colors.white, disabledForegroundColor: Colors.white, shadowColor: Colors.transparent, elevation: 0, minimumSize: const Size.fromHeight(48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+              child: saving ? Shimmer.fromColors(baseColor: const Color(0xFFBBDCD8), highlightColor: Colors.white, child: const Text('Connecting & verifying…')) : const Row(mainAxisAlignment: MainAxisAlignment.center, children: [Text('Connect & Verify', style: TextStyle(fontWeight: FontWeight.w700)), SizedBox(width: 12), Icon(Icons.arrow_forward_rounded, size: 17)]),
             ),
           ),
         ],
@@ -771,52 +641,106 @@ class _AngelOneFormSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    return Container(
-      padding:
-          EdgeInsets.fromLTRB(20, 24, 20, 24 + bottomInset),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Handle
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade300,
-                borderRadius: BorderRadius.circular(2),
+    return SingleChildScrollView(
+      child: Container(
+        padding:
+        EdgeInsets.fromLTRB(20, 24, 20, 24 + bottomInset),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(colors: [Color(0xFFF4F7FC), Color(0xFFE0F3F1)]),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Handle
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
             ),
+            const SizedBox(height: 20),
+            const Text(
+              'Reconfigure Angel One',
+              style:
+              TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Enter new credentials to replace the existing ones.',
+              style:
+              TextStyle(fontSize: 13, color: Colors.grey.shade500),
+            ),
+            const SizedBox(height: 20),
+            BlocConsumer<BrokerCubit, BrokerState>(
+              listener: (context, state) {
+                if (state is BrokerSaveSuccess) {
+                  Navigator.of(context).pop();
+                }
+              },
+              builder: (context, state) {
+                return _AngelOneForm(isSaving: state is BrokerSaving);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── _OnboardingStepBanner ─────────────────────────────────────────────────────
+// Shows onboarding progress: step 3 of 3
+
+class _OnboardingStepBanner extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Column(children: [
+      Row(children: List.generate(3, (i) => Expanded(child: Container(
+        height: 4, margin: EdgeInsets.only(right: i == 2 ? 0 : 5),
+        decoration: BoxDecoration(color: const Color(0xFF087F83), borderRadius: BorderRadius.circular(3)),
+      )))),
+      const SizedBox(height: 7),
+      const Row(children: [
+        Text('FINAL STEP', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF52647B), letterSpacing: 1)),
+        Spacer(), Text('03 / 03', style: TextStyle(fontSize: 10, color: Color(0xFF087F83), fontWeight: FontWeight.w700)),
+      ]),
+    ]);
+  }
+}
+
+// ── _SkipNudge ────────────────────────────────────────────────────────────────
+// Soft skip option at the bottom of onboarding broker screen
+
+class _SkipNudge extends StatelessWidget {
+  const _SkipNudge({required this.onSkip});
+  final VoidCallback onSkip;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: TextButton(
+        onPressed: onSkip,
+        child: RichText(
+          text: const TextSpan(
+            style: TextStyle(fontSize: 13, color: Color(0xFF52647B)),
+            children: [
+              TextSpan(text: "I'll connect my broker later  "),
+              TextSpan(
+                text: 'Skip →',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF087F83),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 20),
-          const Text(
-            'Reconfigure Angel One',
-            style:
-                TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Enter new credentials to replace the existing ones.',
-            style:
-                TextStyle(fontSize: 13, color: Colors.grey.shade500),
-          ),
-          const SizedBox(height: 20),
-          BlocConsumer<BrokerCubit, BrokerState>(
-            listener: (context, state) {
-              if (state is BrokerSaveSuccess) {
-                Navigator.of(context).pop();
-              }
-            },
-            builder: (context, state) {
-              return _AngelOneForm(isSaving: state is BrokerSaving);
-            },
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -824,64 +748,177 @@ class _AngelOneFormSheet extends StatelessWidget {
 
 // ── _HelpCard ─────────────────────────────────────────────────────────────────
 
-class _HelpCard extends StatelessWidget {
+class _HelpCard extends StatefulWidget {
+  @override
+  State<_HelpCard> createState() => _HelpCardState();
+}
+
+class _HelpCardState extends State<_HelpCard> {
+  bool _expanded = false;
+
   @override
   Widget build(BuildContext context) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
-        color: const Color(0xFFFFF8E1),
-        border: Border.all(color: Colors.orange.shade200),
+        color: const Color(0xEFFFFFFF),
+        border: Border.all(color: const Color(0xFFD5E0ED)),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(Icons.help_outline_rounded,
-                  color: Colors.orange.shade700, size: 18),
-              const SizedBox(width: 8),
-              Text(
-                'Where to find these?',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.orange.shade800,
-                ),
+          // ── Header (always visible) ──────────────────────────────────────
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            borderRadius: BorderRadius.circular(18),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  Icon(Icons.help_outline_rounded,
+                      color: const Color(0xFF087F83), size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Need help connecting?',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF52647B),
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    _expanded
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    color: const Color(0xFF087F83),
+                    size: 20,
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-          const SizedBox(height: 10),
-          _helpItem('Client ID',
-              'Your Angel One login ID (e.g. A123456).'),
-          _helpItem('API Key',
-              'Generate from Angel One SmartAPI portal → My Profile → API Key.'),
-          _helpItem('TOTP Secret',
-              'Shown once when you enable TOTP in Angel One → Settings → Security. Copy the base-32 secret before closing.'),
-          _helpItem('MPIN',
-              'Your 4-digit Angel One login PIN (same one you use to log in to the Angel One app).'),
+
+          // ── Expandable step-by-step guide ────────────────────────────────
+          if (_expanded) ...[
+            const Divider(height: 1, indent: 16, endIndent: 16),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Use your broker account credentials and consult the official broker documentation if needed.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: const Color(0xFF14253C),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  _step(
+                    '1',
+                    'Find your Client ID',
+                    'Open the AngelOne app → tap your profile photo (top left) → your Client ID is shown below your name (e.g. A123456).',
+                  ),
+                  _step(
+                    '2',
+                    'Find your MPIN',
+                    'This is the same 4-digit PIN you use to log into the AngelOne app every day.',
+                  ),
+                  _step(
+                    '3',
+                    'Get your TOTP Secret (one-time setup)',
+                    'Refer to the official Angel One security settings and TOTP setup guide. Keep your secret private.',
+                    highlight: true,
+                  ),
+                  const SizedBox(height: 4),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE0F3F1),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFD5E0ED)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.lock_outline_rounded,
+                            size: 14, color: const Color(0xFF087F83)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Never share your broker credentials outside a trusted connection flow.',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: const Color(0xFF52647B),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _helpItem(String label, String description) {
+  Widget _step(String number, String title, String description,
+      {bool highlight = false}) {
     return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: RichText(
-        text: TextSpan(
-          style: const TextStyle(
-              fontSize: 12, color: Color(0xFF374151)),
-          children: [
-            TextSpan(
-              text: '$label: ',
-              style: const TextStyle(fontWeight: FontWeight.w700),
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              color: highlight ? const Color(0xFF087F83) : const Color(0xFFD5E0ED),
+              shape: BoxShape.circle,
             ),
-            TextSpan(text: description),
-          ],
-        ),
+            child: Center(
+              child: Text(
+                number,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: highlight ? Colors.white : const Color(0xFF52647B),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF14253C),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  description,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: const Color(0xFF52647B),
+                    height: 1.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -922,48 +959,54 @@ class _FormField extends StatelessWidget {
           style: const TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w600,
-            color: Color(0xFF374151),
+            color: Color(0xFF52647B),
           ),
         ),
         const SizedBox(height: 6),
         TextFormField(
           controller: controller,
           obscureText: obscureText,
+          autocorrect: false,
+          enableSuggestions: false,
+          readOnly: context.watch<BrokerCubit>().state is BrokerSaving,
           inputFormatters: inputFormatters,
           validator: validator,
           keyboardType: keyboardType,
           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
           decoration: InputDecoration(
+            isDense: true,
+            labelText: null,
+            prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 44),
             hintText: hint,
             hintStyle:
-                TextStyle(color: Colors.grey.shade400, fontSize: 13),
-            prefixIcon: Icon(icon, size: 18, color: AuroraColors.violet),
+            TextStyle(color: Colors.grey.shade600, fontSize: 13),
+            prefixIcon: Icon(icon, size: 18, color: Color(0xFF087F83)),
             suffixIcon: suffixIcon,
             filled: true,
-            fillColor: const Color(0xFFF8F9FF),
+            fillColor: const Color(0xFFF4F7FC),
             contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16, vertical: 14),
+                horizontal: 12, vertical: 13),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide(color: Colors.grey.shade200),
+              borderRadius: BorderRadius.circular(9),
+              borderSide: BorderSide(color: const Color(0xFFD5E0ED)),
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide(color: Colors.grey.shade200),
+              borderRadius: BorderRadius.circular(9),
+              borderSide: BorderSide(color: const Color(0xFFD5E0ED)),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(9),
               borderSide:
-                  const BorderSide(color: AuroraColors.violet, width: 1.5),
+              const BorderSide(color: Color(0xFF087F83), width: 1.5),
             ),
             errorBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: Color(0xFFEF4444)),
+              borderRadius: BorderRadius.circular(9),
+              borderSide: const BorderSide(color: Color(0xFFC43853)),
             ),
             focusedErrorBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(9),
               borderSide:
-                  const BorderSide(color: Color(0xFFEF4444), width: 1.5),
+              const BorderSide(color: Color(0xFFC43853), width: 1.5),
             ),
           ),
         ),
@@ -989,21 +1032,18 @@ class _OutlineButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = color ?? const Color(0xFF374151);
+    final c = color ?? const Color(0xFF52647B);
     return OutlinedButton.icon(
       onPressed: loading ? null : onTap,
       icon: loading
-          ? SizedBox(
-              height: 14,
-              width: 14,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: c,
-              ),
-            )
+          ? Shimmer.fromColors(
+        baseColor: c.withOpacity(0.35),
+        highlightColor: c,
+        child: Icon(icon, size: 16, color: c),
+      )
           : Icon(icon, size: 16, color: c),
       label: Text(
-        label,
+        loading ? 'Verifying…' : label,
         style: TextStyle(
           color: c,
           fontWeight: FontWeight.w600,
@@ -1014,7 +1054,7 @@ class _OutlineButton extends StatelessWidget {
         minimumSize: const Size.fromHeight(46),
         side: BorderSide(color: c.withOpacity(0.4)),
         shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
     );
   }
@@ -1031,21 +1071,21 @@ class _DangerButton extends StatelessWidget {
       width: double.infinity,
       height: 48,
       child: OutlinedButton.icon(
-        onPressed: onTap,
+        onPressed: context.watch<BrokerCubit>().state is BrokerSaving ? null : onTap,
         icon: const Icon(Icons.link_off_rounded,
-            size: 16, color: Color(0xFFEF4444)),
+            size: 16, color: Color(0xFFC43853)),
         label: Text(
           label,
           style: const TextStyle(
-            color: Color(0xFFEF4444),
+            color: Color(0xFFC43853),
             fontWeight: FontWeight.w600,
             fontSize: 13,
           ),
         ),
         style: OutlinedButton.styleFrom(
-          side: const BorderSide(color: Color(0xFFEF4444)),
+          side: BorderSide.none,
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         ),
       ),
     );
@@ -1055,19 +1095,86 @@ class _DangerButton extends StatelessWidget {
 // ── Shared card decoration ────────────────────────────────────────────────────
 
 BoxDecoration _cardDecoration() => BoxDecoration(
-      borderRadius: BorderRadius.circular(20),
-      gradient: LinearGradient(
-        colors: [
-          Colors.white.withOpacity(0.95),
-          Colors.white.withOpacity(0.80),
-        ],
+  borderRadius: BorderRadius.circular(20),
+  gradient: LinearGradient(
+    colors: [
+      const Color(0xF0FFFFFF),
+      const Color(0xCFEAF4FA),
+    ],
+  ),
+  border: Border.all(color: const Color(0xFFD5E0ED)),
+  boxShadow: [
+    BoxShadow(
+      color: Colors.black.withOpacity(0.04),
+      blurRadius: 16,
+      offset: const Offset(0, 8),
+    ),
+  ],
+);
+
+
+// Local reusable frosted surface. Blur is clipped to the card bounds.
+class _BrokerGlassCard extends StatelessWidget {
+  const _BrokerGlassCard({required this.child, this.padding = const EdgeInsets.all(16)});
+  final EdgeInsetsGeometry padding;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(20),
+    child: BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+      child: Container(
+        width: double.infinity,
+        padding: padding,
+        decoration: _cardDecoration(),
+        child: child,
       ),
-      border: Border.all(color: Colors.white.withOpacity(0.6)),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withOpacity(0.04),
-          blurRadius: 16,
-          offset: const Offset(0, 8),
+    ),
+  );
+}
+
+class _BrokerSkeleton extends StatelessWidget {
+  const _BrokerSkeleton();
+
+  Widget _bar(double height, double width) => Container(
+    height: height, width: width,
+    decoration: BoxDecoration(color: Colors.white,
+        borderRadius: BorderRadius.circular(12)),
+  );
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'Loading broker setup',
+    child: ExcludeSemantics(
+      child: SizedBox.expand(
+        child: Shimmer.fromColors(
+          baseColor: const Color(0xFFD5E0ED),
+          highlightColor: const Color(0xFFF8FAFC),
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              Align(alignment: Alignment.centerLeft, child: _bar(13, 110)),
+              const SizedBox(height: 12),
+              Align(alignment: Alignment.centerLeft, child: _bar(44, 150)),
+              const SizedBox(height: 24),
+              _bar(72, double.infinity),
+              const SizedBox(height: 24),
+              Align(alignment: Alignment.centerLeft, child: _bar(22, 190)),
+              const SizedBox(height: 18),
+              for (var i = 0; i < 3; i++) ...[
+                Align(alignment: Alignment.centerLeft, child: _bar(12, 100)),
+                const SizedBox(height: 8),
+                _bar(52, double.infinity),
+                const SizedBox(height: 14),
+              ],
+              _bar(52, double.infinity),
+              const SizedBox(height: 24),
+              _bar(140, double.infinity),
+            ],
+          ),
         ),
-      ],
-    );
+      ),
+    ),
+  );
+}

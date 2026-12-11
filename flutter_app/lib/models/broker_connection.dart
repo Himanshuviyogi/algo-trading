@@ -34,7 +34,7 @@ enum BrokerType {
 ///
 /// Stored at: `users/{uid}/broker_connections/{broker_id}`
 ///
-/// Sensitive fields (apiKey, totpSecret) are write-only — they are never
+/// Sensitive fields (totpSecret, pin) are write-only — they are never
 /// read back into this model. The model only tracks connection status and
 /// the non-sensitive client ID so the UI can show who is connected.
 class BrokerConnection extends Equatable {
@@ -91,7 +91,7 @@ class BrokerConnection extends Equatable {
 
   // ── toFirestore ────────────────────────────────────────────────────────────
 
-  /// Safe fields only — never includes apiKey or totpSecret.
+  /// Safe fields only — never includes totpSecret or pin.
   Map<String, dynamic> toFirestore() => {
         'broker_id':        brokerId,
         'client_id':        clientId,
@@ -131,32 +131,36 @@ class BrokerConnection extends Equatable {
 // ── BrokerConnectionInput ─────────────────────────────────────────────────────
 
 /// Input DTO used when saving a new or updated broker connection.
-/// Contains the sensitive fields (apiKey, totpSecret, pin) that are passed to
-/// Firestore once and never read back into the Flutter app.
+///
+/// Only three fields are needed from the user:
+///   - clientId   : their Angel One login ID (e.g. "A123456")
+///   - pin        : their 4-digit MPIN
+///   - totpSecret : base-32 TOTP secret from Angel One Security settings
+///
+/// The platform's own API key (X-PrivateKey) is kept server-side in env vars
+/// and is never required from users. This matches how platforms like AlgoTest
+/// and Sensibull handle AngelOne broker connections.
 class BrokerConnectionInput {
   const BrokerConnectionInput({
     required this.broker,
     required this.clientId,
-    required this.apiKey,
     required this.totpSecret,
     required this.pin,
   });
 
   final BrokerType broker;
   final String clientId;
-  final String apiKey;
 
   /// TOTP secret key (base-32 encoded) used by the price server to generate
   /// time-based OTPs for Angel One programmatic login.
   final String totpSecret;
 
-  /// Angel One 4-digit MPIN (login password).
+  /// Angel One 4-digit MPIN.
   final String pin;
 
   Map<String, dynamic> toFirestore() => {
         'broker_id':    broker.id,
         'client_id':    clientId,
-        'api_key':      apiKey,
         'totp_secret':  totpSecret,
         'pin':          pin,
         'is_connected': false, // set to true by price server after verification

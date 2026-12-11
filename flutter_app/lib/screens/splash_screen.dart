@@ -1,6 +1,8 @@
 import 'dart:math';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:shimmer/shimmer.dart';
+import '../utils/app_theme.dart';
 
 /// ======================================================
 /// 🔥 SPLASH STYLE ENUM
@@ -12,6 +14,11 @@ enum SplashStyle {
   cyberpunk,
   minimal,
   aurora, // ✨ new
+  pearlGlass,
+  marketPulse,
+  orbit,
+  monogram,
+  prism,
 }
 
 /// ======================================================
@@ -22,7 +29,7 @@ class SplashScreen extends StatelessWidget {
   const SplashScreen({super.key});
 
   /// 🔥 CHANGE STYLE HERE
-  static const SplashStyle currentStyle = SplashStyle.aurora;
+  static const SplashStyle currentStyle = SplashStyle.marketPulse;
 
   @override
   Widget build(BuildContext context) {
@@ -37,6 +44,12 @@ class SplashScreen extends StatelessWidget {
         return const MinimalSplash();
       case SplashStyle.aurora:
         return const AuroraSplash();
+      case SplashStyle.pearlGlass:
+      case SplashStyle.marketPulse:
+      case SplashStyle.orbit:
+      case SplashStyle.monogram:
+      case SplashStyle.prism:
+        return _ModernSplash(style: currentStyle);
     }
   }
 }
@@ -158,7 +171,7 @@ class _AuroraSplashState extends State<AuroraSplash>
     final size = MediaQuery.of(context).size;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F5FF),
+      backgroundColor: AppColors.bg,
       body: AnimatedBuilder(
         animation: _blobCtrl,
         builder: (_, child) {
@@ -169,34 +182,22 @@ class _AuroraSplashState extends State<AuroraSplash>
               Positioned(
                 top: -100 + t * 60,
                 left: -80 + t * 40,
-                child: _Blob(
-                  size: 300,
-                  color: const Color(0xFF7C3AED).withOpacity(0.13),
-                ),
+                child: _Blob(size: 300, color: AppColors.brandA.withValues(alpha: 0.12)),
               ),
               Positioned(
                 bottom: -120 + t * 70,
                 right: -80 - t * 30,
-                child: _Blob(
-                  size: 340,
-                  color: const Color(0xFFDB2777).withOpacity(0.10),
-                ),
+                child: _Blob(size: 340, color: AppColors.brandB.withValues(alpha: 0.09)),
               ),
               Positioned(
                 top: size.height * 0.38 - t * 40,
                 right: -50 + t * 25,
-                child: _Blob(
-                  size: 180,
-                  color: const Color(0xFF0284C7).withOpacity(0.08),
-                ),
+                child: _Blob(size: 180, color: AppColors.info.withValues(alpha: 0.07)),
               ),
               Positioned(
                 top: size.height * 0.18 + t * 20,
                 right: size.width * 0.15 - t * 10,
-                child: _Blob(
-                  size: 120,
-                  color: const Color(0xFFEA580C).withOpacity(0.07),
-                ),
+                child: _Blob(size: 120, color: AppColors.orange.withValues(alpha: 0.06)),
               ),
 
               // ── centred content ──────────────────────────
@@ -248,7 +249,7 @@ class _AuroraSplashState extends State<AuroraSplash>
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
-                      color: Color(0xFF94A3B8),
+                      color: AppColors.textMuted,
                       letterSpacing: 0.3,
                     ),
                   ),
@@ -282,19 +283,15 @@ class _LogoRing extends StatelessWidget {
       height: 126,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: const LinearGradient(
-          colors: [Color(0xFF7C3AED), Color(0xFFDB2777)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        gradient: AppColors.gradBrand,
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF7C3AED).withOpacity(0.30),
+            color: AppColors.brandA.withValues(alpha: 0.30),
             blurRadius: 32,
             offset: const Offset(0, 10),
           ),
           BoxShadow(
-            color: const Color(0xFFDB2777).withOpacity(0.20),
+            color: AppColors.brandB.withValues(alpha: 0.18),
             blurRadius: 48,
             offset: const Offset(0, 16),
           ),
@@ -304,7 +301,7 @@ class _LogoRing extends StatelessWidget {
       child: Container(
         decoration: const BoxDecoration(
           shape: BoxShape.circle,
-          color: Color(0xFFF6F5FF),
+          color: AppColors.bg,
         ),
         padding: const EdgeInsets.all(20),
         child: Image.asset(
@@ -337,11 +334,7 @@ class _GradientText extends StatelessWidget {
   Widget build(BuildContext context) {
     return ShaderMask(
       blendMode: BlendMode.srcIn,
-      shaderCallback: (bounds) => const LinearGradient(
-        colors: [Color(0xFF7C3AED), Color(0xFFDB2777)],
-        begin: Alignment.centerLeft,
-        end: Alignment.centerRight,
-      ).createShader(bounds),
+      shaderCallback: (bounds) => AppColors.gradBrand.createShader(bounds),
       child: Text(
         text,
         style: TextStyle(
@@ -415,11 +408,7 @@ class _SignalBarsLoaderState extends State<_SignalBarsLoader>
               height: _heights[i] * _anims[i].value,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(3),
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF7C3AED), Color(0xFFDB2777)],
-                  begin: Alignment.bottomCenter,
-                  end: Alignment.topCenter,
-                ),
+                gradient: AppColors.gradBrand,
               ),
             );
           },
@@ -1098,4 +1087,146 @@ class _MinimalSplashState extends State<MinimalSplash>
       ),
     );
   }
+}
+
+// Five additional light splash variants. No routing or startup delay is added.
+class _ModernSplash extends StatefulWidget {
+  const _ModernSplash({required this.style});
+  final SplashStyle style;
+  @override
+  State<_ModernSplash> createState() => _ModernSplashState();
+}
+
+class _ModernSplashState extends State<_ModernSplash>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _motion;
+  @override
+  void initState() {
+    super.initState();
+    _motion = AnimationController(vsync: this,
+        duration: const Duration(seconds: 6))..repeat();
+  }
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = widget.style;
+    final (bg, accent, secondary, tagline) = switch (style) {
+      SplashStyle.marketPulse => (const Color(0xFFF0F7F4), const Color(0xFF087F59), const Color(0xFF087F83), 'AI-Powered Algo Trading'),
+      SplashStyle.orbit => (const Color(0xFFEAF0FC), const Color(0xFF3467B5), const Color(0xFF087F83), 'AI-Powered Algo Trading'),
+      SplashStyle.monogram => (const Color(0xFFFFFFFF), const Color(0xFF14253C), const Color(0xFF64748B), 'Simple. Smart. Powerful.'),
+      SplashStyle.prism => (const Color(0xFFF4F1FC), const Color(0xFF6554A4), const Color(0xFF087F83), 'AI-Powered Algo Trading'),
+      _ => (const Color(0xFFF4F7FC), const Color(0xFF087F83), const Color(0xFF3467B5), 'AI-Powered Algo Trading'),
+    };
+    final reduceMotion = MediaQuery.of(context).disableAnimations;
+    final content = Column(mainAxisSize: MainAxisSize.min, children: [
+      SizedBox(width: 174, height: 174, child: Stack(alignment: Alignment.center, children: [
+        if (style == SplashStyle.orbit)
+          AnimatedBuilder(animation: _motion, builder: (_, __) => CustomPaint(
+            size: const Size(174, 174),
+            painter: _SplashMotif(style, accent, secondary, reduceMotion ? 0 : _motion.value),
+          )),
+        Container(width: style == SplashStyle.monogram ? 90 : 106,
+          height: style == SplashStyle.monogram ? 90 : 106,
+          padding: const EdgeInsets.all(19),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: .91),
+            borderRadius: BorderRadius.circular(style == SplashStyle.orbit ? 60 : 28),
+            border: Border.all(color: accent.withValues(alpha: .18)),
+            boxShadow: style == SplashStyle.monogram ? [] : [BoxShadow(
+                color: accent.withValues(alpha: .14), blurRadius: 30, offset: const Offset(0, 12))],
+          ),
+          child: Image.asset('assets/images/small_logo.png', fit: BoxFit.contain),
+        ),
+      ])),
+      const SizedBox(height: 12),
+      Text('AlgoEdge', textAlign: TextAlign.center, style: TextStyle(
+          color: const Color(0xFF14253C), fontSize: 34, fontWeight: FontWeight.w800,
+          letterSpacing: style == SplashStyle.monogram ? -1.4 : -.6)),
+      const SizedBox(height: 8),
+      Text(tagline, textAlign: TextAlign.center, style: const TextStyle(
+          color: Color(0xFF52647B), fontSize: 14, fontWeight: FontWeight.w500)),
+      const SizedBox(height: 152),
+      Semantics(label: 'Loading application', child: reduceMotion
+          ? _loadingBar(accent)
+          : Shimmer.fromColors(baseColor: accent.withValues(alpha: .20),
+          highlightColor: accent.withValues(alpha: .85), child: _loadingBar(accent))),
+      const SizedBox(height: 6),
+      const Text('Initializing workspace', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+    ]);
+    return Scaffold(backgroundColor: bg, body: Stack(fit: StackFit.expand, children: [
+      DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+          begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [bg, Colors.white, Color.lerp(bg, secondary, .12)!]))),
+      if (style != SplashStyle.monogram && style != SplashStyle.orbit)
+        Positioned.fill(child: IgnorePointer(child: AnimatedBuilder(animation: _motion,
+            builder: (_, __) => CustomPaint(painter: _SplashMotif(style, accent, secondary,
+                reduceMotion ? 0 : _motion.value))))),
+      SafeArea(child: Center(child: SingleChildScrollView(padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 340),
+              child: style == SplashStyle.pearlGlass
+                  ? ClipRRect(borderRadius: BorderRadius.circular(32), child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                  child: Container(padding: const EdgeInsets.fromLTRB(30, 12, 30, 36),
+                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: .58),
+                          borderRadius: BorderRadius.circular(32), border: Border.all(color: Colors.white)),
+                      child: content)))
+                  : content)))),
+    ]));
+  }
+  Widget _loadingBar(Color accent) => Container(width: 104, height: 5,
+      decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(8)));
+}
+
+class _SplashMotif extends CustomPainter {
+  const _SplashMotif(this.style, this.accent, this.secondary, this.phase);
+  final SplashStyle style;
+  final Color accent, secondary;
+  final double phase;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()..isAntiAlias = true;
+    final center = size.center(Offset.zero);
+    if (style == SplashStyle.orbit) {
+      for (final r in [67.0, 84.0]) {
+        p..style = PaintingStyle.stroke..strokeWidth = 1.3..color = accent.withValues(alpha: .23);
+        canvas.drawCircle(center, r, p);
+        final a = phase * 2 * pi + r / 20;
+        p..style = PaintingStyle.fill..color = r == 67 ? secondary : accent;
+        canvas.drawCircle(center + Offset(cos(a)*r, sin(a)*r), 4, p);
+      }
+      return;
+    }
+    if (style == SplashStyle.marketPulse) {
+      final y = size.height * .73;
+      for (var i=0; i<19; i++) {
+        final x = size.width * (i+1)/20;
+        final h = 18 + 26 * (1 + sin(i * 1.7 + phase*2*pi));
+        p..color = (i%3==0 ? const Color(0xFFC43853) : accent).withValues(alpha: .18)..strokeWidth=1.2;
+        canvas.drawLine(Offset(x,y-h-14),Offset(x,y+12),p);
+        canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(x-4,y-h,8,h),const Radius.circular(2)),p);
+      }
+      return;
+    }
+    for (var i=0;i<3;i++) {
+      final c = Offset(size.width*(i==1? 9:.15),size.height*(.16+i*.32));
+      final r = size.width*(.45+i*.08);
+      p..shader = RadialGradient(colors: [(i==1?secondary:accent).withValues(alpha: .18),Colors.transparent]).createShader(Rect.fromCircle(center:c,radius:r));
+      canvas.drawCircle(c + Offset(sin(phase*2*pi+i)*18,cos(phase*2*pi+i)*12),r,p);
+      p.shader=null;
+    }
+    if (style == SplashStyle.prism) {
+      p..color=secondary.withValues(alpha:.10)..style=PaintingStyle.stroke..strokeWidth=1.2;
+      for(var i=0;i<4;i++) {
+        final path=Path()..moveTo(size.width*.1,size.height*(.25+i*.08))..lineTo(size.width*.9,size.height*(.10+i*.08))..lineTo(size.width*.75,size.height*(.60+i*.08))..close();
+        canvas.drawPath(path,p);
+      }
+    }
+  }
+  @override
+  bool shouldRepaint(covariant _SplashMotif old) => old.phase != phase || old.style != style || old.accent != accent || old.secondary != secondary;
 }

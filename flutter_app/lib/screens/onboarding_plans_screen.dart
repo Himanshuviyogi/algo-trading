@@ -1,625 +1,231 @@
-import 'dart:ui';
-
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-
+import 'package:intl/intl.dart';
+import 'package:shimmer/shimmer.dart';
 import '../blocs/auth_bloc.dart';
 import '../cubits/cubits.dart';
 import '../models/models.dart';
 import '../repositories/user_repository.dart';
 import '../services/local_storage_service.dart';
-import '../widgets/activation_request_sheet.dart';
-import '../utils/app_theme.dart';
 
-/// Shown after profile setup (or on first login with no subscriptions)
-/// to recommend plans before entering the main app.
+const _teal = Color(0xFF087F83);
+const _ink = Color(0xFF14253C);
+const _muted = Color(0xFF52647B);
+const _border = Color(0xFFD5E0ED);
+const _loss = Color(0xFFC43853);
+String _money(num n) => '₹${NumberFormat('#,##,##0', 'en_IN').format(n)}';
+
 class OnboardingPlansScreen extends StatefulWidget {
   const OnboardingPlansScreen({super.key, this.onSubscribed});
-
   final VoidCallback? onSubscribed;
-
   @override
-  State<OnboardingPlansScreen> createState() =>
-      _OnboardingPlansScreenState();
+  State<OnboardingPlansScreen> createState() => _OnboardingPlansScreenState();
 }
 
 class _OnboardingPlansScreenState extends State<OnboardingPlansScreen> {
-  late final PageController _pageController;
-  int _currentIndex = 0;
+  String? _selectedId;
+  int _months = 1;
+  bool _busy = false;
+  bool _expanded = false;
 
-  @override
-  void initState() {
-    super.initState();
+  int _price(SubscriptionPlan p) => switch (_months) {
+    3 => p.pricing.threeMonth,
+    6 => p.pricing.sixMonth,
+    12 => p.pricing.oneYear,
+    _ => p.pricing.oneMonth,
+  };
+  String get _term => _months == 12 ? '1 year' : _months == 1 ? '1 month' : '$_months months';
 
-    _pageController = PageController(
-      viewportFraction: 0.85, // 🔥 side preview cards
-    );
+  void _finish() {
+    if (!mounted) return;
+    widget.onSubscribed?.call();
+    // Go to broker onboarding next — router will redirect to dashboard if already done
+    if (mounted) context.go('/broker-onboarding');
   }
 
-  @override
-  void dispose() {
-    _pageController.dispose(); // ✅ important
-    super.dispose();
+  Future<void> _skip() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final auth = context.read<AuthBloc>().state;
+      final local = context.read<LocalStorageService>();
+      final repository = context.read<UserRepository>();
+      if (auth is AuthAuthenticated) {
+        await local.setOnboardingSkipped(auth.uid);
+        try { await repository.markOnboardingSkipped(auth.uid); } catch (_) {}
+      }
+      _finish();
+    } catch (e) { _error(e); }
+    finally { if (mounted) setState(() => _busy = false); }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+  void _error(Object e) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()), backgroundColor: _loss));
+  }
 
-    return Scaffold(
-      backgroundColor:  AuroraColors.background,
-      body: Stack(
-        children: [
-          // / 🔥 FULL BACKGROUND (FIXED)
-          Positioned.fill(
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: Alignment.topCenter,
-                  radius: 1.2,
-                  colors: [
-                    AuroraColors.violet.withOpacity(0.12),
-                    AuroraColors.background,
-                  ],
-                ),
-              ),
-            ),
-          ),
+  Future<void> _subscribe(SubscriptionPlan plan) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      // Existing temporary direct activation. Production must verify payment server-side.
+      await context.read<SubscriptionCubit>().subscribe(plan.id, durationMonths: _months);
+      _finish();
+    } catch (e) { _error(e); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
 
-          Positioned.fill(
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: Alignment.bottomRight,
-                  radius: 1.2,
-                  colors: [
-                    AuroraColors.violet.withOpacity(0.12),
-                    AuroraColors.background,
-                  ],
-                ),
-              ),
-            ),
-          ),
-          SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                /// 🔥 HEADER
-                Container(
-                  padding: const EdgeInsets.fromLTRB(24, 40, 24, 20),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        AuroraColors.violet.withOpacity(0.08),
-                        Colors.transparent,
-                      ],
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            height: 54,
-                            width: 54,
-                            decoration: BoxDecoration(
-                              gradient: const LinearGradient(
-                                colors: [
-                                  AuroraColors.violet,
-                                  AuroraColors.violetLight
-                                ],
-                              ),
-                              borderRadius: BorderRadius.circular(18),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: AuroraColors.violet
-                                      .withOpacity(0.4),
-                                  blurRadius: 16,
-                                  offset: const Offset(0, 6),
-                                )
-                              ],
-                            ),
-                            child: const Icon(Icons.auto_awesome,
-                                color: Colors.white),
-                          ),
-                          const SizedBox(width: 12),
-                          const Text(
-                            "Upgrade",
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              color: AuroraColors.violet,
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 10),
-
-                      const Text(
-                        'Choose your plan',
-                        style: TextStyle(
-                          fontSize: 28,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-
-                      const SizedBox(height: 8),
-
-                      Text(
-                        'Unlock premium features & better recommendations.',
-                        style: TextStyle(
-                          fontSize: 15,
-                          color: Colors.grey[600],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 14),
-
-                /// 🔥 CONTENT
-                Expanded(
-                  child: BlocBuilder<PlansCubit, PlansState>(
-                    builder: (context, state) {
-                      if (state is PlansLoading) {
-                        return const Center(
-                          child: CircularProgressIndicator(),
-                        );
-                      }
-
-                      if (state is PlansError) {
-                        return Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(state.message),
-                              const SizedBox(height: 12),
-                              ElevatedButton(
-                                onPressed: () => context
-                                    .read<PlansCubit>()
-                                    .loadPlans(),
-                                child: const Text('Retry'),
-                              ),
-                            ],
-                          ),
-                        );
-                      }
-
-                      if (state is PlansLoaded) {
-                        return Column(
-                          children: [
-                            /// 🔥 CAROUSEL
-                            SizedBox(
-                              height: 430,
-                              child: PageView.builder(
-
-                                controller: _pageController,
-                                itemCount: state.plans.length,
-                                onPageChanged: (index) {
-                                  setState(
-                                          () => _currentIndex = index);
-                                },
-                                itemBuilder: (context, index) {
-                                  return AnimatedBuilder(
-                                    animation: _pageController,
-                                    builder: (context, child) {
-                                      double value = 1.0;
-
-                                      if (_pageController.hasClients &&
-                                          _pageController.position
-                                              .haveDimensions) {
-                                        value =
-                                        (_pageController.page! - index);
-                                        value = (1 -
-                                            (value.abs() * 0.2))
-                                            .clamp(0.85, 1.0);
-
-                                        value = Curves.easeOut
-                                            .transform(value);
-                                      }
-
-                                      return Center(
-                                        child: Transform.scale(
-                                          scale: value,
-                                          child: child,
-                                        ),
-                                      );
-                                    },
-                                    child: _OnboardingPlanCard(
-                                      plan: state.plans[index],
-                                      onSubscribed:
-                                      widget.onSubscribed,
-                                      isPopular: index == 1,
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-
-                            const SizedBox(height: 16),
-
-                            /// 🔥 INDICATOR (IMPROVED)
-                            Row(
-                              mainAxisAlignment:
-                              MainAxisAlignment.center,
-                              children: List.generate(
-                                state.plans.length,
-                                    (index) {
-                                  final isActive =
-                                      _currentIndex == index;
-
-                                  return AnimatedContainer(
-                                    duration: const Duration(
-                                        milliseconds: 400),
-                                    curve: Curves.easeOutBack,
-                                    margin:
-                                    const EdgeInsets.symmetric(
-                                        horizontal: 4),
-                                    height: 8,
-                                    width: isActive ? 26 : 8,
-                                    decoration: BoxDecoration(
-                                      color: isActive
-                                          ? AuroraColors.violet
-                                          : Colors.white
-                                          .withOpacity(0.9),
-                                      borderRadius:
-                                      BorderRadius.circular(20),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                          ],
-                        );
-                      }
-
-                      return const SizedBox.shrink();
-                    },
-                  ),
-                ),
-
-                /// 🔥 BOTTOM SECTION (FIXED DESIGN)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
-                      child: Container(
-                        width: double.infinity,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.35),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: Colors.white.withOpacity(0.4),
-                          ),
-                        ),
-                        child: TextButton(
-                          onPressed: () async {
-                            final authState = context.read<AuthBloc>().state;
-                            if (authState is AuthAuthenticated) {
-                              // Write to local storage immediately — fast & offline-safe.
-                              await context
-                                  .read<LocalStorageService>()
-                                  .setOnboardingSkipped(authState.uid);
-                              // Also persist to Firestore in background.
-                              try {
-                                await context
-                                    .read<UserRepository>()
-                                    .markOnboardingSkipped(authState.uid);
-                              } catch (_) {}
-                            }
-                            widget.onSubscribed?.call();
-                            if (context.mounted) context.go('/home/dashboard');
-                          },
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                          child: const Text(
-                            "Skip for now",
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.black87,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+  Future<void> _cancel(SubscriptionPlan plan) async {
+    if (_busy) return;
+    final cubit = context.read<SubscriptionCubit>();
+    setState(() => _busy = true);
+    try {
+      final confirmed = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFFF8FBFC),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        icon: const Icon(Icons.warning_amber_rounded, color: _loss, size: 32),
+        title: const Text('Cancel subscription?'),
+        content: Text('Cancel ${plan.name}? This may affect strategy access and automated trading. Review your open positions before cancelling.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep plan')),
+          FilledButton(style: FilledButton.styleFrom(backgroundColor: _loss), onPressed: () => Navigator.pop(ctx, true), child: const Text('Confirm cancel')),
         ],
-      ),
-    );
+      ));
+      if (confirmed != true || !mounted) return;
+      await cubit.cancel(plan.id);
+    } catch (e) { _error(e); }
+    finally { if (mounted) setState(() => _busy = false); }
   }
-}
-
-class _OnboardingPlanCard extends StatefulWidget {
-  const _OnboardingPlanCard({
-    required this.plan,
-    this.onSubscribed,
-    this.isPopular = false,
-  });
-
-  final SubscriptionPlan plan;
-  final VoidCallback? onSubscribed;
-  final bool isPopular;
 
   @override
-  State<_OnboardingPlanCard> createState() => _OnboardingPlanCardState();
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: const Color(0xFFF4F7FC),
+    body: DecoratedBox(
+      decoration: const BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFF4F7FC), Color(0xFFE0F3F1), Color(0xFFDCE8FC)])),
+      child: SafeArea(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(padding: const EdgeInsets.fromLTRB(20, 10, 20, 12), child: Row(children: [
+          Container(width: 40, height: 40, decoration: BoxDecoration(color: Colors.white70, borderRadius: BorderRadius.circular(12)), child: const Icon(Icons.auto_awesome_rounded, color: _teal)),
+          const SizedBox(width: 10),
+          const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text('AlgoEdge', style: TextStyle(color: _ink, fontWeight: FontWeight.w800, fontSize: 17)), Text('Membership', style: TextStyle(color: _muted, fontSize: 12))])),
+          TextButton(onPressed: _busy ? null : _skip, child: const Text('Skip for now', style: TextStyle(color: _teal, fontWeight: FontWeight.w600))),
+        ])),
+        const Padding(padding: EdgeInsets.fromLTRB(20, 0, 20, 12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Unlock your potential.', style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800, color: _ink, letterSpacing: -.8)),
+          SizedBox(height: 4), Text('Choose the right plan for your trading workflow.', style: TextStyle(fontSize: 12, color: _muted)),
+        ])),
+        Expanded(child: BlocBuilder<PlansCubit, PlansState>(builder: (context, state) {
+          if (state is PlansError) return Center(child: Padding(padding: const EdgeInsets.all(20), child: Column(mainAxisSize: MainAxisSize.min, children: [Text(state.message, textAlign: TextAlign.center), const SizedBox(height: 12), OutlinedButton(onPressed: () => context.read<PlansCubit>().loadPlans(), child: const Text('Retry'))])));
+          if (state is! PlansLoaded) return const _OnboardingSkeleton();
+          final plans = state.plans;
+          if (plans.isEmpty) return const Center(child: Text('No plans available right now.'));
+          final plan = plans.firstWhere((p) => p.id == _selectedId, orElse: () => plans.first);
+          return BlocBuilder<SubscriptionCubit, SubscriptionState>(builder: (context, subState) {
+            final active = subState is SubscriptionLoaded ? subState.subscriptions.where((s) => s.planId == plan.id && s.isEffectivelyActive).firstOrNull : null;
+            final pending = subState is SubscriptionLoaded ? subState.pendingRequests.where((r) => r.planId == plan.id).firstOrNull : null;
+            final ready = subState is SubscriptionLoaded;
+            final price = _price(plan);
+            return Column(children: [
+              Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: Row(children: [
+                for (int i = 0; i < plans.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  Expanded(child: _Choice(label: plans[i].name, icon: i == 0 ? Icons.bolt_rounded : i == 1 ? Icons.diamond_outlined : Icons.workspace_premium_rounded, selected: plan.id == plans[i].id, onTap: _busy ? null : () => setState(() { _selectedId = plans[i].id; _expanded = false; }))),
+                ]
+              ])),
+              const SizedBox(height: 10),
+              Padding(padding: const EdgeInsets.symmetric(horizontal: 20), child: _Glass(padding: const EdgeInsets.all(4), radius: 12, child: Row(children: [
+                for (final d in const [(1,'1M'),(3,'3M'),(6,'6M'),(12,'1Y')]) Expanded(child: _Choice(label: d.$2, selected: _months == d.$1, onTap: _busy ? null : () => setState(() => _months = d.$1))),
+              ]))),
+              const SizedBox(height: 10),
+              Expanded(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(20, 2, 20, 12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (active != null) ...[
+                  _Membership(name: plan.name, expiry: active.expiryDate),
+                  TextButton.icon(onPressed: _busy ? null : () => _cancel(plan), icon: const Icon(Icons.cancel_outlined, size: 16, color: _loss), label: const Text('Cancel Subscription', style: TextStyle(color: _loss))),
+                ],
+                _OnboardingPlanCard(plan: plan, price: price, months: _months, term: _term, expanded: _expanded, onExpand: () => setState(() => _expanded = !_expanded)),
+              ]))),
+              Padding(padding: const EdgeInsets.fromLTRB(20, 4, 20, 8), child: _Glass(radius: 20, elevated: true, padding: const EdgeInsets.all(12), child: Column(children: [
+                Row(children: [const Icon(Icons.shield_outlined, color: _teal, size: 16), const SizedBox(width: 6), Expanded(child: Text(active != null ? 'Your membership is active' : pending != null ? 'Request submitted' : 'Selected subscription', style: const TextStyle(color: _muted, fontSize: 11))), Text(_term, style: const TextStyle(color: _teal, fontWeight: FontWeight.w700, fontSize: 11))]),
+                const Divider(color: _border, height: 18),
+                Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(active != null ? 'Membership' : 'Total amount', style: const TextStyle(color: _muted, fontSize: 11)), FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(active != null ? 'Active' : _money(price), style: const TextStyle(color: _ink, fontSize: 23, fontWeight: FontWeight.w800)))])), const SizedBox(width: 10), Expanded(flex: 2, child: _GradientButton(label: _busy ? 'Please wait…' : !ready ? 'Checking status…' : active != null ? 'Continue to app' : pending != null ? 'Awaiting approval' : 'Activate plan', loading: _busy, onTap: _busy || !ready || (active == null && (pending != null || price <= 0)) ? null : active != null ? _finish : () => _subscribe(plan))) ]),
+              ]))),
+              const Padding(padding: EdgeInsets.only(bottom: 6), child: Text('Trading involves risk.', style: TextStyle(fontSize: 10, color: _muted))),
+            ]);
+          });
+        })),
+      ])),
+    ),
+  );
 }
 
-class _OnboardingPlanCardState extends State<_OnboardingPlanCard> {
-  bool _subscribing = false;
-  int _selectedDuration = 1; // 1, 6, or 12
-
-  String _formatPrice(int p) => '₹${p.toStringAsFixed(0)}';
-
-  int get _selectedPrice {
-    switch (_selectedDuration) {
-      case 6:  return widget.plan.pricing.sixMonth;
-      case 12: return widget.plan.pricing.oneYear;
-      default: return widget.plan.pricing.oneMonth;
-    }
-  }
-
-  String get _durationLabel {
-    switch (_selectedDuration) {
-      case 6:  return '6 months';
-      case 12: return '1 year';
-      default: return '1 month';
-    }
-  }
-
-  Future<void> _subscribe() async {
-    await ActivationRequestSheet.show(
-      context,
-      plan:           widget.plan,
-      durationMonths: _selectedDuration,
-      amount:         _selectedPrice,
-      onSubmitted: () {
-        widget.onSubscribed?.call();
-        if (mounted) context.go('/home/dashboard');
-      },
-    );
-  }
-
+class _OnboardingPlanCard extends StatelessWidget {
+  const _OnboardingPlanCard({required this.plan, required this.price, required this.months, required this.term, required this.expanded, required this.onExpand});
+  final SubscriptionPlan plan;
+  final int price, months;
+  final String term;
+  final bool expanded;
+  final VoidCallback onExpand;
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return SizedBox(
-      height: 420,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(26),
-
-          /// 🔥 Glass + Gradient feel
-          gradient: LinearGradient(
-            colors: widget.isPopular
-                ? [
-              AuroraColors.violet,
-              AuroraColors.violetLight,
-            ]
-                : [
-              Colors.white,
-              const Color(0xFFF6F7FF),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-
-          boxShadow: [
-            BoxShadow(
-              color: widget.isPopular
-                  ? AuroraColors.violet.withOpacity(0.35)
-                  : Colors.black.withOpacity(0.08),
-              blurRadius: 25,
-              offset: const Offset(0, 12),
-            ),
-          ],
-        ),
-
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            /// 🔥 TOP BADGE
-            if (widget.isPopular)
-              Container(
-                padding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.2),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: const Text(
-                  "🔥 Most Popular",
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-
-            const SizedBox(height: 10),
-
-            /// 🔥 TITLE
-            Text(
-              widget.plan.name,
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w800,
-                color: widget.isPopular ? Colors.white : Colors.black87,
-              ),
-            ),
-
-            const SizedBox(height: 12),
-
-            /// 🔥 DURATION SELECTOR
-            Container(
-              decoration: BoxDecoration(
-                color: widget.isPopular
-                    ? Colors.white.withOpacity(0.15)
-                    : const Color(0xFFF1F3F7),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              padding: const EdgeInsets.all(3),
-              child: Row(
-                children: [
-                  for (final entry in const [(1, '1M'), (6, '6M'), (12, '1Y')])
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () => setState(() => _selectedDuration = entry.$1),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          decoration: BoxDecoration(
-                            color: _selectedDuration == entry.$1
-                                ? (widget.isPopular ? Colors.white : AuroraColors.violet)
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(9),
-                          ),
-                          alignment: Alignment.center,
-                          child: Text(
-                            entry.$2,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: _selectedDuration == entry.$1
-                                  ? (widget.isPopular ? AuroraColors.violet : Colors.white)
-                                  : (widget.isPopular ? Colors.white60 : Colors.black45),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 12),
-
-            /// 🔥 PRICE
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  _formatPrice(_selectedPrice),
-                  style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.bold,
-                    color: widget.isPopular ? Colors.white : AuroraColors.violet,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  '/ $_durationLabel',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: widget.isPopular ? Colors.white70 : Colors.black45,
-                  ),
-                ),
-              ],
-            ),
-
-            const SizedBox(height: 18),
-
-            /// 🔥 FEATURES
-            Expanded(
-
-                child: Column(
-                  children: widget.plan.features.map((f) {
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            margin: const EdgeInsets.only(top: 2),
-                            height: 22,
-                            width: 22,
-                            decoration: BoxDecoration(
-                              color: widget.isPopular
-                                  ? Colors.white.withOpacity(0.2)
-                                  : const Color(0xFFEEF2FF),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              Icons.check,
-                              size: 14,
-                              color: widget.isPopular
-                                  ? Colors.white
-                                  : AuroraColors.violet,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              f,
-                              style: TextStyle(
-                                fontSize: 14,
-                                height: 1.5,
-                                color: widget.isPopular
-                                    ? Colors.white
-                                    : Colors.black87,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }).take(widget.isPopular ? 5 :6).toList(),
-                ),
-
-            ),
-
-            const SizedBox(height: 14),
-
-            /// 🔥 BUTTON
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  elevation: 0,
-                  backgroundColor: widget.isPopular
-                      ? Colors.white
-                      : AuroraColors.violet,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
-                onPressed: _subscribing ? null : _subscribe,
-                child: _subscribing
-                    ? const SizedBox(
-                        height: 18,
-                        width: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
-                    : Text(
-                        'Get Started',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 15,
-                          color: widget.isPopular ? AuroraColors.violet : Colors.white,
-                        ),
-                      ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    final original = plan.pricing.oneMonth * months;
+    final saving = original - price;
+    final features = plan.features;
+    final shown = expanded ? features : features.take(4).toList();
+    return _Glass(radius: 20, padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(plan.name, style: const TextStyle(color: _teal, fontSize: 12, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 8),
+      Row(children: [Expanded(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Text(_money(price), style: const TextStyle(color: _ink, fontSize: 32, fontWeight: FontWeight.w800, letterSpacing: -1)))), Text('/ $term', style: const TextStyle(color: _muted, fontSize: 11)), if (saving > 0 && original > 0) ...[const SizedBox(width: 8), Container(padding: const EdgeInsets.all(7), decoration: BoxDecoration(color: const Color(0xFFE0F3EB), borderRadius: BorderRadius.circular(8)), child: Text('Save ${(saving / original * 100).round()}%', style: const TextStyle(color: Color(0xFF087F59), fontWeight: FontWeight.w700, fontSize: 11)))]]),
+      const SizedBox(height: 5),
+      Wrap(spacing: 8, runSpacing: 4, children: [Text('${_money(price / months)}/month equivalent', style: const TextStyle(color: _muted, fontSize: 11)), if (saving > 0) Text(_money(original), style: const TextStyle(color: _muted, fontSize: 11, decoration: TextDecoration.lineThrough))]),
+      const Divider(color: _border, height: 26),
+      const Text('PLAN BENEFITS', style: TextStyle(color: _muted, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 1)),
+      const SizedBox(height: 10),
+      LayoutBuilder(builder: (context, c) { final width = c.maxWidth < 240 ? c.maxWidth : (c.maxWidth - 8) / 2; return Wrap(spacing: 8, runSpacing: 8, children: [for (final f in shown) SizedBox(width: width, child: Container(padding: const EdgeInsets.all(10), decoration: BoxDecoration(color: Colors.white70, border: Border.all(color: _border), borderRadius: BorderRadius.circular(10)), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [const Icon(Icons.check_circle_outline, color: _teal, size: 16), const SizedBox(width: 6), Expanded(child: Text(f, style: const TextStyle(color: _ink, fontSize: 12, height: 1.35)))])))]); }),
+      if (features.length > 4) TextButton(onPressed: onExpand, child: Row(children: [Expanded(child: Text(expanded ? 'Hide additional benefits' : 'Explore all benefits', style: const TextStyle(color: _teal))), Icon(expanded ? Icons.expand_less : Icons.expand_more, color: _teal)])),
+    ]));
   }
+}
+
+class _Choice extends StatelessWidget {
+  const _Choice({required this.label, required this.selected, required this.onTap, this.icon});
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+  final IconData? icon;
+  @override
+  Widget build(BuildContext context) => Semantics(selected: selected, button: true, child: Material(color: selected ? _teal : Colors.white54, borderRadius: BorderRadius.circular(10), child: InkWell(onTap: onTap, borderRadius: BorderRadius.circular(10), child: SizedBox(height: icon == null ? 36 : 56, child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [if (icon != null) ...[Icon(icon, color: selected ? Colors.white : _teal, size: 18), const SizedBox(height: 4)], Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: FittedBox(fit: BoxFit.scaleDown, child: Text(label, style: TextStyle(color: selected ? Colors.white : _muted, fontSize: 12, fontWeight: FontWeight.w700))))])))));
+}
+
+class _Glass extends StatelessWidget {
+  const _Glass({required this.child, required this.padding, this.radius = 18, this.elevated = false});
+  final Widget child;
+  final EdgeInsets padding;
+  final double radius;
+  final bool elevated;
+  @override
+  Widget build(BuildContext context) => DecoratedBox(decoration: BoxDecoration(borderRadius: BorderRadius.circular(radius), boxShadow: [BoxShadow(color: _ink.withOpacity(elevated ? .13 : .04), blurRadius: elevated ? 22 : 12, offset: const Offset(0, 7))]), child: ClipRRect(borderRadius: BorderRadius.circular(radius), child: BackdropFilter(filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14), child: Container(padding: padding, decoration: BoxDecoration(borderRadius: BorderRadius.circular(radius), border: Border.all(color: Colors.white), gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xF5FFFFFF), Color(0xCFEAF6F4)])), child: child))));
+}
+
+class _Membership extends StatelessWidget {
+  const _Membership({required this.name, required this.expiry});
+  final String name;
+  final DateTime expiry;
+  @override
+  Widget build(BuildContext context) => Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), gradient: const LinearGradient(colors: [Color(0xFF064C58), _teal, Color(0xFF24958A)]), boxShadow: [BoxShadow(color: _teal.withOpacity(.2), blurRadius: 18, offset: const Offset(0, 6))]), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Row(children: [const Icon(Icons.verified_rounded, color: Colors.white), const SizedBox(width: 8), Expanded(child: Text(name, style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w800))), const Text('ACTIVE', style: TextStyle(color: Color(0xFFCEF5E7), fontWeight: FontWeight.w800, fontSize: 11))]), const SizedBox(height: 12), Text('Valid until ${DateFormat('dd MMM yyyy').format(expiry)}', style: const TextStyle(color: Colors.white, fontSize: 13))]));
+}
+
+class _GradientButton extends StatelessWidget {
+  const _GradientButton({required this.label, required this.onTap, required this.loading});
+  final String label;
+  final VoidCallback? onTap;
+  final bool loading;
+  @override
+  Widget build(BuildContext context) => Container(decoration: BoxDecoration(borderRadius: BorderRadius.circular(12), gradient: LinearGradient(colors: onTap == null ? const [Color(0xFF64748B), Color(0xFF64748B)] : const [_teal, Color(0xFF245F9D)]), boxShadow: [if (onTap != null) BoxShadow(color: _teal.withOpacity(.22), blurRadius: 10, offset: const Offset(0, 4))]), child: Material(color: Colors.transparent, child: InkWell(borderRadius: BorderRadius.circular(12), onTap: onTap, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14), child: loading ? Shimmer.fromColors(baseColor: Colors.white54, highlightColor: Colors.white, child: Text(label, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700))) : Row(mainAxisAlignment: MainAxisAlignment.center, children: [Flexible(child: Text(label, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13))), if (onTap != null) ...[const SizedBox(width: 5), const Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 15)]])))));
+}
+
+class _OnboardingSkeleton extends StatelessWidget {
+  const _OnboardingSkeleton();
+  Widget _bar(double h) => Container(height: h, decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)));
+  @override
+  Widget build(BuildContext context) => Semantics(label: 'Loading plans', child: Shimmer.fromColors(baseColor: _border, highlightColor: const Color(0xFFF8FAFC), child: Padding(padding: const EdgeInsets.all(20), child: Column(children: [Row(children: List.generate(3, (_) => Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 3), child: _bar(56))))), const SizedBox(height: 10), _bar(44), const SizedBox(height: 12), Expanded(child: _bar(200)), const SizedBox(height: 12), _bar(82)]))));
 }

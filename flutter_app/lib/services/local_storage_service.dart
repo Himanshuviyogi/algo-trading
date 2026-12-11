@@ -25,6 +25,21 @@ class LocalStorageService {
   Future<void> clearOnboardingSkipped(String uid) =>
       _prefs.remove(_onboardingKey(uid));
 
+  // ── Broker connected cache ────────────────────────────────────────────────
+  // Set to true once the user successfully connects a broker during onboarding
+  // (or skips that step). Prevents the router re-prompting on every app start.
+
+  static String _brokerKey(String uid) => 'broker_onboarding_done_$uid';
+
+  bool hasBrokerOnboardingDone(String uid) =>
+      _prefs.getBool(_brokerKey(uid)) ?? false;
+
+  Future<void> setBrokerOnboardingDone(String uid) =>
+      _prefs.setBool(_brokerKey(uid), true);
+
+  Future<void> clearBrokerOnboardingDone(String uid) =>
+      _prefs.remove(_brokerKey(uid));
+
   // ── Profile complete cache ────────────────────────────────────────────────
   // Persists across app restarts so the router doesn't re-prompt for
   // name/email on every login once the user has already filled them in.

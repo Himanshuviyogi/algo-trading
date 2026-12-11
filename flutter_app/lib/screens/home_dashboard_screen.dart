@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -8,59 +9,58 @@ import 'package:go_router/go_router.dart';
 import '../blocs/auth_bloc.dart';
 import '../cubits/broker_cubit.dart';
 import '../cubits/live_price_cubit.dart';
+import '../utils/app_theme.dart';
 import '../widgets/animated_market_strip.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  Design tokens — vibrant day theme
+//  Design tokens — light glass theme
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Design tokens — local dashboard palette; shared numeral typography retained.
+//  To retheme this dashboard, adjust the colors below.
 // ─────────────────────────────────────────────────────────────────────────────
 
 abstract final class _DT {
   // Surfaces
-  static const bg       = Color(0xFFF0F2F8); // cool blue-grey page base
-  static const surface  = Color(0xFFFFFFFF); // white card
-  static const surface2 = Color(0xFFE8ECF6); // shimmer / inset tint
-  static const ink      = Color(0xFF1A1D2E); // hero card dark surface
-  static const divider  = Color(0xFFE4E8F2); // crisp blue-grey hairline
+  static const bg       = Color(0xFFF4F7FC);
+  static const surface  = Color(0xFFFFFFFF);
+  static const surface2 = Color(0xFFE8EEF7);
+  static const ink      = Color(0xFF18304D);
+  static const divider  = Color(0xFFD5E0ED);
 
-  // Brand — vivid indigo-violet
-  static const primary  = Color(0xFF6C63FF); // signature purple
+  // Brand
+  static const primary  = Color(0xFF087F83);
 
-  // Live signal dot
-  static const signal = Color(0xFF00D18C); // bright green ping
+  // Live signal
+  static const signal   = Color(0xFF087F83);
 
   // Semantic
-  static const profit  = Color(0xFF00A96E); // vivid green
-  static const loss    = Color(0xFFE53935); // clear red
-  static const warning = Color(0xFFF59E0B); // amber
-  static const info    = Color(0xFF2196F3); // sky blue
+  static const profit   = Color(0xFF087F59);
+  static const loss     = Color(0xFFC43853);
+  static const warning  = Color(0xFFA36308);
+  static const info     = Color(0xFF3467B5);
 
   // Text
-  static const t1     = Color(0xFF0D0F1A); // near-black
-  static const t2     = Color(0xFF4A4F6A); // mid-slate
-  static const t3     = Color(0xFF9399B8); // muted
-  static const onInk1 = Color(0xFFF1F3FF); // on dark hero — primary text
-  static const onInk2 = Color(0xFF8B91B0); // on dark hero — secondary text
+  static const t1       = Color(0xFF14253C);
+  static const t2       = Color(0xFF52647B);
+  static const t3       = Color(0xFF64748B);
+  static const onInk1   = Color(0xFF14253C);
+  static const onInk2   = Color(0xFF52647B);
 
   // Corner radii
-  static const r14 = 14.0;
-  static const r24 = 24.0;
+  static const r14 = AppColors.r14;
+  static const r24 = AppColors.r24;
 
-  // Numeric text — tabular figures so P&L columns line up like a ledger.
+  // Tabular-figures numeral style
   static TextStyle numeral({
     required double size,
     required FontWeight weight,
     required Color color,
     double letterSpacing = -0.4,
-  }) {
-    return TextStyle(
-      fontSize: size,
-      fontWeight: weight,
-      color: color,
-      letterSpacing: letterSpacing,
-      fontFeatures: const [FontFeature.tabularFigures()],
-      height: 1.0,
-    );
-  }
+  }) => AppColors.numeral(
+    size: size, weight: weight, color: color, letterSpacing: letterSpacing,
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -147,6 +147,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen>
   }
 
   void _subscribeToAlgoStats() {
+    _statsSub?.cancel();
     _statsSub = _firestore
         .collection('app_config')
         .doc('algo_stats')
@@ -171,135 +172,137 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen>
     context.watch<AuthBloc>().state;
     return Scaffold(
       backgroundColor: _DT.bg,
-      body: FadeTransition(
-        opacity: _enterAnim,
-        child: RefreshIndicator(
-          color: _DT.primary,
-          backgroundColor: _DT.surface,
-          onRefresh: () async {
-            setState(() => _statsLoading = true);
-            _subscribeToAlgoStats();
-          },
-          child: CustomScrollView(
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
-            ),
-            slivers: [
-              // ── App Bar ─────────────────────────────────────────────────
-              _DashboardAppBar(
-                onMarketTap:        () => context.push('/market'),
-                onPlansTap:         () => context.push('/plans'),
-                onNotificationsTap: () => context.push('/notifications'),
+      body: _DashboardBackdrop(
+        child: FadeTransition(
+          opacity: _enterAnim,
+          child: RefreshIndicator(
+            color: _DT.primary,
+            backgroundColor: _DT.surface,
+            onRefresh: () async {
+              setState(() => _statsLoading = true);
+              _subscribeToAlgoStats();
+            },
+            child: CustomScrollView(
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
               ),
+              slivers: [
+                // ── App Bar ─────────────────────────────────────────────────
+                _DashboardAppBar(
+                  onMarketTap:        () => context.push('/market'),
+                  onPlansTap:         () => context.push('/plans'),
+                  onNotificationsTap: () => context.push('/notifications'),
+                ),
 
-              // ── Broker setup banner ──────────────────────────────────────
-              BlocBuilder<BrokerCubit, BrokerState>(
-                builder: (context, brokerState) {
-                  final hasConnected = brokerState is BrokerLoaded &&
-                      brokerState.hasConnectedBroker;
-                  if (hasConnected || _brokerBannerDismissed) {
-                    return const SliverToBoxAdapter(child: SizedBox.shrink());
-                  }
-                  return SliverToBoxAdapter(
-                    child: _BrokerSetupBanner(
-                      onSetupTap: () => context.push('/broker-setup'),
-                      onDismiss: () =>
-                          setState(() => _brokerBannerDismissed = true),
+                // ── Broker setup banner ──────────────────────────────────────
+                BlocBuilder<BrokerCubit, BrokerState>(
+                  builder: (context, brokerState) {
+                    final hasConnected = brokerState is BrokerLoaded &&
+                        brokerState.hasConnectedBroker;
+                    if (hasConnected || _brokerBannerDismissed) {
+                      return const SliverToBoxAdapter(child: SizedBox.shrink());
+                    }
+                    return SliverToBoxAdapter(
+                      child: _BrokerSetupBanner(
+                        onSetupTap: () => context.push('/broker-setup'),
+                        onDismiss: () =>
+                            setState(() => _brokerBannerDismissed = true),
+                      ),
+                    );
+                  },
+                ),
+
+                // ── Market Ticker Strip ──────────────────────────────────────
+                SliverToBoxAdapter(
+                  child: _TickerWrapper(child: const AnimatedMarketStrip()),
+                ),
+
+                // ── Body content ─────────────────────────────────────────────
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // ── Hero P&L card ──────────────────────────────────
+                        _PnlHeroCard(
+                          todayPnl: _todayPnl,
+                          overallPnl: _overallPnl,
+                          openPositions: _openPositions,
+                          activeBots: _activeBots,
+                          isLoading: _statsLoading,
+                          onTap: () => context.go('/home/positions'),
+                        ),
+                        const SizedBox(height: 14),
+
+                        // ── Metric grid ────────────────────────────────────
+                        _MetricStrip(
+                          strategies: _deployedStrategies,
+                          positions: _openPositions,
+                          todayPnl: _todayPnl,
+                          overallPnl: _overallPnl,
+                          isLoading: _statsLoading,
+                          onStrategiesTap: () => context.go('/home/strategies'),
+                          onPositionsTap: () => context.go('/home/positions'),
+                        ),
+                        const SizedBox(height: 24),
+
+                        // ── Quick Actions ─────────────────────────────────
+                        _QuickActionsRow(
+                          onStrategies:  () => context.go('/home/strategies'),
+                          onOrders:      () => context.go('/home/orders'),
+                          onPositions:   () => context.go('/home/positions'),
+                          onMarket:      () => context.push('/market'),
+                          onPlans:       () => context.push('/plans'),
+                          onBreakouts:   () => context.push('/breakouts'),
+                          onOptionChain: () => context.push('/option-chain'),
+                          onNews:        () => context.push('/news_updates'),
+                        ),
+                        const SizedBox(height: 26),
+
+                        // ── Market Snapshot ───────────────────────────────
+                        _SectionLabel(
+                          icon: Icons.candlestick_chart_rounded,
+                          iconColor: _DT.info,
+                          title: 'Market snapshot',
+                          actionLabel: 'All markets',
+                          onAction: () => context.push('/market'),
+                        ),
+                        const SizedBox(height: 10),
+                        const _MarketSnapshot(),
+                        const SizedBox(height: 26),
+
+                        // ── Deployed Strategies ────────────────────────────
+                        _SectionLabel(
+                          icon: Icons.auto_graph_rounded,
+                          iconColor: _DT.primary,
+                          title: 'Deployed strategies',
+                          actionLabel: 'View all',
+                          onAction: () => context.go('/home/strategies'),
+                        ),
+                        const SizedBox(height: 10),
+                        const _StrategyOverviewSection(),
+                        const SizedBox(height: 26),
+
+                        // ── Recent Trades ──────────────────────────────────
+                        _SectionLabel(
+                          icon: Icons.receipt_long_rounded,
+                          iconColor: _DT.t2,
+                          title: 'Recent trades',
+                          actionLabel: 'View all',
+                          onAction: () => context.go('/home/orders'),
+                        ),
+                        const SizedBox(height: 10),
+                        const _RecentTradesSection(),
+
+                        // ── Bottom padding for nav bar ─────────────────────
+                        SizedBox(height: MediaQuery.of(context).padding.bottom + 96),
+                      ],
                     ),
-                  );
-                },
-              ),
-
-              // ── Market Ticker Strip ──────────────────────────────────────
-              SliverToBoxAdapter(
-                child: _TickerWrapper(child: const AnimatedMarketStrip()),
-              ),
-
-              // ── Body content ─────────────────────────────────────────────
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // ── Hero P&L card ──────────────────────────────────
-                      _PnlHeroCard(
-                        todayPnl: _todayPnl,
-                        overallPnl: _overallPnl,
-                        openPositions: _openPositions,
-                        activeBots: _activeBots,
-                        isLoading: _statsLoading,
-                        onTap: () => context.go('/home/positions'),
-                      ),
-                      const SizedBox(height: 14),
-
-                      // ── Metric grid ────────────────────────────────────
-                      _MetricStrip(
-                        strategies: _deployedStrategies,
-                        positions: _openPositions,
-                        todayPnl: _todayPnl,
-                        overallPnl: _overallPnl,
-                        isLoading: _statsLoading,
-                        onStrategiesTap: () => context.go('/home/strategies'),
-                        onPositionsTap: () => context.go('/home/positions'),
-                      ),
-                      const SizedBox(height: 24),
-
-                      // ── Quick Actions ─────────────────────────────────
-                      _QuickActionsRow(
-                        onStrategies:  () => context.go('/home/strategies'),
-                        onOrders:      () => context.go('/home/orders'),
-                        onPositions:   () => context.go('/home/positions'),
-                        onMarket:      () => context.push('/market'),
-                        onPlans:       () => context.push('/plans'),
-                        onBreakouts:   () => context.push('/breakouts'),
-                        onOptionChain: () => context.push('/option-chain'),
-                        onNews:        () => context.push('/news_updates'),
-                      ),
-                      const SizedBox(height: 26),
-
-                      // ── Market Snapshot ───────────────────────────────
-                      _SectionLabel(
-                        icon: Icons.candlestick_chart_rounded,
-                        iconColor: _DT.info,
-                        title: 'Market snapshot',
-                        actionLabel: 'All markets',
-                        onAction: () => context.push('/market'),
-                      ),
-                      const SizedBox(height: 10),
-                      const _MarketSnapshot(),
-                      const SizedBox(height: 26),
-
-                      // ── Deployed Strategies ────────────────────────────
-                      _SectionLabel(
-                        icon: Icons.auto_graph_rounded,
-                        iconColor: _DT.primary,
-                        title: 'Deployed strategies',
-                        actionLabel: 'View all',
-                        onAction: () => context.go('/home/strategies'),
-                      ),
-                      const SizedBox(height: 10),
-                      const _StrategyOverviewSection(),
-                      const SizedBox(height: 26),
-
-                      // ── Recent Trades ──────────────────────────────────
-                      _SectionLabel(
-                        icon: Icons.receipt_long_rounded,
-                        iconColor: _DT.t2,
-                        title: 'Recent trades',
-                        actionLabel: 'View all',
-                        onAction: () => context.go('/home/orders'),
-                      ),
-                      const SizedBox(height: 10),
-                      const _RecentTradesSection(),
-
-                      // ── Bottom padding for nav bar ─────────────────────
-                      SizedBox(height: MediaQuery.of(context).padding.bottom + 96),
-                    ],
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -324,7 +327,8 @@ class _DashboardAppBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SliverAppBar(
-      backgroundColor: _DT.bg,
+      backgroundColor: _DT.bg.withValues(alpha: 0.88),
+      surfaceTintColor: Colors.transparent,
       elevation: 0,
       floating: true,
       pinned: false,
@@ -336,7 +340,7 @@ class _DashboardAppBar extends StatelessWidget {
             height: 38, width: 38,
             decoration: BoxDecoration(
               gradient: const LinearGradient(
-                colors: [Color(0xFF6C63FF), Color(0xFF48C6EF)],
+                colors: [Color(0xFFD8EDFA), Color(0xFFDDF5F0)],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
@@ -373,7 +377,7 @@ class _DashboardAppBar extends StatelessWidget {
                 _PulseDot(color: _DT.signal),
                 const SizedBox(width: 5),
                 const Text(
-                  'Markets live',
+                  'Trading workspace',
                   style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: _DT.t2),
                 ),
               ]),
@@ -382,20 +386,29 @@ class _DashboardAppBar extends StatelessWidget {
         ],
       ),
       actions: [
-        _AppBarAction(
-          icon: Icons.show_chart_rounded,
-          onTap: onMarketTap,
+        // Market icon — invisible but preserves layout space
+        Opacity(
+          opacity: 0,
+          child: IgnorePointer(
+            child: _AppBarAction(
+              icon: Icons.show_chart_rounded,
+              onTap: onMarketTap,
+            ),
+          ),
         ),
         const SizedBox(width: 8),
-        _AppBarAction(
-          icon: Icons.notifications_outlined,
-          onTap: onNotificationsTap,
+        // Notification icon — invisible but preserves layout space
+        Opacity(
+          opacity: 0,
+          child: IgnorePointer(
+            child: _AppBarAction(
+              icon: Icons.notifications_outlined,
+              onTap: onNotificationsTap,
+            ),
+          ),
         ),
         const SizedBox(width: 8),
-        _AppBarActionBadged(
-          icon: Icons.workspace_premium_rounded,
-          onTap: onPlansTap,
-        ),
+        _GlossySubscriptionButton(onTap: onPlansTap),
         const SizedBox(width: 16),
       ],
     );
@@ -411,10 +424,10 @@ class _AppBarAction extends StatelessWidget {
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: onTap,
-      child: Container(
+      child: _FrostedCard(
         height: 36, width: 36,
         decoration: BoxDecoration(
-          color: _DT.surface,
+          color: _DT.surface.withValues(alpha: 0.62),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: _DT.divider, width: 1),
         ),
@@ -424,29 +437,108 @@ class _AppBarAction extends StatelessWidget {
   }
 }
 
-class _AppBarActionBadged extends StatelessWidget {
-  const _AppBarActionBadged({required this.icon, required this.onTap});
-  final IconData icon;
+// ─────────────────────────────────────────────────────────────────────────────
+//  Glossy subscription button
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _GlossySubscriptionButton extends StatelessWidget {
+  const _GlossySubscriptionButton({required this.onTap});
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      alignment: Alignment.center,
-      children: [
-        _AppBarAction(icon: icon, onTap: onTap),
-        Positioned(
-          top: 1, right: 1,
-          child: Container(
-            height: 7, width: 7,
-            decoration: BoxDecoration(
-              color: _DT.loss,
-              shape: BoxShape.circle,
-              border: Border.all(color: _DT.bg, width: 1.5),
-            ),
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(10),
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFFFFD700), // gold
+              Color(0xFFFF8C00), // dark orange
+              Color(0xFFFF4E6A), // coral/pink
+            ],
+            stops: [0.0, 0.52, 1.0],
           ),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFFFF8C00).withValues(alpha: 0.45),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+            BoxShadow(
+              color: const Color(0xFFFFD700).withValues(alpha: 0.25),
+              blurRadius: 6,
+              offset: const Offset(0, 1),
+            ),
+          ],
         ),
-      ],
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            // Glossy sheen overlay — top-half white highlight
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: 16,
+              child: ClipRRect(
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(10)),
+                child: Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.white.withValues(alpha: 0.38),
+                        Colors.white.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            // Content row
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.workspace_premium_rounded,
+                  color: Colors.white,
+                  size: 15,
+                  shadows: [
+                    Shadow(
+                      color: Color(0x66000000),
+                      blurRadius: 4,
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 5),
+                const Text(
+                  'PRO',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.6,
+                    shadows: [
+                      Shadow(
+                        color: Color(0x55000000),
+                        blurRadius: 4,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -463,7 +555,7 @@ class _TickerWrapper extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: const BoxDecoration(
-        color: _DT.surface,
+        // color: _DT.surface,
         border: Border(
           top: BorderSide(color: _DT.divider, width: 1),
           bottom: BorderSide(color: _DT.divider, width: 1),
@@ -499,19 +591,19 @@ class _PnlHeroCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isProfit = todayPnl >= 0;
-    final moveColor = isProfit ? _DT.signal : const Color(0xFFFF6B6B);
+    final moveColor = isProfit ? _DT.signal : const Color(0xFFC43853);
     final sign = todayPnl >= 0 ? '+' : '';
 
     return GestureDetector(
       onTap: onTap,
-      child: Container(
+      child: _FrostedCard(
         width: double.infinity,
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
         decoration: BoxDecoration(
-          color: _DT.ink,
+          border: Border.all(color: _DT.primary.withValues(alpha: 0.24)),
           borderRadius: BorderRadius.circular(_DT.r24),
           gradient: const LinearGradient(
-            colors: [Color(0xFF1A1D2E), Color(0xFF252845)],
+            colors: [Color(0xEFFFFFFF), Color(0xCBE2F5F3)],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
@@ -543,7 +635,7 @@ class _PnlHeroCard extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.06),
+                    color: _DT.primary.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Row(
@@ -557,7 +649,7 @@ class _PnlHeroCard extends StatelessWidget {
                       const SizedBox(width: 2),
                       Text(
                         overallPnl != 0
-                            ? '${((todayPnl.abs() / (overallPnl.abs() == 0 ? 1 : overallPnl.abs())) * 100).toStringAsFixed(1)}%'
+                            ? '${((todayPnl.abs() / (overallPnl.abs() == 0 ? 1 : overallPnl.abs())) * 100).toStringAsFixed(1)}% of total P&L'
                             : '—',
                         style: TextStyle(
                           fontSize: 11,
@@ -580,7 +672,7 @@ class _PnlHeroCard extends StatelessWidget {
             Container(
               height: 2,
               decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.08),
+                color: _DT.divider.withValues(alpha: 0.65),
                 borderRadius: BorderRadius.circular(2),
               ),
               child: FractionallySizedBox(
@@ -650,7 +742,7 @@ class _VertDivider extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       height: 26, width: 1,
-      color: Colors.white.withValues(alpha: 0.10),
+      color: _DT.divider,
       margin: const EdgeInsets.symmetric(horizontal: 14),
     );
   }
@@ -664,16 +756,16 @@ class _HeroShimmer extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _ShimmerBox(width: 100, height: 11, radius: 6, dark: true),
+        _ShimmerBox(width: 100, height: 11, radius: 6, dark: false),
         const SizedBox(height: 12),
-        _ShimmerBox(width: 180, height: 36, radius: 8, dark: true),
+        _ShimmerBox(width: 180, height: 36, radius: 8, dark: false),
         const SizedBox(height: 22),
         Row(children: [
-          Expanded(child: _ShimmerBox(height: 28, radius: 6, dark: true)),
+          Expanded(child: _ShimmerBox(height: 28, radius: 6, dark: false)),
           const SizedBox(width: 14),
-          Expanded(child: _ShimmerBox(height: 28, radius: 6, dark: true)),
+          Expanded(child: _ShimmerBox(height: 28, radius: 6, dark: false)),
           const SizedBox(width: 14),
-          Expanded(child: _ShimmerBox(height: 28, radius: 6, dark: true)),
+          Expanded(child: _ShimmerBox(height: 28, radius: 6, dark: false)),
         ]),
       ],
     );
@@ -745,9 +837,9 @@ class _MetricStrip extends StatelessWidget {
       ),
     ];
 
-    return Container(
+    return _FrostedCard(
       decoration: BoxDecoration(
-        color: _DT.surface,
+        color: _DT.surface.withValues(alpha: 0.62),
         borderRadius: BorderRadius.circular(_DT.r14),
         border: Border.all(color: _DT.divider, width: 1),
       ),
@@ -859,9 +951,9 @@ class _QuickActionsRow extends StatelessWidget {
       _QA(icon: Icons.account_balance_wallet_rounded, label: 'Positions',    color: _DT.profit,   onTap: onPositions),
       _QA(icon: Icons.candlestick_chart_rounded,      label: 'Market',       color: _DT.t1,       onTap: onMarket),
       _QA(icon: Icons.workspace_premium_rounded,      label: 'Plans',        color: _DT.warning,  onTap: onPlans),
-      _QA(icon: Icons.bolt_rounded,                   label: 'Breakouts',    color: const Color(0xFF7C3AED), onTap: onBreakouts),
-      _QA(icon: Icons.table_chart_outlined,           label: 'Option Chain', color: const Color(0xFF0891B2), onTap: onOptionChain),
-      _QA(icon: Icons.newspaper_rounded,              label: 'News',         color: const Color(0xFFD97706), onTap: onNews),
+      _QA(icon: Icons.bolt_rounded,                   label: 'Breakouts',    color: const Color(0xFF6944B5), onTap: onBreakouts),
+      _QA(icon: Icons.table_chart_outlined,           label: 'Option Chain', color: const Color(0xFF087A94), onTap: onOptionChain),
+      _QA(icon: Icons.newspaper_rounded,              label: 'News',         color: const Color(0xFFA36308), onTap: onNews),
     ];
 
     return Column(
@@ -918,11 +1010,11 @@ class _QuickActionChipState extends State<_QuickActionChip> {
       child: AnimatedOpacity(
         opacity: _pressed ? 0.6 : 1.0,
         duration: const Duration(milliseconds: 100),
-        child: Container(
+        child: _FrostedCard(
           padding: const EdgeInsets.symmetric(horizontal: 14),
           height: 40,
           decoration: BoxDecoration(
-            color: _DT.surface,
+            color: _DT.surface.withValues(alpha: 0.62),
             borderRadius: BorderRadius.circular(20),
             border: Border.all(color: _DT.divider, width: 1),
           ),
@@ -986,11 +1078,11 @@ class _MarketSnapshot extends StatelessWidget {
 
               return GestureDetector(
                 onTap: () => context.push('/chart/$sym'),
-                child: Container(
+                child: _FrostedCard(
                   width: 108,
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                   decoration: BoxDecoration(
-                    color: _DT.surface,
+                    color: _DT.surface.withValues(alpha: 0.62),
                     borderRadius: BorderRadius.circular(_DT.r14),
                     border: Border.all(color: _DT.divider, width: 1),
                     boxShadow: [
@@ -1257,11 +1349,11 @@ class _StrategyCard extends StatelessWidget {
     final statusColor = isActive ? _DT.profit : _DT.t3;
     final sign = pnl >= 0 ? '+' : '';
 
-    return Container(
+    return _FrostedCard(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: _DT.surface,
+        color: _DT.surface.withValues(alpha: 0.62),
         borderRadius: BorderRadius.circular(_DT.r14),
         border: Border.all(
           color: isActive ? _DT.profit.withValues(alpha: 0.35) : _DT.divider,
@@ -1474,12 +1566,12 @@ class _TradeRow extends StatelessWidget {
       } catch (_) {}
     }
 
-    return Container(
+    return _FrostedCard(
       width: double.infinity,
       margin: EdgeInsets.only(bottom: isLast ? 0 : 8),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: _DT.surface,
+        color: _DT.surface.withValues(alpha: 0.62),
         borderRadius: BorderRadius.circular(_DT.r14),
         border: Border.all(color: _DT.divider, width: 1),
       ),
@@ -1571,10 +1663,10 @@ class _EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return _FrostedCard(
       padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 20),
       decoration: BoxDecoration(
-        color: _DT.surface,
+        color: _DT.surface.withValues(alpha: 0.62),
         borderRadius: BorderRadius.circular(_DT.r14),
         border: Border.all(color: _DT.divider, width: 1),
       ),
@@ -1699,7 +1791,7 @@ class _ShimmerBox extends StatelessWidget {
       width: width,
       height: height,
       decoration: BoxDecoration(
-        color: dark ? Colors.white.withValues(alpha: 0.08) : _DT.surface2,
+        color: dark ? _DT.divider.withValues(alpha: 0.65) : _DT.surface2,
         borderRadius: BorderRadius.circular(radius),
       ),
     );
@@ -1731,14 +1823,14 @@ class _BrokerSetupBanner extends StatelessWidget {
         child: Container(
           decoration: BoxDecoration(
             gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF6C63FF), Color(0xFF9B59B6)],
+              colors: [Color(0xFFE0F4F0), Color(0xFFE4EDFC)],
+              begin: Alignment.topLeft, end: Alignment.bottomRight,
             ),
+            border: Border.all(color: _DT.primary.withValues(alpha: 0.22)),
             borderRadius: BorderRadius.circular(16),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFF6C63FF).withValues(alpha: 0.30),
+                color: _DT.primary.withValues(alpha: 0.13),
                 blurRadius: 16,
                 offset: const Offset(0, 4),
               ),
@@ -1752,12 +1844,12 @@ class _BrokerSetupBanner extends StatelessWidget {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.15),
+                  color: _DT.primary.withValues(alpha: 0.10),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: const Icon(
                   Icons.link_rounded,
-                  color: Colors.white,
+                  color: _DT.ink,
                   size: 22,
                 ),
               ),
@@ -1772,7 +1864,7 @@ class _BrokerSetupBanner extends StatelessWidget {
                     const Text(
                       'Connect your broker',
                       style: TextStyle(
-                        color: Colors.white,
+                        color: _DT.ink,
                         fontWeight: FontWeight.w700,
                         fontSize: 13.5,
                         height: 1.2,
@@ -1782,7 +1874,7 @@ class _BrokerSetupBanner extends StatelessWidget {
                     Text(
                       'Link Angel One to start live trading.',
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.80),
+                        color: _DT.t2,
                         fontSize: 12,
                         height: 1.3,
                       ),
@@ -1797,15 +1889,15 @@ class _BrokerSetupBanner extends StatelessWidget {
                 onTap: onSetupTap,
                 child: Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: _DT.primary,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: const Text(
                     'Set up',
                     style: TextStyle(
-                      color: Color(0xFF6C63FF),
+                      color: Colors.white,
                       fontWeight: FontWeight.w700,
                       fontSize: 12.5,
                     ),
@@ -1821,12 +1913,92 @@ class _BrokerSetupBanner extends StatelessWidget {
                   padding: const EdgeInsets.all(4),
                   child: Icon(
                     Icons.close_rounded,
-                    color: Colors.white.withValues(alpha: 0.75),
+                    color: _DT.t3,
                     size: 18,
                   ),
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Light glass components — no additional packages required.
+// ─────────────────────────────────────────────────────────────────────────────
+class _DashboardBackdrop extends StatelessWidget {
+  const _DashboardBackdrop({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFF4F7FC), Color(0xFFE0F3F1), Color(0xFFF4F7FC)],
+            ),
+          ),
+        ),
+        const Positioned.fill(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: Alignment(0.95, -0.8),
+                radius: 0.85,
+                colors: [Color(0xFFDCE8FC), Color(0x00DCE8FC)],
+              ),
+            ),
+          ),
+        ),
+        child,
+      ],
+    );
+  }
+}
+
+class _FrostedCard extends StatelessWidget {
+  const _FrostedCard({
+    required this.decoration,
+    required this.child,
+    this.width,
+    this.height,
+    this.padding,
+    this.margin,
+  });
+
+  final BoxDecoration decoration;
+  final Widget child;
+  final double? width, height;
+  final EdgeInsetsGeometry? padding, margin;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = decoration.borderRadius?.resolve(Directionality.of(context))
+        ?? BorderRadius.zero;
+    return Container(
+      margin: margin,
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: decoration.boxShadow,
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+          child: Container(
+            padding: padding,
+            decoration: decoration.copyWith(boxShadow: const []),
+            child: child,
           ),
         ),
       ),

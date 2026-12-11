@@ -127,7 +127,7 @@ export function usePublishSignal() {
     mutationFn: async ({ id, publish }: { id: string; publish: boolean }) => {
       await updateDoc(doc(db, 'algo_signals', id), {
         is_published: publish,
-        status:       publish ? 'live' : 'live',  // keeps status live regardless
+        status:       publish ? 'live' : 'closed',
       })
     },
   })

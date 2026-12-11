@@ -3,39 +3,40 @@
 // Three tabs: Analysis · Transactions · Reports
 // ─────────────────────────────────────────────────────────────────────────────
 import 'dart:math' as math;
-
+import 'dart:ui' show ImageFilter, FontFeature;
 import 'package:flutter/material.dart';
-
 import '../widgets/backtest_sheet.dart';
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Design tokens
 // ─────────────────────────────────────────────────────────────────────────────
 abstract final class _K {
-  static const bg       = Color(0xFFF4F6FB);
-  static const surface  = Color(0xFFFFFFFF);
-  static const surface2 = Color(0xFFF0F3FA);
-  static const divider  = Color(0xFFE4E8F2);
-  static const primary  = Color(0xFF2563EB);
-  static const primaryBg = Color(0xFFEEF3FE);
-  static const profit   = Color(0xFF16A34A);
-  static const loss     = Color(0xFFDC2626);
-  static const warning  = Color(0xFFD97706);
-  static const neutral  = Color(0xFF64748B);
-  static const t1       = Color(0xFF0F172A);
-  static const t2       = Color(0xFF475569);
-  static const t3       = Color(0xFF94A3B8);
-  static const t4       = Color(0xFFCBD5E1);
-
+  static const bg = Color(0xFFF4F7FC);
+  static const surface = Color(0xDFFFFFFF);
+  static const surface2 = Color(0xFFEAF2F8);
+  static const divider = Color(0xFFD5E0ED);
+  static const primary = Color(0xFF087F83);
+  static const primaryBg = Color(0xFFE0F3F1);
+  static const profit = Color(0xFF087F59);
+  static const loss = Color(0xFFC43853);
+  static const warning = Color(0xFFA36308);
+  static const neutral = Color(0xFF64748B);
+  static const t1 = Color(0xFF14253C);
+  static const t2 = Color(0xFF52647B);
+  static const t3 = Color(0xFF64748B);
+  static const t4 = Color(0xFFCBD5E1);
+  static const navy = Color(0xFF14253C);
+  static const ambient = LinearGradient(
+    begin: Alignment.topLeft, end: Alignment.bottomRight,
+    colors: [Color(0xFFF4F7FC), Color(0xFFE0F3F1), Color(0xFFDCE8FC)],
+  );
+  static const glass = LinearGradient(
+    begin: Alignment.topLeft, end: Alignment.bottomRight,
+    colors: [Color(0xF5FFFFFF), Color(0xBFEAF4FA)],
+  );
   static List<BoxShadow> get shadow => [
-    BoxShadow(
-      color: const Color(0xFF1E3A8A).withValues(alpha: 0.06),
-      blurRadius: 12,
-      offset: const Offset(0, 3),
-    ),
+    BoxShadow(color: const Color(0xFF274A70).withValues(alpha: 0.055), blurRadius: 24, offset: const Offset(0, 9)),
   ];
 }
-
 // ─────────────────────────────────────────────────────────────────────────────
 // BacktestResultScreen
 // ─────────────────────────────────────────────────────────────────────────────
@@ -45,24 +46,18 @@ class BacktestResultScreen extends StatefulWidget {
     required this.result,
     required this.strategyName,
   });
-
   final BtResult result;
   final String   strategyName;
-
   @override
   State<BacktestResultScreen> createState() => _BacktestResultScreenState();
 }
-
 class _BacktestResultScreenState extends State<BacktestResultScreen>
     with TickerProviderStateMixin {
-
   late TabController     _tabCtrl;
   late AnimationController _curveCtrl;
   late Animation<double>   _curveDraw;
-
-  // Chart mode: 0 = Cumulative P&L, 1 = Drawdown
+// Chart mode: 0 = Cumulative P&L, 1 = Drawdown
   int _chartMode = 0;
-
   @override
   void initState() {
     super.initState();
@@ -73,25 +68,23 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
       CurvedAnimation(parent: _curveCtrl, curve: Curves.easeInOutCubic),
     );
   }
-
   @override
   void dispose() {
     _tabCtrl.dispose();
     _curveCtrl.dispose();
     super.dispose();
   }
-
   BtResult get r => widget.result;
-
   @override
   Widget build(BuildContext context) {
     final isProfit = r.totalPnl >= 0;
     final pnlColor = isProfit ? _K.profit : _K.loss;
-
     return Scaffold(
       backgroundColor: _K.bg,
       appBar: AppBar(
-        backgroundColor: _K.surface,
+        backgroundColor: _K.bg,
+        flexibleSpace: const DecoratedBox(decoration: BoxDecoration(gradient: _K.ambient)),
+        toolbarHeight: 70,
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
@@ -103,13 +96,13 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Backtest Analysis',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: _K.t1),
+              'Strategy Performance',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _K.t1),
             ),
             Text(widget.strategyName,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11, color: _K.t2)),
+                style: const TextStyle(fontSize: 12, color: _K.t2)),
           ],
         ),
         actions: [
@@ -124,45 +117,53 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
                 ),
                 child: Text(r.range,
                     style: const TextStyle(
-                        fontSize: 11, fontWeight: FontWeight.w700, color: _K.primary)),
+                        fontSize: 11, fontWeight: FontWeight.w700, color: _K.t1)),
               ),
             ),
         ],
-        bottom: TabBar(
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(61),
+          child: Container(
+            margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(color: _K.surface, borderRadius: BorderRadius.circular(15)),
+            child: TabBar(
+              controller: _tabCtrl,
+              dividerColor: Colors.transparent,
+              indicatorSize: TabBarIndicatorSize.tab,
+              indicator: BoxDecoration(color: _K.primary, borderRadius: BorderRadius.circular(11)),
+              labelColor: Colors.white,
+              unselectedLabelColor: _K.t2,
+              labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+              unselectedLabelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              tabs: const [Tab(height: 40, text: 'Analysis'), Tab(height: 40, text: 'Transactions'), Tab(height: 40, text: 'Reports')],
+            ),
+          ),
+        ),
+      ),
+      body: DecoratedBox(
+        decoration: const BoxDecoration(gradient: _K.ambient),
+        child: TabBarView(
           controller: _tabCtrl,
-          labelColor: _K.primary,
-          unselectedLabelColor: _K.t3,
-          indicatorColor: _K.primary,
-          indicatorSize: TabBarIndicatorSize.tab,
-          labelStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-          tabs: const [
-            Tab(text: 'Analysis'),
-            Tab(text: 'Transactions'),
-            Tab(text: 'Reports'),
+          children: [
+            _buildAnalysisTab(isProfit, pnlColor),
+            _buildTransactionsTab(),
+            _buildReportsTab(),
           ],
         ),
       ),
-      body: TabBarView(
-        controller: _tabCtrl,
-        children: [
-          _buildAnalysisTab(isProfit, pnlColor),
-          _buildTransactionsTab(),
-          _buildReportsTab(),
-        ],
-      ),
     );
   }
-
-  // ══════════════════════════════════════════════════════════════════════════
-  // TAB 1 — ANALYSIS
-  // ══════════════════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════════════
+// TAB 1 — ANALYSIS
+// ══════════════════════════════════════════════════════════════════════════
   Widget _buildAnalysisTab(bool isProfit, Color pnlColor) {
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Date range
+// Date range
           if (r.fromDate != null && r.toDate != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 14),
@@ -180,12 +181,10 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
                 ],
               ]),
             ),
-
-          // Row 1: hero P&L + 4 stats
+// Row 1: hero P&L + 4 stats
           _buildHeroCard(isProfit, pnlColor),
           const SizedBox(height: 12),
-
-          // Row 2: trade stats grid
+// Row 2: trade stats grid
           const _SectionLabel('TRADE STATISTICS'),
           const SizedBox(height: 8),
           _StatGrid(children: [
@@ -197,8 +196,7 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
             _SmallStat(label: 'Max Recovery',  value: '${r.maxTimeToRecover}d', color: _K.warning),
           ]),
           const SizedBox(height: 12),
-
-          // Row 3: P&L breakdown grid
+// Row 3: P&L breakdown grid
           const _SectionLabel('P&L BREAKDOWN'),
           const SizedBox(height: 8),
           _StatGrid(children: [
@@ -210,12 +208,10 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
             _SmallStat(label: 'Avg Loss Day',   value: '-₹${BtResult.fmt(r.avgLossLoseDays.abs())}', color: _K.loss),
           ]),
           const SizedBox(height: 16),
-
-          // Chart
+// Chart
           _buildChartCard(),
-
           const SizedBox(height: 12),
-          // Disclaimer
+// Disclaimer
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -230,7 +226,7 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
                 Expanded(
                   child: Text(
                     'Simulated results on historical data. Past performance does not '
-                    'guarantee future returns.',
+                        'guarantee future returns.',
                     style: TextStyle(fontSize: 11, color: _K.t3, height: 1.4),
                   ),
                 ),
@@ -241,72 +237,73 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
       ),
     );
   }
-
   Widget _buildHeroCard(bool isProfit, Color pnlColor) {
     return Container(
       decoration: BoxDecoration(
         color: _K.surface,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(color: _K.divider),
         boxShadow: _K.shadow,
       ),
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-            decoration: BoxDecoration(
-              color: pnlColor.withValues(alpha: 0.06),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-            ),
-            child: Row(children: [
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('NET P&L',
-                      style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700,
-                          color: _K.t3, letterSpacing: 0.8)),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${isProfit ? '' : '-'}₹${BtResult.fmt(r.totalPnl.abs())}',
-                    style: TextStyle(
-                      fontSize: 30, fontWeight: FontWeight.w900, color: pnlColor,
-                      letterSpacing: -0.5,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+      clipBehavior: Clip.antiAlias,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+                    colors: [Color(0xEFFFFFFF), Color(0xCCE0F3F1)]),
+              ),
+              child: Row(children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('TOTAL NET PROFIT / LOSS',
+                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800,
+                            color: _K.t2, letterSpacing: 1.0)),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${isProfit ? '' : '-'}₹${BtResult.fmt(r.totalPnl.abs())}',
+                      style: TextStyle(
+                        fontSize: 30, fontWeight: FontWeight.w900, color: pnlColor,
+                        letterSpacing: -0.5,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
-                  ),
-                ]),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                decoration: BoxDecoration(
-                  color: pnlColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(20),
+                  ]),
                 ),
-                child: Text(isProfit ? '✓  Profitable' : '✗  Loss',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: pnlColor)),
-              ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: pnlColor.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(isProfit ? '✓  Profitable' : '✗  Loss',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: pnlColor)),
+                ),
+              ]),
+            ),
+            Row(children: [
+              _TopStat(label: 'MAX DD',    value: '₹${BtResult.fmt(r.maxDrawdown)}',              color: _K.loss),
+              _VDivider(),
+              _TopStat(label: 'WIN RATE',  value: '${r.winRate.toStringAsFixed(0)}%',              color: r.winRate >= 50 ? _K.profit : _K.warning),
+              _VDivider(),
+              _TopStat(label: 'CALMAR',    value: r.calmar.toStringAsFixed(2),                     color: r.calmar >= 1 ? _K.profit : _K.t1),
+              _VDivider(),
+              _TopStat(label: 'TRADES',    value: '${r.totalTrades}',                              color: _K.t1),
             ]),
-          ),
-          Row(children: [
-            _TopStat(label: 'MAX DD',    value: '₹${BtResult.fmt(r.maxDrawdown)}',              color: _K.loss),
-            _VDivider(),
-            _TopStat(label: 'WIN RATE',  value: '${r.winRate.toStringAsFixed(0)}%',              color: r.winRate >= 50 ? _K.profit : _K.warning),
-            _VDivider(),
-            _TopStat(label: 'CALMAR',    value: r.calmar.toStringAsFixed(2),                     color: r.calmar >= 1 ? _K.profit : _K.t1),
-            _VDivider(),
-            _TopStat(label: 'TRADES',    value: '${r.totalTrades}',                              color: _K.t1),
-          ]),
-        ],
+          ],
+        ),
       ),
     );
   }
-
   Widget _buildChartCard() {
     final pnlCurve = r.equityCurve;
     final undCurve = r.underlyingCurve;
     final curve    = _chartMode == 0 ? pnlCurve : _drawdownCurve(pnlCurve);
     final hasUnderlying = undCurve.length >= 2 &&
         undCurve.any((v) => v != 0) && _chartMode == 0;
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -314,11 +311,11 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
         const SizedBox(height: 8),
         Container(
           decoration: BoxDecoration(
-            color: _K.surface, borderRadius: BorderRadius.circular(18),
+            gradient: _K.glass, borderRadius: BorderRadius.circular(18),
             border: Border.all(color: _K.divider), boxShadow: _K.shadow,
           ),
           child: Column(children: [
-            // Header + toggle
+// Header + toggle
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
               child: Row(children: [
@@ -337,8 +334,7 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
               ]),
             ),
             const SizedBox(height: 12),
-
-            // Chart canvas
+// Chart canvas
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: SizedBox(
@@ -357,32 +353,30 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
                 ),
               ),
             ),
-
-            // Y-axis labels (P&L left, underlying right if dual-axis)
+// Y-axis labels (P&L left, underlying right if dual-axis)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  // Left axis labels
+// Left axis labels
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: _yLabels(curve).map((v) =>
-                      Text(_fmtLabel(v),
-                          style: const TextStyle(fontSize: 9, color: _K.t3))).toList(),
+                        Text(_fmtLabel(v),
+                            style: const TextStyle(fontSize: 9, color: _K.t3))).toList(),
                   ),
                   if (hasUnderlying)
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: _yLabels(undCurve).map((v) =>
-                        Text(_fmtLabel(v),
-                            style: const TextStyle(fontSize: 9, color: _K.warning))).toList(),
+                          Text(_fmtLabel(v),
+                              style: const TextStyle(fontSize: 9, color: _K.warning))).toList(),
                     ),
                 ],
               ),
             ),
-
-            // Legend
+// Legend
             if (hasUnderlying)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
@@ -403,10 +397,9 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
       ],
     );
   }
-
-  // ══════════════════════════════════════════════════════════════════════════
-  // TAB 2 — TRANSACTIONS
-  // ══════════════════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════════════
+// TAB 2 — TRANSACTIONS
+// ══════════════════════════════════════════════════════════════════════════
   Widget _buildTransactionsTab() {
     final trades = r.trades;
     if (trades.isEmpty) {
@@ -422,10 +415,9 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
         ]),
       );
     }
-
     return Column(
       children: [
-        // Summary bar
+// Summary bar
         Container(
           color: _K.surface,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
@@ -446,8 +438,7 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
           ]),
         ),
         const Divider(height: 1, color: _K.divider),
-
-        // Column header
+// Column header
         Container(
           color: _K.surface,
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -459,25 +450,23 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
           ]),
         ),
         const Divider(height: 1, color: _K.divider),
-
         Expanded(
           child: ListView.separated(
             padding: EdgeInsets.zero,
             itemCount: trades.length,
             separatorBuilder: (_, __) =>
-                const Divider(height: 1, color: _K.divider),
+            const Divider(height: 1, color: _K.divider),
             itemBuilder: (_, idx) {
               final t = trades[idx];
               final isWin = t.result == 'win';
               final pnlColor = isWin ? _K.profit : _K.loss;
-
               return Container(
                 color: _K.surface,
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // #
+// #
                     Expanded(
                       flex: 1,
                       child: Container(
@@ -493,7 +482,7 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
                                 color: pnlColor)),
                       ),
                     ),
-                    // Entry
+// Entry
                     Expanded(
                       flex: 3,
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -503,7 +492,7 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
                             style: const TextStyle(fontSize: 10, color: _K.t3)),
                       ]),
                     ),
-                    // Exit
+// Exit
                     Expanded(
                       flex: 3,
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -517,7 +506,7 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
                             style: const TextStyle(fontSize: 10, color: _K.t3)),
                       ]),
                     ),
-                    // P&L
+// P&L
                     Expanded(
                       flex: 2,
                       child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -541,10 +530,9 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
       ],
     );
   }
-
-  // ══════════════════════════════════════════════════════════════════════════
-  // TAB 3 — REPORTS (Monthly P&L)
-  // ══════════════════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════════════
+// TAB 3 — REPORTS (Monthly P&L)
+// ══════════════════════════════════════════════════════════════════════════
   Widget _buildReportsTab() {
     final monthly = r.monthlyPnl;
     if (monthly.isEmpty) {
@@ -557,31 +545,27 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
         ]),
       );
     }
-
-    // Sort months
+// Sort months
     final sortedMonths = monthly.keys.toList()..sort();
     final maxAbs = monthly.values.map((v) => v.abs()).reduce(math.max).clamp(1.0, double.infinity);
-
-    // Year groups
+// Year groups
     final yearMap = <String, List<String>>{};
     for (final m in sortedMonths) {
       final yr = m.substring(0, 4);
       yearMap.putIfAbsent(yr, () => []).add(m);
     }
-
-    // Total
+// Total
     final total = monthly.values.fold(0.0, (a, b) => a + b);
-
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Summary card
+// Summary card
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: _K.surface, borderRadius: BorderRadius.circular(16),
+              gradient: _K.glass, borderRadius: BorderRadius.circular(16),
               border: Border.all(color: _K.divider), boxShadow: _K.shadow,
             ),
             child: Row(children: [
@@ -605,15 +589,14 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
             ]),
           ),
           const SizedBox(height: 20),
-
-          // Year-grouped tables
+// Year-grouped tables
           for (final yr in yearMap.keys) ...[
             Text(yr, style: const TextStyle(
                 fontSize: 13, fontWeight: FontWeight.w800, color: _K.t1)),
             const SizedBox(height: 8),
             Container(
               decoration: BoxDecoration(
-                color: _K.surface, borderRadius: BorderRadius.circular(16),
+                gradient: _K.glass, borderRadius: BorderRadius.circular(16),
                 border: Border.all(color: _K.divider), boxShadow: _K.shadow,
               ),
               clipBehavior: Clip.antiAlias,
@@ -626,7 +609,6 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
                   final barW  = (pnl.abs() / maxAbs).clamp(0.0, 1.0);
                   final color = isPos ? _K.profit : _K.loss;
                   final monthName = _monthName(month.substring(5, 7));
-
                   return Column(
                     children: [
                       if (idx > 0)
@@ -683,8 +665,7 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
       ),
     );
   }
-
-  // ── Helpers ─────────────────────────────────────────────────────────────────
+// ── Helpers ─────────────────────────────────────────────────────────────────
   List<double> _drawdownCurve(List<double> equity) {
     double peak = equity.isEmpty ? 0 : equity.first;
     return equity.map((v) {
@@ -692,14 +673,12 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
       return peak == 0 ? 0.0 : ((v - peak) / peak.abs() * 100);
     }).toList();
   }
-
   List<double> _yLabels(List<double> curve) {
     if (curve.isEmpty) return [0, 0, 0];
     final minV = curve.reduce(math.min);
     final maxV = curve.reduce(math.max);
     return [minV, (minV + maxV) / 2, maxV];
   }
-
   String _fmtLabel(double v) {
     final a = v.abs();
     final s = v < 0 ? '-' : '';
@@ -707,7 +686,6 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
     if (a >= 1000)   return '$s${(a / 1000).toStringAsFixed(1)}K';
     return v.toStringAsFixed(0);
   }
-
   static String _monthName(String mm) {
     const names = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
     final i = int.tryParse(mm);
@@ -715,7 +693,6 @@ class _BacktestResultScreenState extends State<BacktestResultScreen>
     return names[i - 1];
   }
 }
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Dual-axis animated curve painter
 // ─────────────────────────────────────────────────────────────────────────────
@@ -726,25 +703,20 @@ class _DualAxisPainter extends CustomPainter {
     this.animValue  = 1.0,
     this.isDrawdown = false,
   });
-
   final List<double> pnlCurve;
   final List<double> underlyingCurve;
   final double animValue;
   final bool   isDrawdown;
-
   @override
   void paint(Canvas canvas, Size size) {
     if (pnlCurve.length < 2) return;
-
     _drawCurve(
       canvas, size,
       curve:      pnlCurve,
       color:      isDrawdown ? _K.loss : (pnlCurve.last >= 0 ? _K.profit : _K.loss),
       lineWidth:  2.2,
       dashed:     false,
-      normalized: false, // use own min/max
-    );
-
+      normalized: false,   );
     if (underlyingCurve.length >= 2 && !isDrawdown) {
       _drawCurve(
         canvas, size,
@@ -752,20 +724,18 @@ class _DualAxisPainter extends CustomPainter {
         color:      _K.warning,
         lineWidth:  1.5,
         dashed:     true,
-        normalized: true, // normalise to 0-1 so it fits the same canvas
-      );
+        normalized: true, );
     }
   }
-
   void _drawCurve(
-    Canvas canvas,
-    Size size, {
-    required List<double> curve,
-    required Color color,
-    required double lineWidth,
-    required bool dashed,
-    required bool normalized,
-  }) {
+      Canvas canvas,
+      Size size, {
+        required List<double> curve,
+        required Color color,
+        required double lineWidth,
+        required bool dashed,
+        required bool normalized,
+      }) {
     final drawCount = ((curve.length - 1) * animValue).round() + 1;
     final minV  = normalized
         ? curve.reduce(math.min)
@@ -774,8 +744,7 @@ class _DualAxisPainter extends CustomPainter {
         ? curve.reduce(math.max)
         : curve.reduce(math.max);
     final range = (maxV - minV).abs().clamp(1.0, double.infinity);
-
-    // Grid (only for the first/primary curve)
+// Grid (only for the first/primary curve)
     if (!dashed) {
       final gridPaint = Paint()
         ..color = _K.divider.withValues(alpha: 0.6)
@@ -784,7 +753,7 @@ class _DualAxisPainter extends CustomPainter {
         final y = size.height * i / 3;
         canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
       }
-      // Zero baseline
+// Zero baseline
       if (minV < 0 && maxV > 0) {
         final zeroY = size.height - ((0 - minV) / range * (size.height - 12)) - 6;
         canvas.drawLine(
@@ -796,7 +765,6 @@ class _DualAxisPainter extends CustomPainter {
         );
       }
     }
-
     final pts = <Offset>[];
     for (int i = 0; i < drawCount && i < curve.length; i++) {
       final x = i / (curve.length - 1) * size.width;
@@ -804,8 +772,7 @@ class _DualAxisPainter extends CustomPainter {
       pts.add(Offset(x, y));
     }
     if (pts.length < 2) return;
-
-    // Fill (primary only)
+// Fill (primary only)
     if (!dashed) {
       final fillPath = Path()
         ..moveTo(0, size.height)
@@ -821,8 +788,7 @@ class _DualAxisPainter extends CustomPainter {
           begin: Alignment.topCenter, end: Alignment.bottomCenter,
         ).createShader(Offset.zero & size));
     }
-
-    // Line
+// Line
     if (dashed) {
       _drawDashedLine(canvas, pts, color, lineWidth);
     } else {
@@ -837,8 +803,7 @@ class _DualAxisPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round);
     }
-
-    // Animated leading dot (primary only)
+// Animated leading dot (primary only)
     if (!dashed && animValue < 1.0) {
       canvas.drawCircle(pts.last, 4, Paint()..color = color.withValues(alpha: 0.25));
       canvas.drawCircle(pts.last, 3, Paint()..color = color);
@@ -846,7 +811,6 @@ class _DualAxisPainter extends CustomPainter {
           Paint()..color = Colors.white..strokeWidth = 1.5..style = PaintingStyle.stroke);
     }
   }
-
   void _drawDashedLine(Canvas canvas, List<Offset> pts, Color color, double width) {
     const dashLen = 6.0, gapLen = 4.0;
     double remaining = 0;
@@ -878,19 +842,16 @@ class _DualAxisPainter extends CustomPainter {
       }
     }
   }
-
   @override
   bool shouldRepaint(covariant _DualAxisPainter old) =>
       old.animValue   != animValue   ||
-      old.pnlCurve    != pnlCurve    ||
-      old.underlyingCurve != underlyingCurve ||
-      old.isDrawdown  != isDrawdown;
+          old.pnlCurve    != pnlCurve    ||
+          old.underlyingCurve != underlyingCurve ||
+          old.isDrawdown  != isDrawdown;
 }
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Reusable sub-widgets
 // ─────────────────────────────────────────────────────────────────────────────
-
 class _SectionLabel extends StatelessWidget {
   const _SectionLabel(this.text);
   final String text;
@@ -899,7 +860,6 @@ class _SectionLabel extends StatelessWidget {
       style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700,
           color: _K.t3, letterSpacing: 0.8));
 }
-
 class _TopStat extends StatelessWidget {
   const _TopStat({required this.label, required this.value, required this.color});
   final String label, value;
@@ -918,13 +878,11 @@ class _TopStat extends StatelessWidget {
     ),
   );
 }
-
 class _VDivider extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       Container(width: 1, height: 36, color: _K.divider);
 }
-
 class _StatGrid extends StatelessWidget {
   const _StatGrid({required this.children});
   final List<Widget> children;
@@ -940,29 +898,31 @@ class _StatGrid extends StatelessWidget {
     return Column(children: rows);
   }
 }
-
 class _SmallStat extends StatelessWidget {
   const _SmallStat({required this.label, required this.value, required this.color});
   final String label, value;
-  final Color  color;
+  final Color color;
   @override
   Widget build(BuildContext context) => Container(
     margin: const EdgeInsets.all(3),
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+    constraints: const BoxConstraints(minHeight: 92),
+    padding: const EdgeInsets.fromLTRB(12, 13, 7, 11),
     decoration: BoxDecoration(
-      color: _K.surface, borderRadius: BorderRadius.circular(14),
+      gradient: _K.glass, borderRadius: BorderRadius.circular(16),
       border: Border.all(color: _K.divider), boxShadow: _K.shadow,
     ),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(label, style: const TextStyle(fontSize: 9.5, color: _K.t3, letterSpacing: 0.2)),
-      const SizedBox(height: 4),
-      Text(value, style: TextStyle(
-          fontSize: 15, fontWeight: FontWeight.w800, color: color,
-          fontFeatures: const [FontFeature.tabularFigures()])),
+      Container(width: 24, height: 3, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3))),
+      const SizedBox(height: 11),
+      Text(label, maxLines: 2, overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500, color: _K.t2)),
+      const SizedBox(height: 5),
+      FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+          child: Text(value, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: color,
+              fontFeatures: const [FontFeature.tabularFigures()]))),
     ]),
   );
 }
-
 class _ChartToggle extends StatelessWidget {
   const _ChartToggle({required this.options, required this.selected, required this.onChanged});
   final List<String> options;
@@ -971,7 +931,7 @@ class _ChartToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     decoration: BoxDecoration(
-      color: _K.surface2, borderRadius: BorderRadius.circular(20),
+      color: _K.surface2, borderRadius: BorderRadius.circular(12),
       border: Border.all(color: _K.divider),
     ),
     child: Row(mainAxisSize: MainAxisSize.min,
@@ -984,10 +944,10 @@ class _ChartToggle extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
               color: sel ? _K.primary : Colors.transparent,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(10),
             ),
             child: Text(options[i],
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700,
+                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700,
                     color: sel ? Colors.white : _K.t2)),
           ),
         );
@@ -995,7 +955,6 @@ class _ChartToggle extends StatelessWidget {
     ),
   );
 }
-
 class _LegendDot extends StatelessWidget {
   const _LegendDot({required this.color, this.dashed = false});
   final Color color;
@@ -1010,9 +969,7 @@ class _LegendDot extends StatelessWidget {
     ),
   );
 }
-
 // ── Transactions tab sub-widgets ─────────────────────────────────────────────
-
 class _TxSummaryChip extends StatelessWidget {
   const _TxSummaryChip({required this.label, required this.value, required this.color});
   final String label, value;
@@ -1035,7 +992,6 @@ class _TxSummaryChip extends StatelessWidget {
     ),
   );
 }
-
 class _TxHeader extends StatelessWidget {
   const _TxHeader(this.text, {this.right = false});
   final String text;
@@ -1046,7 +1002,6 @@ class _TxHeader extends StatelessWidget {
       style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700,
           color: _K.t3, letterSpacing: 0.5));
 }
-
 class _ExitBadge extends StatelessWidget {
   const _ExitBadge({required this.reason});
   final String reason;
@@ -1071,9 +1026,7 @@ class _ExitBadge extends StatelessWidget {
     );
   }
 }
-
 // ── Reports tab sub-widgets ──────────────────────────────────────────────────
-
 class _ReportSummaryItem extends StatelessWidget {
   const _ReportSummaryItem({required this.label, required this.value, required this.color});
   final String label, value;

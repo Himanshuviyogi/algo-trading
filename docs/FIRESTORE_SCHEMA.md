@@ -27,21 +27,68 @@
 ```
 
 ### `subscription_plans/{planId}`
+Seeded from `scripts/algoedge_subscription_plans.json` (run `npm run seed:plans` in `scripts/`). Prices are stored in **rupees**.
+
 ```json
 {
-  "name": "Gold Algo Plan",
+  "name": "Professional",
   "category": "algo",
-  "fcm_topic": "algo_gold",
-  "pricing": {
-    "1_month": 199900,
-    "6_month": 999900,
-    "1_year": 179900
-  },
-  "features": ["Auto execution", "F&O signals", "Risk management"],
+  "fcm_topic": "algo_professional",
   "is_active": true,
+  "is_recommended": true,
+  "sort_order": 1,
+  "support_level": "priority",
+  "pricing": {
+    "1_month": 3499,
+    "3_month": 8899,
+    "6_month": 15749,
+    "1_year": 25199
+  },
+  "limits": {
+    "customStrategies": 3,
+    "adminStrategies": 3,
+    "liveDeployments": 6,
+    "paperDeployments": 6,
+    "monthlyBacktests": 100,
+    "maxBacktestMonths": 12,
+    "brokerConnections": 1
+  },
+  "features": ["Stock strategies", "Options strategies", "..."],
+  "feature_flags": {
+    "strategyCloning": true,
+    "advancedReports": true,
+    "multiLegOptions": true,
+    "...": "..."
+  },
   "created_at": "Timestamp"
 }
 ```
+
+Global billing durations and add-on packs live in `app_config/subscription_config`.
+
+### `users/{uid}/usage/subscription`
+Monthly backtest quota, read/written by the Flutter client (rules: owner only).
+
+```json
+{
+  "period": "2026-12",
+  "backtests": 14,
+  "updated_at": "Timestamp"
+}
+```
+
+**Enforcement points:**
+- *Client (Flutter)* — `EntitlementCubit` streams the active plan + strategy
+  counts and gates: strategy creation, deployment, backtest count and backtest
+  range selection.
+- *Server (Cloud Functions)* — `onStrategyEntryCheck` resolves the user's plan
+  `liveDeployments`/`paperDeployments` limits and refuses new entries when a
+  user is over cap, regardless of what the client does.
+
+**Activation model (temporary):** users directly create/extend/cancel their own
+`subscriptions/{uid}_{planId}` doc via Firestore rules. When admin approval is
+switched on, remove the user `create`/`update` grants and use the
+`submitActivationRequest` callable + admin-panel approval flow.
 
 ### `instrument_tokens/{symbol}`
 ```json

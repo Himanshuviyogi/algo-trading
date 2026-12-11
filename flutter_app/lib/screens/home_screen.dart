@@ -1,11 +1,16 @@
 import 'dart:ui';
-
-import 'dart:ui';
+import 'package:flutter/services.dart';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../utils/app_theme.dart';
+// Local shell palette; existing app theme remains unchanged.
+class _GlassColors {
+  static const background = Color(0xFFF4F7FC);
+  static const surface = Color(0xFFFFFFFF);
+  static const accent = Color(0xFF087F83);
+  static const muted = Color(0xFF64748B);
+}
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key, required this.navigationShell});
@@ -13,6 +18,7 @@ class HomeScreen extends StatelessWidget {
   final StatefulNavigationShell navigationShell;
 
   void _onTap(BuildContext context, int index) {
+    HapticFeedback.selectionClick();
     navigationShell.goBranch(
       index,
       initialLocation: index == navigationShell.currentIndex,
@@ -30,47 +36,58 @@ class HomeScreen extends StatelessWidget {
         if (!didPop) navigationShell.goBranch(0, initialLocation: true);
       },
       child: Scaffold(
-        backgroundColor: Colors.transparent,
+        backgroundColor: _GlassColors.background,
         extendBody: true,
         body: Stack(
           children: [
+            const Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: Alignment.topRight,
+                    radius: 1.2,
+                    colors: [Color(0xFFDCE8FC), _GlassColors.background],
+                  ),
+                ),
+              ),
+            ),
             // ── Main navigation content ─────────────────────────────────
             navigationShell,
           ],
         ),
         bottomNavigationBar: Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, 12 + viewPadding),
+          padding: EdgeInsets.fromLTRB(12, 6, 12, 10 + viewPadding),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(32),
             child: BackdropFilter(
               filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
               child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 10),
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 3),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(32),
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                     colors: [
-                      AuroraColors.surface.withOpacity(0.90),
-                      AuroraColors.card.withOpacity(0.85),
+                      _GlassColors.surface.withValues(alpha: 0.78),
+                      _GlassColors.surface.withValues(alpha: 0.60),
                     ],
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: AuroraColors.violet.withOpacity(0.16),
+                      color: _GlassColors.accent.withValues(alpha: 0.16),
                       blurRadius: 28,
                       spreadRadius: 0,
                       offset: const Offset(0, 8),
                     ),
                     BoxShadow(
-                      color: Colors.black.withOpacity(0.07),
+                      color: Colors.black.withValues(alpha: 0.07),
                       blurRadius: 16,
                       offset: const Offset(0, 4),
                     ),
                   ],
                   border: Border.all(
-                    color: AuroraColors.violet.withOpacity(0.18),
+                    color: _GlassColors.accent.withValues(alpha: 0.18),
                     width: 1,
                   ),
                 ),
@@ -147,46 +164,52 @@ class _NavItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeOut,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: isSelected
-                    ? AuroraColors.violet.withOpacity(0.18)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-                border: isSelected
-                    ? Border.all(color: AuroraColors.violet.withOpacity(0.35), width: 1)
-                    : null,
-              ),
-              child: AnimatedScale(
-                scale: isSelected ? 1.05 : 1.0,
-                duration: const Duration(milliseconds: 250),
-                curve: Curves.easeOut,
-                child: SizedBox(width: 22, height: 22, child: icon),
-              ),
+    return Expanded(
+      child: Semantics(
+        button: true,
+        selected: isSelected,
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 2),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 250),
+                  curve: Curves.easeOut,
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? _GlassColors.accent.withValues(alpha: 0.15)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                    border: isSelected
+                        ? Border.all(color: _GlassColors.accent.withValues(alpha: 0.30), width: 1)
+                        : null,
+                  ),
+                  child: AnimatedScale(
+                    scale: isSelected ? 1.05 : 1.0,
+                    duration: const Duration(milliseconds: 250),
+                    curve: Curves.easeOut,
+                    child: SizedBox(width: 22, height: 22, child: icon),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                    color: isSelected ? _GlassColors.accent : _GlassColors.muted,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                color: isSelected
-                    ? AuroraColors.violet
-                    : AuroraColors.textMuted,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -678,13 +701,13 @@ class _PositionsPainter extends CustomPainter {
     );
 
     void _drawCandle(
-      double xFrac,
-      double bodyTop,
-      double bodyBot,
-      double wickTop,
-      double wickBot,
-      Color color,
-    ) {
+        double xFrac,
+        double bodyTop,
+        double bodyBot,
+        double wickTop,
+        double wickBot,
+        Color color,
+        ) {
       final x = w * xFrac;
       final bw = w * 0.12;
       // Wick

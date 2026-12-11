@@ -15,6 +15,7 @@ import '../screens/screens.dart';
 import '../services/app_control_service.dart';
 import '../services/local_storage_service.dart';
 import '../services/order_service.dart';
+import '../widgets/backtest_sheet.dart' show BtResult;
 
 class _RouterRefreshNotifier extends ChangeNotifier {
   _RouterRefreshNotifier(AuthBloc bloc) {
@@ -58,6 +59,7 @@ GoRouter createAppRouter({
   // every redirect call. Reset when user logs out.
   bool? _profileComplete;
   bool? _hasSubscription;
+  bool? _hasBrokerOnboardingDone;
   String? _cachedUid;
   bool _fetchInProgress = false;
 
@@ -65,6 +67,7 @@ GoRouter createAppRouter({
     if (_cachedUid != uid) {
       _profileComplete = null;
       _hasSubscription = null;
+      _hasBrokerOnboardingDone = null;
       _cachedUid = uid;
       _fetchInProgress = false;
     }
@@ -77,6 +80,7 @@ GoRouter createAppRouter({
     if (localStorage.hasSkippedOnboarding(uid) || localStorage.isProfileComplete(uid)) {
       _hasSubscription = true;
       _profileComplete = true;
+      _hasBrokerOnboardingDone = localStorage.hasBrokerOnboardingDone(uid);
       try {
         // Still verify profile in background but don't block navigation
         final profile = await userRepository.getUserProfile(uid);
@@ -102,9 +106,13 @@ GoRouter createAppRouter({
       final subs = await subscriptionRepository.getUserSubscriptions(uid).first;
       final hasActiveSub = subs.any((s) => s.isEffectivelyActive);
       _hasSubscription = hasActiveSub || (profile?.shouldSkipPlanOnboarding ?? false);
+
+      // Broker onboarding done if skipped/connected previously
+      _hasBrokerOnboardingDone = localStorage.hasBrokerOnboardingDone(uid);
     } catch (_) {
       _profileComplete = true;
       _hasSubscription = true;
+      _hasBrokerOnboardingDone = true;
     }
     _fetchInProgress = false;
     notifier.refresh(); // re-run redirect with loaded data
@@ -113,6 +121,7 @@ GoRouter createAppRouter({
   void _clearOnboardingCache() {
     _profileComplete = null;
     _hasSubscription = null;
+    _hasBrokerOnboardingDone = null;
     _cachedUid = null;
     _fetchInProgress = false;
   }
@@ -123,6 +132,10 @@ GoRouter createAppRouter({
 
   void _invalidateSubscriptionCache() {
     _hasSubscription = true;
+  }
+
+  void _invalidateBrokerCache() {
+    _hasBrokerOnboardingDone = true;
   }
 
   return GoRouter(
@@ -164,6 +177,7 @@ GoRouter createAppRouter({
           if (_profileComplete == null || _hasSubscription == null) return null;
           if (_profileComplete == false) return '/profile-setup';
           if (_hasSubscription == false) return '/onboarding-plans';
+          if (_hasBrokerOnboardingDone == false) return '/broker-onboarding';
           return '/home/dashboard';
         }
         return '/phone-entry';
@@ -186,12 +200,14 @@ GoRouter createAppRouter({
         if (_profileComplete == null || _hasSubscription == null) return null;
         if (_profileComplete == false) return '/profile-setup';
         if (_hasSubscription == false) return '/onboarding-plans';
+        if (_hasBrokerOnboardingDone == false) return '/broker-onboarding';
         return '/home/dashboard';
       }
 
       // Let onboarding screens render without redirect loops.
       if (isAuthenticated && location == '/profile-setup') return null;
       if (isAuthenticated && location == '/onboarding-plans') return null;
+      if (isAuthenticated && location == '/broker-onboarding') return null;
 
       return null;
     },
@@ -227,6 +243,21 @@ GoRouter createAppRouter({
         builder: (context, state) => OnboardingPlansScreen(
           onSubscribed: _invalidateSubscriptionCache,
         ),
+      ),
+      GoRoute(
+        path: '/broker-onboarding',
+        builder: (context, state) {
+          final uid = (authBloc.state as AuthAuthenticated?)?.uid ?? '';
+          return BrokerSetupScreen(
+            isOnboarding: true,
+            onDone: () async {
+              _invalidateBrokerCache();
+              if (uid.isNotEmpty) {
+                await localStorage.setBrokerOnboardingDone(uid);
+              }
+            },
+          );
+        },
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>
@@ -449,6 +480,18 @@ GoRouter createAppRouter({
             uid:    extra['uid']    as String? ?? '',
             isOwn:  extra['isOwn'] as bool?   ?? false,
             data:   extra['data']  as Map<String, dynamic>? ?? {},
+          );
+        },
+      ),
+      // /backtest-result — full-screen backtest analytics (no bottom nav)
+      // extra: { 'result': BtResult, 'strategyName': String }
+      GoRoute(
+        path: '/backtest-result',
+        builder: (context, state) {
+          final extra = state.extra as Map<String, dynamic>? ?? {};
+          return BacktestResultScreen(
+            result:       extra['result']       as BtResult,
+            strategyName: extra['strategyName'] as String? ?? '',
           );
         },
       ),

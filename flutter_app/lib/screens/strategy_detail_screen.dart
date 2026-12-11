@@ -6,34 +6,34 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../cubits/live_price_cubit.dart';
+import '../cubits/entitlement_cubit.dart';
 import '../services/live_price_service.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Design tokens — shared "trading terminal on paper" system used across the
-// dashboard, market, and detail screens. Warm paper base, one flat ink
-// surface for the price hero, hairline borders instead of stacked shadows.
+// Light frosted glass tokens — matches dashboard and strategies screens.
+// Pearl base, mint and ice-blue gradients, readable semantic colors.
 // ─────────────────────────────────────────────────────────────────────────────
 
 abstract final class _ST {
-  static const bg       = Color(0xFFFAF9F5);
-  static const surface  = Color(0xFFFFFFFF);
-  static const surface2 = Color(0xFFF1F0EA);
-  static const ink      = Color(0xFF14161D);
-  static const divider  = Color(0xFFE7E4DA);
+  static const bg       = Color(0xFFF4F7FC);
+  static const surface  = Color(0xEBFFFFFF);
+  static const surface2 = Color(0xFFEAF1F8);
+  static const ink      = Color(0xFF14253C);
+  static const divider  = Color(0xFFD5E0ED);
 
-  static const primary  = Color(0xFF3548C7);
-  static const signal   = Color(0xFFBFFF3D);
+  static const primary  = Color(0xFF087F83);
+  static const signal   = Color(0xFF087F59);
 
-  static const profit   = Color(0xFF0E7C6B);
-  static const loss     = Color(0xFFD1483F);
-  static const warning  = Color(0xFFBF7A16);
-  static const info     = Color(0xFF2C6FB0);
+  static const profit   = Color(0xFF087F59);
+  static const loss     = Color(0xFFC43853);
+  static const warning  = Color(0xFFA36308);
+  static const info     = Color(0xFF3467B5);
 
-  static const t1 = Color(0xFF14161D);
-  static const t2 = Color(0xFF5B5D66);
-  static const t3 = Color(0xFF9C9DA6);
-  static const onInk1 = Color(0xFFF6F6F3);
-  static const onInk2 = Color(0xFF9A9CA8);
+  static const t1 = Color(0xFF14253C);
+  static const t2 = Color(0xFF52647B);
+  static const t3 = Color(0xFF64748B);
+  static const onInk1 = Color(0xFF14253C);
+  static const onInk2 = Color(0xFF52647B);
 
   static const r10 = 10.0;
   static const r14 = 14.0;
@@ -57,8 +57,12 @@ abstract final class _ST {
   }
 
   static BoxDecoration card({Color? borderColor}) => BoxDecoration(
-    color: surface,
-    borderRadius: BorderRadius.circular(r14),
+    gradient: const LinearGradient(
+      begin: Alignment.topLeft, end: Alignment.bottomRight,
+      colors: [Color(0xF5FFFFFF), Color(0xCFEAF4FA)],
+    ),
+    boxShadow: const [BoxShadow(color: Color(0x09274A70), blurRadius: 16, offset: Offset(0, 5))],
+    borderRadius: BorderRadius.circular(r18),
     border: Border.all(color: borderColor ?? divider, width: 1),
   );
 }
@@ -120,6 +124,11 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
   String get _confidence  => widget.data['confidence']  as String? ?? '';
   List<String> get _tags  => List<String>.from(widget.data['tags'] as List? ?? []);
   int    get _quantity    => (widget.data['quantity']   as num?)?.toInt()  ?? 1;
+  // Engine-stamped exit P&L (written by onPositionMonitor and by _closeStrategy).
+  double? get _realisedPnlRs  => (widget.data['realised_pnl_rs']  as num?)?.toDouble();
+  double? get _realisedPnlPct => (widget.data['realised_pnl_pct'] as num?)?.toDouble();
+  // Engine-stamped exit price (used as LTP baseline for closed strategies).
+  double? get _exitLtp => (widget.data['exit_ltp'] as num?)?.toDouble();
   String get _description => widget.data['description'] as String? ?? '';
   // New fields
   String get _orderType     => widget.data['orderType']     as String? ?? 'LIMIT';
@@ -171,6 +180,16 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
     if (widget.uid.isEmpty || widget.docId.isEmpty) return;
     setState(() => _closing = true);
 
+    // Compute realised P&L so getDailyLossRs() on the backend counts this close.
+    final entryLtp = (widget.data['entry_ltp'] as num?)?.toDouble() ?? _entry;
+    final pnlRs = entryLtp > 0
+        ? (_isBuy
+            ? (exitPrice - entryLtp) * _quantity
+            : (entryLtp - exitPrice) * _quantity)
+        : 0.0;
+    final pnlPct =
+        entryLtp > 0 ? (pnlRs / (entryLtp * _quantity)) * 100 : 0.0;
+
     try {
       await FirebaseFirestore.instance
           .collection('users')
@@ -181,6 +200,12 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
         'status': 'closed',
         'trade.exit_price': exitPrice,
         'trade.exit_date': FieldValue.serverTimestamp(),
+        // exited_at is queried by getDailyLossRs() on the backend.
+        // Without this field, manually-closed losses are not counted
+        // toward the daily loss limit.
+        'exited_at': FieldValue.serverTimestamp(),
+        'realised_pnl_rs': pnlRs,
+        'realised_pnl_pct': pnlPct,
         'meta.updated_at': FieldValue.serverTimestamp(),
       });
       if (mounted) {
@@ -217,6 +242,26 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
   // ── Deploy strategy (draft → watching) ────────────────────────────────────
   Future<void> _deployStrategy() async {
     if (widget.uid.isEmpty || widget.docId.isEmpty) return;
+
+    // ── Subscription deploy-limit gate ──────────────────────────────────────
+    final ent = context.read<EntitlementCubit>().state;
+    final isPaper = (widget.data['paper_trade'] as bool? ?? false);
+    final reason = ent.deployLimitReason(paper: isPaper);
+    if (reason != null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(reason),
+            backgroundColor: _ST.loss,
+            behavior: SnackBarBehavior.floating,
+            margin: const EdgeInsets.all(16),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        );
+      }
+      return;
+    }
+
     setState(() => _deploying = true);
     try {
       await FirebaseFirestore.instance
@@ -260,6 +305,82 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
       }
     } finally {
       if (mounted) setState(() => _deploying = false);
+    }
+  }
+
+  // ── Cancel watching (watching → draft) ────────────────────────────────────
+  Future<void> _cancelWatch() async {
+    if (widget.uid.isEmpty || widget.docId.isEmpty) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _ST.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Cancel watching?',
+            style: TextStyle(fontWeight: FontWeight.w800, color: _ST.t1)),
+        content: const Text(
+            'The engine will stop monitoring this strategy. It will return to draft status and can be re-deployed later.',
+            style: TextStyle(color: _ST.t2, height: 1.4)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Keep watching', style: TextStyle(color: _ST.t2))),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+                backgroundColor: _ST.warning,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12))),
+            child: const Text('Cancel watch'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    setState(() => _closing = true);
+    try {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.uid)
+          .collection('strategies')
+          .doc(widget.docId)
+          .update({
+        'status': 'active',
+        'auto_execute': false,
+        'meta.updated_at': FieldValue.serverTimestamp(),
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Row(children: [
+              Icon(Icons.pause_circle_outline_rounded, color: Colors.white, size: 18),
+              SizedBox(width: 10),
+              Text('Watch cancelled — strategy back in drafts.'),
+            ]),
+            backgroundColor: _ST.warning,
+            behavior: SnackBarBehavior.floating,
+            margin: const EdgeInsets.all(16),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        );
+        context.pop();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed: $e'),
+            backgroundColor: _ST.loss,
+            behavior: SnackBarBehavior.floating,
+            margin: const EdgeInsets.all(16),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _closing = false);
     }
   }
 
@@ -330,12 +451,21 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
             LivePriceService.instance.getPrice(_symbol);
         final ltp = tick?.ltp ?? _entry;
 
-        final gainPct = _entry > 0
-            ? (_isBuy
-            ? ((ltp - _entry) / _entry) * 100
-            : ((_entry - ltp) / _entry) * 100)
-            : 0.0;
-        final gainRs = _entry > 0 ? (gainPct / 100) * _entry * _quantity : 0.0;
+        // For closed strategies use the engine-stamped realised P&L so the
+        // hero shows actual fill-based numbers instead of live-price math.
+        final double gainPct;
+        final double gainRs;
+        if (_isClosed && _realisedPnlRs != null) {
+          gainRs  = _realisedPnlRs!;
+          gainPct = _realisedPnlPct ?? (_entry > 0 ? (gainRs / (_entry * _quantity)) * 100 : 0.0);
+        } else {
+          gainPct = _entry > 0
+              ? (_isBuy
+              ? ((ltp - _entry) / _entry) * 100
+              : ((_entry - ltp) / _entry) * 100)
+              : 0.0;
+          gainRs = _entry > 0 ? (gainPct / 100) * _entry * _quantity : 0.0;
+        }
         final isProfit = gainPct >= 0;
 
         final riskRs = (_entry > 0 && _sl > 0)
@@ -396,162 +526,173 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
               const SizedBox(width: 8),
             ],
           ),
-          body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
-            children: [
-
-              // ── Hero: live price + P&L ───────────────────────────────
-              _LivePriceHero(
-                symbol: _symbol,
-                ltp: ltp,
-                entry: _entry,
-                gainPct: gainPct,
-                gainRs: gainRs,
-                isProfit: isProfit,
-                isClosed: _isClosed,
-                changePercent: tick?.changePercent ?? 0,
-                isMarketClosed: priceState.isMarketClosed,
+          body: DecoratedBox(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft, end: Alignment.bottomRight,
+                colors: [Color(0xFFF4F7FC), Color(0xFFE0F3F1), Color(0xFFDCE8FC)],
               ),
+            ),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+              children: [
 
-              const SizedBox(height: 14),
-
-              // ── Paper Trade banner ───────────────────────────────────
-              if (_isPaperTrade) ...[
-                Container(
-                  margin: const EdgeInsets.only(bottom: 14),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFFBEB),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFFFDE68A)),
-                  ),
-                  child: const Row(children: [
-                    Text('🧪', style: TextStyle(fontSize: 18)),
-                    SizedBox(width: 10),
-                    Expanded(child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Paper Trade',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800,
-                                color: Color(0xFFD97706))),
-                        SizedBox(height: 2),
-                        Text('No real order is placed. P&L is simulated on live prices.',
-                            style: TextStyle(fontSize: 11, color: Color(0xFFD97706), height: 1.4)),
-                      ],
-                    )),
-                  ]),
-                ),
-              ],
-
-              // ── Draft banner ─────────────────────────────────────────
-              if (_isDraft) ...[
-                _DraftBanner(strategyName: _label),
-                const SizedBox(height: 14),
-              ],
-
-              // ── Drop Armed / Watching banner ─────────────────────────
-              if (_isDropArmed) ...[
-                _DropArmedBanner(
-                  dropEnabled: _dropEnabled,
-                  data: widget.data,
-                ),
-                const SizedBox(height: 14),
-              ],
-
-              // ── In Position banner ───────────────────────────────────
-              if (_isInPosition) ...[
-                _InPositionBanner(entryLtp: (widget.data['entry_ltp'] as num?)?.toDouble()),
-                const SizedBox(height: 14),
-              ],
-
-              // ── Price Ladder ─────────────────────────────────────────
-              if (_entry > 0 && _target > 0 && _sl > 0) ...[
-                const _SectionHeader('Price ladder'),
-                const SizedBox(height: 10),
-                _PriceLadder(
-                  sl: _sl,
-                  entry: _entry,
+                // ── Hero: live price + P&L ───────────────────────────────
+                _LivePriceHero(
+                  symbol: _symbol,
                   ltp: ltp,
-                  target: _target,
-                  isBuy: _isBuy,
+                  entry: _entry,
+                  gainPct: gainPct,
+                  gainRs: gainRs,
                   isProfit: isProfit,
+                  isClosed: _isClosed,
+                  changePercent: tick?.changePercent ?? 0,
+                  isMarketClosed: priceState.isMarketClosed,
                 ),
+
+                const SizedBox(height: 14),
+
+                // ── Paper Trade banner ───────────────────────────────────
+                if (_isPaperTrade) ...[
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 14),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFFBEB),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFFDE68A)),
+                    ),
+                    child: const Row(children: [
+                      Text('🧪', style: TextStyle(fontSize: 18)),
+                      SizedBox(width: 10),
+                      Expanded(child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Paper Trade',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800,
+                                  color: Color(0xFFD97706))),
+                          SizedBox(height: 2),
+                          Text('No real order is placed. P&L is simulated on live prices.',
+                              style: TextStyle(fontSize: 11, color: Color(0xFFD97706), height: 1.4)),
+                        ],
+                      )),
+                    ]),
+                  ),
+                ],
+
+                // ── Draft banner ─────────────────────────────────────────
+                if (_isDraft) ...[
+                  _DraftBanner(strategyName: _label),
+                  const SizedBox(height: 14),
+                ],
+
+                // ── Drop Armed / Watching banner ─────────────────────────
+                if (_isDropArmed) ...[
+                  _DropArmedBanner(
+                    dropEnabled: _dropEnabled,
+                    data: widget.data,
+                  ),
+                  const SizedBox(height: 14),
+                ],
+
+                // ── In Position banner ───────────────────────────────────
+                if (_isInPosition) ...[
+                  _InPositionBanner(entryLtp: (widget.data['entry_ltp'] as num?)?.toDouble()),
+                  const SizedBox(height: 14),
+                ],
+
+                // ── Price Ladder ─────────────────────────────────────────
+                if (_entry > 0 && _target > 0 && _sl > 0) ...[
+                  const _SectionHeader('Price ladder'),
+                  const SizedBox(height: 10),
+                  _PriceLadder(
+                    sl: _sl,
+                    entry: _entry,
+                    ltp: ltp,
+                    target: _target,
+                    isBuy: _isBuy,
+                    isProfit: isProfit,
+                  ),
+                  const SizedBox(height: 20),
+                ],
+
+                // ── Stats row ────────────────────────────────────────────
+                const _SectionHeader('Trade stats'),
+                const SizedBox(height: 10),
+                _StatsGrid(
+                  action: _action,
+                  category: _category,
+                  type: _type,
+                  confidence: _confidence,
+                  quantity: _quantity,
+                  riskRs: riskRs,
+                  entry: _entry,
+                  target: _target,
+                  target2: _target2,
+                  sl: _sl,
+                  orderType: _orderType,
+                  execMode: _execMode,
+                  trailingSL: _trailSL,
+                  trailingSLMode: _trailSLMode,
+                  trailingSLValue: _trailSLValue,
+                  autoExecute: _autoExecute,
+                  sizeMode: _sizeMode,
+                  isBracket: _isBracket,
+                  productType: _productType,
+                  validity: _validity,
+                  validTill: _validTill,
+                ),
+
                 const SizedBox(height: 20),
+
+                // ── Notes / Thesis ───────────────────────────────────────
+                if (_description.isNotEmpty) ...[
+                  const _SectionHeader('Thesis'),
+                  const SizedBox(height: 10),
+                  _ThesisCard(
+                      description: _description,
+                      duration: _duration,
+                      tags: _tags),
+                  const SizedBox(height: 14),
+                ],
+
+                // ── Tags row (standalone if no description) ──────────────
+                if (_description.isEmpty && _tags.isNotEmpty) ...[
+                  const _SectionHeader('Tags'),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: _tags
+                        .map((t) => _TagChip(tag: t))
+                        .toList(),
+                  ),
+                  const SizedBox(height: 14),
+                ],
               ],
+            ),
 
-              // ── Stats row ────────────────────────────────────────────
-              const _SectionHeader('Trade stats'),
-              const SizedBox(height: 10),
-              _StatsGrid(
-                action: _action,
-                category: _category,
-                type: _type,
-                confidence: _confidence,
-                quantity: _quantity,
-                riskRs: riskRs,
-                entry: _entry,
-                target: _target,
-                target2: _target2,
-                sl: _sl,
-                orderType: _orderType,
-                execMode: _execMode,
-                trailingSL: _trailSL,
-                trailingSLMode: _trailSLMode,
-                trailingSLValue: _trailSLValue,
-                autoExecute: _autoExecute,
-                sizeMode: _sizeMode,
-                isBracket: _isBracket,
-                productType: _productType,
-                validity: _validity,
-                validTill: _validTill,
-              ),
-
-              const SizedBox(height: 20),
-
-              // ── Notes / Thesis ───────────────────────────────────────
-              if (_description.isNotEmpty) ...[
-                const _SectionHeader('Thesis'),
-                const SizedBox(height: 10),
-                _ThesisCard(
-                    description: _description,
-                    duration: _duration,
-                    tags: _tags),
-                const SizedBox(height: 14),
-              ],
-
-              // ── Tags row (standalone if no description) ──────────────
-              if (_description.isEmpty && _tags.isNotEmpty) ...[
-                const _SectionHeader('Tags'),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: _tags
-                      .map((t) => _TagChip(tag: t))
-                      .toList(),
-                ),
-                const SizedBox(height: 14),
-              ],
-            ],
           ),
 
           // ── Bottom action bar ────────────────────────────────────────
           bottomNavigationBar: widget.isOwn && !_isClosed
               ? (_isDraft
-                  ? _DeployActions(
-                      deploying: _deploying,
-                      onDeploy: _deployStrategy,
-                      onEdit: () => context.push('/create-strategy', extra: {
-                        'editDocId': widget.docId,
-                        'editUid': widget.uid,
-                        'prefill': widget.data,
-                      }),
-                    )
-                  : _BottomActions(
-                      ltp: ltp,
-                      closing: _closing,
-                      onClose: () => _showCloseDialog(ltp),
-                    ))
+              ? _DeployActions(
+            deploying: _deploying,
+            onDeploy: _deployStrategy,
+            onEdit: () => context.push('/create-strategy', extra: {
+              'editDocId': widget.docId,
+              'editUid': widget.uid,
+              'prefill': widget.data,
+            }),
+          )
+              : _BottomActions(
+            ltp: ltp,
+            closing: _closing,
+            isWatching: _isWatching,
+            onClose: () => _showCloseDialog(ltp),
+            onCancelWatch: _cancelWatch,
+          ))
               : _isClosed
               ? _ClosedBanner(status: _status)
               : null,
@@ -562,8 +703,7 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Live price hero card — flat ink surface, tabular numerals, a small
-// signal-colored pulse for "live" instead of a glowing dot.
+// Live price hero — frosted mint glass, tabular numerals and status pulse.
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _LivePriceHero extends StatelessWidget {
@@ -585,94 +725,112 @@ class _LivePriceHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final moveColor = isProfit ? _ST.signal : const Color(0xFFFF8478);
+    final moveColor = isProfit ? _ST.signal : const Color(0xFFC43853);
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
-      decoration: BoxDecoration(
-        color: _ST.ink,
-        borderRadius: BorderRadius.circular(_ST.r24),
-      ),
-      child: Column(
-        children: [
-          // LTP row
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                '₹${ltp.toStringAsFixed(2)}',
-                style: _ST.numeral(size: 32, weight: FontWeight.w800, color: _ST.onInk1, letterSpacing: -1.0),
-              ),
-              const SizedBox(width: 8),
-              if (!isMarketClosed && !isClosed)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    '${changePercent >= 0 ? '+' : ''}${changePercent.toStringAsFixed(2)}%',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: changePercent >= 0 ? _ST.signal : const Color(0xFFFF8478),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-
-          if (isMarketClosed)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text('Market closed',
-                  style: TextStyle(
-                      fontSize: 11.5,
-                      color: _ST.onInk2,
-                      fontWeight: FontWeight.w600)),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(_ST.r24),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft, end: Alignment.bottomRight,
+              colors: [Color(0xF5FFFFFF), Color(0xCFE2F5F3)],
             ),
-
-          const SizedBox(height: 16),
-          Container(height: 1, color: Colors.white.withValues(alpha: 0.08)),
-          const SizedBox(height: 16),
-
-          // P&L row
-          if (entry > 0) ...[
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _HeroStat(
-                  label: 'Entry',
-                  value: '₹${entry.toStringAsFixed(2)}',
-                ),
-                Column(
+            border: Border.all(color: const Color(0xFFBADCD9)),
+            borderRadius: BorderRadius.circular(_ST.r24),
+          ),
+          child: Column(
+            children: [
+              const Text('LAST TRADED PRICE', style: TextStyle(
+                fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w700, color: _ST.t2,
+              )),
+              const SizedBox(height: 10),
+              // LTP row
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
-                      '${isProfit ? '+' : ''}${gainPct.toStringAsFixed(2)}%',
-                      style: _ST.numeral(size: 22, weight: FontWeight.w800, color: moveColor, letterSpacing: -0.6),
+                      '₹${ltp.toStringAsFixed(2)}',
+                      style: _ST.numeral(size: 32, weight: FontWeight.w800, color: _ST.onInk1, letterSpacing: -1.0),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '${isProfit ? '+' : ''}₹${gainRs.abs().toStringAsFixed(0)} P&L',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: moveColor,
+                    const SizedBox(width: 8),
+                    if (!isMarketClosed && !isClosed)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: _ST.primary.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '${changePercent >= 0 ? '+' : ''}${changePercent.toStringAsFixed(2)}%',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: changePercent >= 0 ? _ST.signal : const Color(0xFFC43853),
+                          ),
+                        ),
                       ),
-                    ),
                   ],
                 ),
-                isClosed
-                    ? const _HeroStat(label: 'Status', value: 'Closed')
-                    : const _HeroLiveStat(),
+
+              ),
+
+              if (isMarketClosed)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text('Market closed',
+                      style: TextStyle(
+                          fontSize: 11.5,
+                          color: _ST.onInk2,
+                          fontWeight: FontWeight.w600)),
+                ),
+
+              const SizedBox(height: 16),
+              Container(height: 1, color: _ST.primary.withValues(alpha: 0.10)),
+              const SizedBox(height: 16),
+
+              // P&L row
+              if (entry > 0) ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    _HeroStat(
+                      label: 'Entry',
+                      value: '₹${entry.toStringAsFixed(2)}',
+                    ),
+                    Column(
+                      children: [
+                        Text(
+                          '${isProfit ? '+' : ''}${gainPct.toStringAsFixed(2)}%',
+                          style: _ST.numeral(size: 22, weight: FontWeight.w800, color: moveColor, letterSpacing: -0.6),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${isProfit ? '+' : '−'}₹${gainRs.abs().toStringAsFixed(0)} ${isClosed ? 'Realised' : 'P&L'}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: moveColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                    isClosed
+                        ? const _HeroStat(label: 'Status', value: 'Closed')
+                        : const _HeroLiveStat(),
+                  ],
+                ),
               ],
-            ),
-          ],
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -803,7 +961,7 @@ class _DeployActions extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: EdgeInsets.fromLTRB(16, 12, 16, MediaQuery.of(context).padding.bottom + 12),
     decoration: const BoxDecoration(
-      color: _ST.surface,
+      gradient: LinearGradient(colors: [Color(0xFFFFFFFF), Color(0xFFF0F7FA)]),
       border: Border(top: BorderSide(color: _ST.divider, width: 1)),
     ),
     child: Row(children: [
@@ -959,24 +1117,26 @@ class _PriceLadder extends StatelessWidget {
       _LadderLevel('SL',       sl,   slPct,   _ST.loss,   false),
     ];
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      decoration: _ST.card(),
-      child: Column(
-        children: [
-          for (int i = 0; i < levels.length; i++) ...[
-            _LadderRow(level: levels[i]),
-            if (i < levels.length - 1)
-              Padding(
-                padding: const EdgeInsets.only(left: 19),
-                child: Container(
-                  width: 1.5,
-                  height: 20,
-                  color: _ST.divider,
+    return _DetailFrostedCard(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: _ST.card(),
+        child: Column(
+          children: [
+            for (int i = 0; i < levels.length; i++) ...[
+              _LadderRow(level: levels[i]),
+              if (i < levels.length - 1)
+                Padding(
+                  padding: const EdgeInsets.only(left: 19),
+                  child: Container(
+                    width: 1.5,
+                    height: 20,
+                    color: _ST.divider,
+                  ),
                 ),
-              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1140,212 +1300,214 @@ class _StatsGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rr = _rr;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _ST.card(),
-      child: Column(
-        children: [
-          // Row 1: Direction + Category
-          Row(
-            children: [
-              _StatTile(
-                  icon: Icons.swap_vert_rounded,
-                  label: 'Direction',
-                  value: action,
-                  color: action.toUpperCase() == 'BUY' ? _ST.profit : _ST.loss),
-              _StatTile(
-                  icon: Icons.category_rounded,
-                  label: 'Category',
-                  value: category[0].toUpperCase() + category.substring(1),
-                  color: _ST.primary),
-            ],
-          ),
-          const SizedBox(height: 14),
-          // Row 2: Timeframe + Confidence
-          Row(
-            children: [
-              _StatTile(
-                  icon: Icons.schedule_rounded,
-                  label: 'Timeframe',
-                  value: _typeLabel(),
-                  color: _ST.info),
-              if (confidence.isNotEmpty)
+    return _DetailFrostedCard(
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: _ST.card(),
+        child: Column(
+          children: [
+            // Row 1: Direction + Category
+            Row(
+              children: [
                 _StatTile(
-                  icon: Icons.emoji_events_outlined,
-                  label: 'Confidence',
-                  value: confidence[0].toUpperCase() + confidence.substring(1),
-                  color: confidence == 'high'
-                      ? _ST.profit
-                      : confidence == 'medium'
+                    icon: Icons.swap_vert_rounded,
+                    label: 'Direction',
+                    value: action,
+                    color: action.toUpperCase() == 'BUY' ? _ST.profit : _ST.loss),
+                _StatTile(
+                    icon: Icons.category_rounded,
+                    label: 'Category',
+                    value: category[0].toUpperCase() + category.substring(1),
+                    color: _ST.primary),
+              ],
+            ),
+            const SizedBox(height: 14),
+            // Row 2: Timeframe + Confidence
+            Row(
+              children: [
+                _StatTile(
+                    icon: Icons.schedule_rounded,
+                    label: 'Timeframe',
+                    value: _typeLabel(),
+                    color: _ST.info),
+                if (confidence.isNotEmpty)
+                  _StatTile(
+                    icon: Icons.emoji_events_outlined,
+                    label: 'Confidence',
+                    value: confidence[0].toUpperCase() + confidence.substring(1),
+                    color: confidence == 'high'
+                        ? _ST.profit
+                        : confidence == 'medium'
+                        ? _ST.warning
+                        : _ST.t3,
+                  )
+                else
+                  _StatTile(
+                      icon: Icons.layers_rounded,
+                      label: 'Quantity',
+                      value: '$quantity',
+                      color: _ST.t2),
+              ],
+            ),
+            const SizedBox(height: 14),
+            // Row 3: Risk + R:R
+            Row(
+              children: [
+                _StatTile(
+                  icon: Icons.shield_outlined,
+                  label: 'Risk (₹)',
+                  value: riskRs > 0 ? '₹${riskRs.toStringAsFixed(0)}' : '—',
+                  color: _ST.loss,
+                ),
+                _StatTile(
+                  icon: Icons.balance_rounded,
+                  label: 'R:R ratio',
+                  value: rr != null ? '${rr.toStringAsFixed(2)}x' : '—',
+                  color: rr != null && rr >= 2 ? _ST.profit : _ST.warning,
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            // Row 4: Order type + Execution mode
+            Row(
+              children: [
+                _StatTile(
+                  icon: Icons.receipt_long_outlined,
+                  label: 'Order type',
+                  value: orderType,
+                  color: _ST.primary,
+                ),
+                _StatTile(
+                  icon: isBracket
+                      ? Icons.account_tree_outlined
+                      : execMode == 'conditional'
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.flash_on_rounded,
+                  label: 'Execution',
+                  value: _execLabel(),
+                  color: execMode == 'conditional'
                       ? _ST.warning
-                      : _ST.t3,
-                )
-              else
+                      : execMode == 'bracket'
+                      ? _ST.info
+                      : _ST.profit,
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            // Row 5: Quantity/sizing + auto-execute
+            Row(
+              children: [
                 _StatTile(
-                    icon: Icons.layers_rounded,
-                    label: 'Quantity',
-                    value: '$quantity',
-                    color: _ST.t2),
-            ],
-          ),
-          const SizedBox(height: 14),
-          // Row 3: Risk + R:R
-          Row(
-            children: [
-              _StatTile(
-                icon: Icons.shield_outlined,
-                label: 'Risk (₹)',
-                value: riskRs > 0 ? '₹${riskRs.toStringAsFixed(0)}' : '—',
-                color: _ST.loss,
-              ),
-              _StatTile(
-                icon: Icons.balance_rounded,
-                label: 'R:R ratio',
-                value: rr != null ? '${rr.toStringAsFixed(2)}x' : '—',
-                color: rr != null && rr >= 2 ? _ST.profit : _ST.warning,
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          // Row 4: Order type + Execution mode
-          Row(
-            children: [
-              _StatTile(
-                icon: Icons.receipt_long_outlined,
-                label: 'Order type',
-                value: orderType,
-                color: _ST.primary,
-              ),
-              _StatTile(
-                icon: isBracket
-                    ? Icons.account_tree_outlined
-                    : execMode == 'conditional'
-                        ? Icons.radio_button_checked_rounded
-                        : Icons.flash_on_rounded,
-                label: 'Execution',
-                value: _execLabel(),
-                color: execMode == 'conditional'
-                    ? _ST.warning
-                    : execMode == 'bracket'
-                        ? _ST.info
-                        : _ST.profit,
+                  icon: Icons.layers_rounded,
+                  label: 'Qty  (${_sizeModeLabel()})',
+                  value: '$quantity',
+                  color: _ST.t2,
+                ),
+                _StatTile(
+                  icon: autoExecute
+                      ? Icons.smart_toy_outlined
+                      : Icons.person_outline_rounded,
+                  label: 'Execute via',
+                  value: autoExecute ? 'Algo engine' : 'Manual',
+                  color: autoExecute ? _ST.profit : _ST.t3,
+                ),
+              ],
+            ),
+            // Row 6: T2 target (if set)
+            if (target2 > 0) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  _StatTile(
+                    icon: Icons.outlined_flag_rounded,
+                    label: 'Target 2 (T2)',
+                    value: '₹${target2.toStringAsFixed(2)}',
+                    color: const Color(0xFF0A916B),
+                  ),
+                  _StatTile(
+                    icon: Icons.trending_up_rounded,
+                    label: 'T2 upside',
+                    value: entry > 0
+                        ? '+${((target2 - entry) / entry * 100).toStringAsFixed(1)}%'
+                        : '—',
+                    color: const Color(0xFF0A916B),
+                  ),
+                ],
               ),
             ],
-          ),
-          const SizedBox(height: 14),
-          // Row 5: Quantity/sizing + auto-execute
-          Row(
-            children: [
-              _StatTile(
-                icon: Icons.layers_rounded,
-                label: 'Qty  (${_sizeModeLabel()})',
-                value: '$quantity',
-                color: _ST.t2,
-              ),
-              _StatTile(
-                icon: autoExecute
-                    ? Icons.smart_toy_outlined
-                    : Icons.person_outline_rounded,
-                label: 'Execute via',
-                value: autoExecute ? 'Algo engine' : 'Manual',
-                color: autoExecute ? _ST.profit : _ST.t3,
+            // Row 7: Trailing SL (if enabled)
+            if (trailingSL) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  _StatTile(
+                    icon: Icons.linear_scale_rounded,
+                    label: 'Trailing SL',
+                    value: trailingSLMode == 'pct'
+                        ? '${trailingSLValue.toStringAsFixed(1)}%'
+                        : '₹${trailingSLValue.toStringAsFixed(2)}',
+                    color: _ST.warning,
+                  ),
+                  _StatTile(
+                    icon: Icons.track_changes_rounded,
+                    label: 'Trail mode',
+                    value: trailingSLMode == 'pct' ? '% of LTP' : 'Fixed points',
+                    color: _ST.warning,
+                  ),
+                ],
               ),
             ],
-          ),
-          // Row 6: T2 target (if set)
-          if (target2 > 0) ...[
+            // Row 8: Product type + Order validity
             const SizedBox(height: 14),
             Row(
               children: [
                 _StatTile(
-                  icon: Icons.outlined_flag_rounded,
-                  label: 'Target 2 (T2)',
-                  value: '₹${target2.toStringAsFixed(2)}',
-                  color: const Color(0xFF0A916B),
+                  icon: Icons.account_balance_outlined,
+                  label: 'Product type',
+                  value: productType,
+                  color: productType == 'MIS'
+                      ? _ST.warning
+                      : productType == 'NRML'
+                      ? _ST.info
+                      : _ST.profit,
                 ),
                 _StatTile(
-                  icon: Icons.trending_up_rounded,
-                  label: 'T2 upside',
-                  value: entry > 0
-                      ? '+${((target2 - entry) / entry * 100).toStringAsFixed(1)}%'
-                      : '—',
-                  color: const Color(0xFF0A916B),
+                  icon: Icons.access_time_rounded,
+                  label: 'Order validity',
+                  value: validity,
+                  color: _ST.t2,
                 ),
               ],
             ),
-          ],
-          // Row 7: Trailing SL (if enabled)
-          if (trailingSL) ...[
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                _StatTile(
-                  icon: Icons.linear_scale_rounded,
-                  label: 'Trailing SL',
-                  value: trailingSLMode == 'pct'
-                      ? '${trailingSLValue.toStringAsFixed(1)}%'
-                      : '₹${trailingSLValue.toStringAsFixed(2)}',
-                  color: _ST.warning,
-                ),
-                _StatTile(
-                  icon: Icons.track_changes_rounded,
-                  label: 'Trail mode',
-                  value: trailingSLMode == 'pct' ? '% of LTP' : 'Fixed points',
-                  color: _ST.warning,
-                ),
-              ],
-            ),
-          ],
-          // Row 8: Product type + Order validity
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              _StatTile(
-                icon: Icons.account_balance_outlined,
-                label: 'Product type',
-                value: productType,
-                color: productType == 'MIS'
-                    ? _ST.warning
-                    : productType == 'NRML'
-                        ? _ST.info
-                        : _ST.profit,
-              ),
-              _StatTile(
-                icon: Icons.access_time_rounded,
-                label: 'Order validity',
-                value: validity,
-                color: _ST.t2,
+            // Row 9: Valid-till (conditional strategies)
+            if (validTill != null) ...[
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  _StatTile(
+                    icon: Icons.event_outlined,
+                    label: 'Expires on',
+                    value:
+                    '${validTill!.day}/${validTill!.month}/${validTill!.year}',
+                    color: DateTime.now().isAfter(validTill!)
+                        ? _ST.loss
+                        : _ST.warning,
+                  ),
+                  _StatTile(
+                    icon: Icons.hourglass_bottom_rounded,
+                    label: 'Days left',
+                    value: DateTime.now().isAfter(validTill!)
+                        ? 'Expired'
+                        : '${validTill!.difference(DateTime.now()).inDays}d',
+                    color: DateTime.now().isAfter(validTill!)
+                        ? _ST.loss
+                        : _ST.t2,
+                  ),
+                ],
               ),
             ],
-          ),
-          // Row 9: Valid-till (conditional strategies)
-          if (validTill != null) ...[
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                _StatTile(
-                  icon: Icons.event_outlined,
-                  label: 'Expires on',
-                  value:
-                      '${validTill!.day}/${validTill!.month}/${validTill!.year}',
-                  color: DateTime.now().isAfter(validTill!)
-                      ? _ST.loss
-                      : _ST.warning,
-                ),
-                _StatTile(
-                  icon: Icons.hourglass_bottom_rounded,
-                  label: 'Days left',
-                  value: DateTime.now().isAfter(validTill!)
-                      ? 'Expired'
-                      : '${validTill!.difference(DateTime.now()).inDays}d',
-                  color: DateTime.now().isAfter(validTill!)
-                      ? _ST.loss
-                      : _ST.t2,
-                ),
-              ],
-            ),
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1411,43 +1573,45 @@ class _ThesisCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: _ST.card(),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (duration.isNotEmpty) ...[
-            Row(
-              children: [
-                Icon(Icons.schedule_rounded, size: 14, color: _ST.t3),
-                const SizedBox(width: 6),
-                Text('Expected: $duration',
-                    style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: _ST.t2)),
-              ],
+    return _DetailFrostedCard(
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: _ST.card(),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (duration.isNotEmpty) ...[
+              Row(
+                children: [
+                  Icon(Icons.schedule_rounded, size: 14, color: _ST.t3),
+                  const SizedBox(width: 6),
+                  Text('Expected: $duration',
+                      style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: _ST.t2)),
+                ],
+              ),
+              const SizedBox(height: 10),
+            ],
+            Text(
+              description,
+              style: const TextStyle(
+                fontSize: 14,
+                height: 1.6,
+                color: _ST.t1,
+              ),
             ),
-            const SizedBox(height: 10),
+            if (tags.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: tags.map((t) => _TagChip(tag: t)).toList(),
+              ),
+            ],
           ],
-          Text(
-            description,
-            style: const TextStyle(
-              fontSize: 14,
-              height: 1.6,
-              color: _ST.t1,
-            ),
-          ),
-          if (tags.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: tags.map((t) => _TagChip(tag: t)).toList(),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }
@@ -1486,20 +1650,80 @@ class _BottomActions extends StatelessWidget {
   const _BottomActions({
     required this.ltp,
     required this.closing,
+    required this.isWatching,
     required this.onClose,
+    required this.onCancelWatch,
   });
 
   final double ltp;
   final bool closing;
+  final bool isWatching;
   final VoidCallback onClose;
+  final VoidCallback onCancelWatch;
 
   @override
   Widget build(BuildContext context) {
+    if (isWatching) {
+      // Not yet in a position — offer Cancel Watch (reverts to draft)
+      // alongside a placeholder "Close" that's semantically identical.
+      return Container(
+        padding: EdgeInsets.fromLTRB(
+            16, 12, 16, MediaQuery.of(context).padding.bottom + 12),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(colors: [Color(0xFFFFFFFF), Color(0xFFF0F7FA)]),
+          border: Border(top: BorderSide(color: _ST.divider, width: 1)),
+        ),
+        child: Row(children: [
+          // Cancel watch — reverts to draft (no exit price needed)
+          Expanded(
+            flex: 2,
+            child: ElevatedButton.icon(
+              onPressed: closing ? null : onCancelWatch,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _ST.warning,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+                minimumSize: const Size.fromHeight(50),
+              ),
+              icon: closing
+                  ? const SizedBox(width: 18, height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.cancel_outlined, size: 20),
+              label: Text(
+                closing ? 'Cancelling…' : 'Cancel Watch',
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          // Close — treat as full close (edge case: user set up and immediately wants out)
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: closing ? null : onClose,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _ST.loss,
+                side: const BorderSide(color: _ST.loss),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+                minimumSize: const Size.fromHeight(50),
+              ),
+              icon: const Icon(Icons.close_rounded, size: 18),
+              label: const Text('Close',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+            ),
+          ),
+        ]),
+      );
+    }
+
+    // In-position — show full-width red Close strategy button
     return Container(
       padding: EdgeInsets.fromLTRB(
           16, 12, 16, MediaQuery.of(context).padding.bottom + 12),
       decoration: const BoxDecoration(
-        color: _ST.surface,
+        gradient: LinearGradient(colors: [Color(0xFFFFFFFF), Color(0xFFF0F7FA)]),
         border: Border(top: BorderSide(color: _ST.divider, width: 1)),
       ),
       child: SizedBox(
@@ -1652,6 +1876,22 @@ class _SectionHeader extends StatelessWidget {
         fontWeight: FontWeight.w800,
         color: _ST.t1,
         letterSpacing: -0.1,
+      ),
+    );
+  }
+}
+// Bounded backdrop blur for the primary detail panels.
+class _DetailFrostedCard extends StatelessWidget {
+  const _DetailFrostedCard({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(_ST.r18),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: child,
       ),
     );
   }

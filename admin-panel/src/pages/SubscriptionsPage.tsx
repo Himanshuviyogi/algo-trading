@@ -18,14 +18,34 @@ import Button from '@/components/ui/Button'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
+// ── Types ─────────────────────────────────────────────────────────────────────
+
+interface PlanLimits {
+  customStrategies:   number
+  adminStrategies:    number
+  liveDeployments:    number
+  paperDeployments:   number
+  monthlyBacktests:   number
+  maxBacktestMonths:  number
+  brokerConnections:  number
+}
+
+const DEFAULT_LIMITS: PlanLimits = {
+  customStrategies: 1, adminStrategies: 1, liveDeployments: 2,
+  paperDeployments: 2, monthlyBacktests: 30, maxBacktestMonths: 3,
+  brokerConnections: 1,
+}
+
 interface Plan {
   id:         string
   name:       string
   category:   string
   fcm_topic:  string
   is_active:  boolean
-  pricing:    Record<string, number>   // { '1_month': 19900, ... }
+  pricing:    Record<string, number>   // rupees: { '1_month': 1999, '3_month': 5099, ... }
   features:   string[]
+  limits:     PlanLimits
+  is_recommended?: boolean
   created_at: unknown
   // computed
   activeSubCount?: number
@@ -58,17 +78,23 @@ async function fetchPlansWithCounts(): Promise<Plan[]> {
     countByPlan[pid] = (countByPlan[pid] ?? 0) + 1
   })
 
-  return planSnap.docs.map(d => ({
-    id:             d.id,
-    name:           d.data().name          ?? '',
-    category:       d.data().category      ?? '',
-    fcm_topic:      d.data().fcm_topic     ?? '',
-    is_active:      d.data().is_active     ?? false,
-    pricing:        (d.data().pricing      ?? {}) as Record<string, number>,
-    features:       (d.data().features     ?? []) as string[],
-    created_at:     d.data().created_at,
-    activeSubCount: countByPlan[d.id] ?? 0,
-  }))
+  return planSnap.docs.map(d => {
+    const data = d.data()
+    const rawLimits = (data.limits ?? {}) as Partial<PlanLimits>
+    return {
+      id:             d.id,
+      name:           data.name          ?? '',
+      category:       data.category      ?? '',
+      fcm_topic:      data.fcm_topic     ?? '',
+      is_active:      data.is_active     ?? false,
+      is_recommended: data.is_recommended ?? false,
+      pricing:        (data.pricing      ?? {}) as Record<string, number>,
+      features:       (data.features     ?? []) as string[],
+      limits:         { ...DEFAULT_LIMITS, ...rawLimits } as PlanLimits,
+      created_at:     data.created_at,
+      activeSubCount: countByPlan[d.id] ?? 0,
+    }
+  })
 }
 
 async function fetchSubscribersForPlan(planId: string): Promise<Subscription[]> {
@@ -97,10 +123,19 @@ const planSchema = z.object({
   category:   z.string().min(1),
   fcm_topic:  z.string().min(1, 'FCM topic required'),
   is_active:  z.boolean(),
+  is_recommended: z.boolean(),
   price_1m:   z.number().min(0),
+  price_3m:   z.number().min(0),
   price_6m:   z.number().min(0),
   price_1y:   z.number().min(0),
   features:   z.string(),   // comma-separated
+  lim_customStrategies:   z.number().int().min(0),
+  lim_adminStrategies:    z.number().int().min(0),
+  lim_liveDeployments:    z.number().int().min(0),
+  lim_paperDeployments:   z.number().int().min(0),
+  lim_monthlyBacktests:   z.number().int().min(0),
+  lim_maxBacktestMonths:  z.number().int().min(0),
+  lim_brokerConnections:  z.number().int().min(0),
 })
 type PlanForm = z.infer<typeof planSchema>
 
@@ -118,13 +153,24 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
       category:  plan.category,
       fcm_topic: plan.fcm_topic,
       is_active: plan.is_active,
-      price_1m:  (plan.pricing['1_month']  ?? 0) / 100,
-      price_6m:  (plan.pricing['6_month']  ?? 0) / 100,
-      price_1y:  (plan.pricing['1_year']   ?? 0) / 100,
+      is_recommended: plan.is_recommended ?? false,
+      price_1m:  plan.pricing['1_month']  ?? 0,
+      price_3m:  plan.pricing['3_month']  ?? 0,
+      price_6m:  plan.pricing['6_month']  ?? 0,
+      price_1y:  plan.pricing['1_year']   ?? 0,
       features:  (plan.features ?? []).join(', '),
+      lim_customStrategies:   plan.limits.customStrategies,
+      lim_adminStrategies:    plan.limits.adminStrategies,
+      lim_liveDeployments:    plan.limits.liveDeployments,
+      lim_paperDeployments:   plan.limits.paperDeployments,
+      lim_monthlyBacktests:   plan.limits.monthlyBacktests,
+      lim_maxBacktestMonths:  plan.limits.maxBacktestMonths,
+      lim_brokerConnections: plan.limits.brokerConnections,
     } : {
       name: '', category: 'algo', fcm_topic: '',
-      is_active: true, price_1m: 0, price_6m: 0, price_1y: 0, features: '',
+      is_active: true, is_recommended: false,
+      price_1m: 0, price_3m: 0, price_6m: 0, price_1y: 0, features: '',
+      ...DEFAULT_LIMITS,
     },
   })
 
@@ -135,12 +181,25 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
         category:  values.category,
         fcm_topic: values.fcm_topic,
         is_active: values.is_active,
+        is_recommended: values.is_recommended,
+        // Prices stored in RUPEES (integers) — same convention as the seeded
+        // algoedge plans and the Flutter app.
         pricing: {
-          '1_month': Math.round(values.price_1m * 100),
-          '6_month': Math.round(values.price_6m * 100),
-          '1_year':  Math.round(values.price_1y * 100),
+          '1_month': Math.round(values.price_1m),
+          '3_month': Math.round(values.price_3m),
+          '6_month': Math.round(values.price_6m),
+          '1_year':  Math.round(values.price_1y),
         },
         features: values.features.split(',').map(s => s.trim()).filter(Boolean),
+        limits: {
+          customStrategies:  values.lim_customStrategies,
+          adminStrategies:   values.lim_adminStrategies,
+          liveDeployments:   values.lim_liveDeployments,
+          paperDeployments:  values.lim_paperDeployments,
+          monthlyBacktests:  values.lim_monthlyBacktests,
+          maxBacktestMonths: values.lim_maxBacktestMonths,
+          brokerConnections: values.lim_brokerConnections,
+        },
       }
       if (isEdit) {
         await updateDoc(doc(db, 'subscription_plans', plan!.id), payload)
@@ -204,14 +263,37 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
 
           <div>
             <label className="mb-2 block text-[11px] font-semibold uppercase tracking-wider text-gray-500">
-              Pricing (₹ — enter actual amount, stored as paise)
+              Pricing (₹ per duration)
             </label>
-            <div className="grid grid-cols-3 gap-3">
-              {([['price_1m','1 Month'], ['price_6m','6 Months'], ['price_1y','1 Year']] as const).map(([field, lbl]) => (
+            <div className="grid grid-cols-4 gap-3">
+              {([['price_1m','1 Month'], ['price_3m','3 Months'], ['price_6m','6 Months'], ['price_1y','1 Year']] as const).map(([field, lbl]) => (
                 <div key={field} className="space-y-1">
                   <label className="text-[10px] text-gray-600">{lbl}</label>
                   <input type="number" step="1" {...register(field, { valueAsNumber: true })}
-                    placeholder="999" className={inputCls()} />
+                    placeholder="1999" className={inputCls()} />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-2 block text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+              Usage limits
+            </label>
+            <div className="grid grid-cols-4 gap-3">
+              {([
+                ['lim_customStrategies',  'Custom strategies'],
+                ['lim_adminStrategies',   'Admin strategies'],
+                ['lim_liveDeployments',  'Live deployments'],
+                ['lim_paperDeployments', 'Paper deployments'],
+                ['lim_monthlyBacktests', 'Backtests / month'],
+                ['lim_maxBacktestMonths','Backtest history (months)'],
+                ['lim_brokerConnections','Broker connections'],
+              ] as const).map(([field, lbl]) => (
+                <div key={field} className="space-y-1">
+                  <label className="text-[10px] text-gray-600">{lbl}</label>
+                  <input type="number" step="1" {...register(field, { valueAsNumber: true })}
+                    placeholder="0" className={inputCls()} />
                 </div>
               ))}
             </div>
@@ -235,6 +317,19 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
                 watch('is_active') ? 'bg-indigo-600' : 'bg-gray-700')}>
               <span className={cn('inline-block h-4 w-4 rounded-full bg-white shadow transition-transform',
                 watch('is_active') ? 'translate-x-6' : 'translate-x-1')} />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-gray-800 bg-gray-800/50 px-4 py-3">
+            <div>
+              <p className="text-sm font-semibold text-white">Recommended</p>
+              <p className="text-[11px] text-gray-500">Highlighted as the default choice in the app</p>
+            </div>
+            <button type="button" onClick={() => setValue('is_recommended', !watch('is_recommended'))}
+              className={cn('relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
+                watch('is_recommended') ? 'bg-amber-600' : 'bg-gray-700')}>
+              <span className={cn('inline-block h-4 w-4 rounded-full bg-white shadow transition-transform',
+                watch('is_recommended') ? 'translate-x-6' : 'translate-x-1')} />
             </button>
           </div>
 
@@ -380,14 +475,37 @@ export default function SubscriptionsPage() {
               </div>
 
               {/* Pricing */}
-              <div className="mt-3 grid grid-cols-3 gap-1.5">
-                {Object.entries(p.pricing).map(([dur, paise]) => (
+              <div className="mt-3 grid grid-cols-4 gap-1.5">
+                {Object.entries(p.pricing).map(([dur, rupees]) => (
                   <div key={dur} className="rounded-lg bg-gray-800 px-2 py-1.5 text-center">
-                    <p className="text-xs font-bold text-white">₹{paise / 100}</p>
+                    <p className="text-xs font-bold text-white">₹{rupees}</p>
                     <p className="text-[9px] text-gray-600">{dur.replace('_', ' ')}</p>
                   </div>
                 ))}
               </div>
+
+              {/* Limits */}
+              <div className="mt-3 flex flex-wrap gap-1">
+                <span className="rounded-full bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400">
+                  {p.limits.customStrategies} strategies
+                </span>
+                <span className="rounded-full bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400">
+                  {p.limits.liveDeployments} live / {p.limits.paperDeployments} paper deploys
+                </span>
+                <span className="rounded-full bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400">
+                  {p.limits.monthlyBacktests} backtests/mo
+                </span>
+                <span className="rounded-full bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400">
+                  {p.limits.maxBacktestMonths}mo history
+                </span>
+              </div>
+
+              {/* Recommended badge */}
+              {p.is_recommended && (
+                <div className="mt-2">
+                  <Badge variant="success">RECOMMENDED</Badge>
+                </div>
+              )}
 
               {/* Features */}
               <div className="mt-3 flex flex-wrap gap-1">

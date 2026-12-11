@@ -1,13 +1,12 @@
 import 'dart:async';
 
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:collection/collection.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../models/models.dart';
 import '../repositories/repositories.dart';
 import '../services/notification_service.dart';
-import '../services/payment_service.dart';
-import '../config/payment_config.dart';
 
 part 'subscription_state.dart';
 
@@ -104,16 +103,44 @@ class SubscriptionCubit extends Cubit<SubscriptionState> {
     }
   }
 
-  // ── Manual subscribe (current flow — no payment) ──────────────────────────
+  // ── Direct activation (current flow — no payment / no admin approval) ─────
+  // TEMPORARY: the user can directly activate any plan. Later this will be
+  // replaced by the activation-request → admin-approval flow.
 
-  Future<void> subscribe(String planId, DateTime expiry) async {
+  /// Adds whole months, clamping the day (Jan 31 + 1m → Feb 28/29).
+  static DateTime _addMonths(DateTime d, int months) {
+    final target = DateTime(d.year, d.month + months, 1);
+    final lastDay = DateTime(target.year, target.month + 1, 0).day;
+    return DateTime(d.year, d.month + months, d.day.clamp(1, lastDay));
+  }
+
+  Future<void> subscribe(String planId, {int durationMonths = 1}) async {
     try {
+      final expiry = _addMonths(DateTime.now(), durationMonths);
       await _subscriptionRepository.subscribe(_userId, planId, expiry);
       // Small delay so the Firestore write propagates before the stream re-fires
       await Future.delayed(const Duration(milliseconds: 500));
       final plans = await _planRepository.getPlans();
-      final plan = plans.firstWhere((p) => p.id == planId);
-      await _notificationService.subscribeToTopic(plan.fcmTopic);
+      final plan = plans.firstWhereOrNull((p) => p.id == planId);
+      if (plan != null) {
+        await _notificationService.subscribeToTopic(plan.fcmTopic);
+      }
+    } catch (e) {
+      emit(SubscriptionError(e.toString()));
+    }
+  }
+
+  /// Subscribe/renew with an explicit expiry date (used by renewals so the
+  /// extension stacks on the current expiry instead of restarting from now).
+  Future<void> subscribeUntil(String planId, DateTime expiry) async {
+    try {
+      await _subscriptionRepository.subscribe(_userId, planId, expiry);
+      await Future.delayed(const Duration(milliseconds: 500));
+      final plans = await _planRepository.getPlans();
+      final plan = plans.firstWhereOrNull((p) => p.id == planId);
+      if (plan != null) {
+        await _notificationService.subscribeToTopic(plan.fcmTopic);
+      }
     } catch (e) {
       emit(SubscriptionError(e.toString()));
     }

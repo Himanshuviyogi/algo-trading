@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -8,6 +9,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import '../blocs/auth_bloc.dart';
+import '../cubits/entitlement_cubit.dart';
 import '../services/live_price_service.dart';
 import '../widgets/backtest_sheet.dart';
 import '../widgets/payoff_thumbnail.dart';
@@ -16,28 +18,34 @@ import '../widgets/payoff_thumbnail.dart';
 // Design tokens
 // ─────────────────────────────────────────────────────────────────────────────
 abstract final class _K {
-  static const bg         = Color(0xFFF4F6FB);
+  static const bg         = Color(0xFFF4F7FC);
   static const surface    = Color(0xFFFFFFFF);
-  static const surfaceAlt = Color(0xFFF0F3FA);
-  static const divider    = Color(0xFFE4E8F2);
-  static const primary    = Color(0xFF2563EB);
-  static const primaryBg  = Color(0xFFEEF3FE);
-  static const profit     = Color(0xFF16A34A);
-  static const profitBg   = Color(0xFFDCFCE7);
-  static const loss       = Color(0xFFDC2626);
-  static const lossBg     = Color(0xFFFEE2E2);
-  static const warning    = Color(0xFFD97706);
-  static const t1         = Color(0xFF0F172A);
-  static const t2         = Color(0xFF475569);
-  static const t3         = Color(0xFF94A3B8);
-  static const t4         = Color(0xFFCBD5E1);
+  static const surfaceAlt = Color(0xFFF0F6FA);
+  static const divider    = Color(0xFFD5E0ED);
+  static const primary    = Color(0xFF087F83);
+  static const primaryBg  = Color(0xFFE0F3F1);
+  static const profit     = Color(0xFF087F59);
+  static const profitBg   = Color(0xFFE0F3EB);
+  static const loss       = Color(0xFFC43853);
+  static const lossBg     = Color(0xFFFBE6EB);
+  static const warning    = Color(0xFFA36308);
+  static const t1         = Color(0xFF14253C);
+  static const t2         = Color(0xFF52647B);
+  static const t3         = Color(0xFF64748B);
+  static const t4         = Color(0xFF9BAEC3);
+
+  static const glass = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xEFFFFFFF), Color(0xCFEAF4FA)],
+  );
 
   static List<BoxShadow> get shadow => [
     BoxShadow(color: const Color(0xFF1E3A8A).withValues(alpha: 0.06), blurRadius: 12, offset: const Offset(0, 3)),
   ];
 
   static BoxDecoration card({Color? border}) => BoxDecoration(
-    color: surface, borderRadius: BorderRadius.circular(16),
+    gradient: glass, borderRadius: BorderRadius.circular(10),
     border: Border.all(color: border ?? divider), boxShadow: shadow,
   );
 }
@@ -114,12 +122,12 @@ Future<List<_StockInstrument>> _searchStockInstruments(String query) async {
           .cast<Map<String, dynamic>>()
           .map(_StockInstrument.fromServerJson)
           .where((i) =>
-              i.symbol.isNotEmpty &&
-              // Keep only NSE cash equities: empty or 'EQ' instrumentType
-              // Filter out futures (FUTSTK) and options (OPTSTK)
-              !i.symbol.contains('FUT') &&
-              !i.symbol.contains('CE') &&
-              !i.symbol.contains('PE'))
+      i.symbol.isNotEmpty &&
+          // Keep only NSE cash equities: empty or 'EQ' instrumentType
+          // Filter out futures (FUTSTK) and options (OPTSTK)
+          !i.symbol.contains('FUT') &&
+          !i.symbol.contains('CE') &&
+          !i.symbol.contains('PE'))
           .toList();
       if (results.isNotEmpty) return results;
     }
@@ -142,8 +150,8 @@ Future<List<_StockInstrument>> _fetchFirestoreInstruments(String query) async {
     return snap.docs
         .map((d) => _StockInstrument.fromFirestore(d.data()))
         .where((i) =>
-            i.exchange == 'NSE' &&
-            (q.isEmpty || i.symbol.contains(q) || i.name.toUpperCase().contains(q)))
+    i.exchange == 'NSE' &&
+        (q.isEmpty || i.symbol.contains(q) || i.name.toUpperCase().contains(q)))
         .toList()
       ..sort((a, b) => a.symbol.compareTo(b.symbol));
   } catch (_) {
@@ -695,8 +703,8 @@ class _CSS extends State<CreateStrategyScreen> {
 
       if ((sl == null || tgt == null)) {
         final entryPrice = _toDouble(d['entry_condition_price'])
-                        ?? _toDouble((d['trade'] as Map?)?['entry_price'])
-                        ?? 0.0;
+            ?? _toDouble((d['trade'] as Map?)?['entry_price'])
+            ?? 0.0;
         final analysis   = d['analysis'] as Map<String, dynamic>?;
         if (analysis != null && entryPrice > 0) {
           final slAbs  = _toDouble(analysis['stoploss']);
@@ -769,7 +777,7 @@ class _CSS extends State<CreateStrategyScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: _K.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         title: const Text('Save before leaving?',
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: _K.t1)),
         content: const Text('Your strategy has unsaved changes.',
@@ -877,6 +885,24 @@ class _CSS extends State<CreateStrategyScreen> {
   Future<void> _saveWithStatus(String status) async {
     final auth = context.read<AuthBloc>().state;
     if (auth is! AuthAuthenticated) return;
+
+    // ── Subscription limits gate ────────────────────────────────────────────
+    final ent = context.read<EntitlementCubit>().state;
+    if (!_editing) {
+      final reason = ent.strategyLimitReason;
+      if (reason != null) {
+        _snack(reason, err: true);
+        return;
+      }
+    }
+    if (status == 'watching') {
+      final reason = ent.deployLimitReason(paper: _paperTrade);
+      if (reason != null) {
+        _snack(reason, err: true);
+        return;
+      }
+    }
+
     setState(() => _saving = true);
     try {
       final doc  = _buildDoc(auth.uid, status: status);
@@ -1023,7 +1049,7 @@ class _CSS extends State<CreateStrategyScreen> {
       backgroundColor: err ? _K.loss : _K.t1,
       behavior: SnackBarBehavior.floating,
       margin: const EdgeInsets.all(16),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
     ));
   }
 
@@ -1054,8 +1080,8 @@ class _CSS extends State<CreateStrategyScreen> {
     } else {
       // Stocks: needs shares/lots filled in OR a sizing mode other than Fixed Shares with a value
       final sizingOk = _sharesCtrl.text.trim().isNotEmpty
-                    || _lotsCtrl.text.trim().isNotEmpty
-                    || _pctCapCtrl.text.trim().isNotEmpty;
+          || _lotsCtrl.text.trim().isNotEmpty
+          || _pctCapCtrl.text.trim().isNotEmpty;
       if (sizingOk) score += 20;
     }
     // 5. Risk: at least SL or target set
@@ -1088,8 +1114,8 @@ class _CSS extends State<CreateStrategyScreen> {
       if (_legs.isEmpty) items.add('Add at least one option leg');
     } else {
       final sizingOk = _sharesCtrl.text.trim().isNotEmpty
-                    || _lotsCtrl.text.trim().isNotEmpty
-                    || _pctCapCtrl.text.trim().isNotEmpty;
+          || _lotsCtrl.text.trim().isNotEmpty
+          || _pctCapCtrl.text.trim().isNotEmpty;
       if (!sizingOk) items.add('Set quantity (shares, lots, or % of capital)');
     }
     final hasRisk = _slCtrl.text.trim().isNotEmpty || _tgtCtrl.text.trim().isNotEmpty;
@@ -1124,120 +1150,128 @@ class _CSS extends State<CreateStrategyScreen> {
 
   bool get _readyToDeploy => _completionScore >= 80;
   @override
-  @override
   Widget build(BuildContext context) => PopScope(
     canPop: false,
     onPopInvokedWithResult: (didPop, _) { if (!didPop) _back(); },
     child: Scaffold(
-    backgroundColor: _K.bg,
-    appBar: _appBar(),
-    body: CustomScrollView(
-      controller: _scrollCtrl,
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 32),
-          sliver: SliverList(
-            delegate: SliverChildListDelegate([
-              // ── Strategy type ──────────────────────────────────────────────
-              _TypeSelector(
-                selected: _stratType,
-                onChanged: (t) => setState(() {
-                  _stratType = t;
-                  _nameCtrl.text = t == _StratType.options ? 'My Options Strategy' : 'My Stock Strategy';
-                  _entryConds
-                    ..clear()
-                    ..addAll(t == _StratType.options
-                      ? [
+      backgroundColor: _K.bg,
+      appBar: _appBar(),
+      body: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFFF4F7FC), Color(0xFFE0F3F1), Color(0xFFDCE8FC)],
+          ),
+        ),
+        child: CustomScrollView(
+          controller: _scrollCtrl,
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 32),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  // ── Strategy type ──────────────────────────────────────────────
+                  _TypeSelector(
+                    selected: _stratType,
+                    onChanged: (t) => setState(() {
+                      _stratType = t;
+                      _nameCtrl.text = t == _StratType.options ? 'My Options Strategy' : 'My Stock Strategy';
+                      _entryConds
+                        ..clear()
+                        ..addAll(t == _StratType.options
+                            ? [
                           _Condition(indicator: 'EMA',          op: '>', valueA: '',   paramA: '20', paramB: '50'),
                           _Condition(indicator: 'RSI',          op: '>', valueA: '60', paramA: '14'),
                           _Condition(indicator: 'IV / IV Rank', op: '<', valueA: '30'),
                         ]
-                      : [
+                            : [
                           _Condition(indicator: 'EMA', op: '>', valueA: '',   paramA: '20', paramB: '50'),
                           _Condition(indicator: 'RSI', op: '>', valueA: '50', paramA: '14'),
                         ]);
-                  _exitConds.clear();
-                  _filterConds.clear();
-                }),
-              ),
-              const SizedBox(height: 20),
+                      _exitConds.clear();
+                      _filterConds.clear();
+                    }),
+                  ),
+                  const SizedBox(height: 20),
 
-              // ── SECTION 1: Setup ───────────────────────────────────────────
-              _SectionCard(
-                title: '1  Setup',
-                icon: Icons.tune_rounded,
-                status: _sectionStatus('setup'),
-                expanded: _secSetup,
-                onToggle: () => setState(() => _secSetup = !_secSetup),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  _Label('Strategy Name'),
-                  _TxtInput(ctrl: _nameCtrl, hint: _stratType == _StratType.options ? 'My Options Strategy' : 'My Stock Strategy'),
-                  const SizedBox(height: 16),
-                  if (_stratType == _StratType.options) ..._optionsSetupFields(),
-                  if (_stratType == _StratType.stocks)  ..._stocksSetupFields(),
+                  // ── SECTION 1: Setup ───────────────────────────────────────────
+                  _SectionCard(
+                    title: '1  Setup',
+                    icon: Icons.tune_rounded,
+                    status: _sectionStatus('setup'),
+                    expanded: _secSetup,
+                    onToggle: () => setState(() => _secSetup = !_secSetup),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      _Label('Strategy Name'),
+                      _TxtInput(ctrl: _nameCtrl, hint: _stratType == _StratType.options ? 'My Options Strategy' : 'My Stock Strategy'),
+                      const SizedBox(height: 16),
+                      if (_stratType == _StratType.options) ..._optionsSetupFields(),
+                      if (_stratType == _StratType.stocks)  ..._stocksSetupFields(),
+                    ]),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // ── SECTION 2: Conditions ──────────────────────────────────────
+                  _SectionCard(
+                    title: '2  Conditions',
+                    icon: Icons.account_tree_rounded,
+                    status: _sectionStatus('conditions'),
+                    expanded: _secConditions,
+                    onToggle: () => setState(() => _secConditions = !_secConditions),
+                    child: _conditionsContent(),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // ── SECTION 3: Legs / Position ─────────────────────────────────
+                  _SectionCard(
+                    title: _stratType == _StratType.options ? '3  Option Legs' : '3  Position',
+                    icon: _stratType == _StratType.options ? Icons.layers_rounded : Icons.bar_chart_rounded,
+                    status: _sectionStatus('legs'),
+                    expanded: _secLegs,
+                    onToggle: () => setState(() => _secLegs = !_secLegs),
+                    child: _stratType == _StratType.options ? _legsContent2() : _stockPositionContent(),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // ── SECTION 4: Risk & Exit ─────────────────────────────────────
+                  _SectionCard(
+                    title: '4  Risk & Exit',
+                    icon: Icons.shield_outlined,
+                    status: _sectionStatus('risk'),
+                    expanded: _secRisk,
+                    onToggle: () => setState(() => _secRisk = !_secRisk),
+                    child: _riskContent(),
+                  ),
+                  const SizedBox(height: 12),
+
+                  // ── SECTION 5: Backtest ────────────────────────────────────────
+                  _SectionCard(
+                    title: '5  Backtest',
+                    icon: Icons.analytics_rounded,
+                    expanded: _secBacktest,
+                    onToggle: () => setState(() => _secBacktest = !_secBacktest),
+                    child: _backtestContent(),
+                  ),
+                  const SizedBox(height: 20),
+
+                  // ── Inline action card — embedded in scroll ────────────────────
+                  _ActionCard(
+                    score: _completionScore,
+                    pendingItems: _pendingItems,
+                    readyToDeploy: _readyToDeploy,
+                    saving: _saving,
+                    isEditing: _editing,
+                    onSaveDraft: _saving ? null : _saveDraft,
+                    onDeploy: _saving ? null : _deployNow,
+                  ),
                 ]),
               ),
-              const SizedBox(height: 12),
-
-              // ── SECTION 2: Conditions ──────────────────────────────────────
-              _SectionCard(
-                title: '2  Conditions',
-                icon: Icons.account_tree_rounded,
-                status: _sectionStatus('conditions'),
-                expanded: _secConditions,
-                onToggle: () => setState(() => _secConditions = !_secConditions),
-                child: _conditionsContent(),
-              ),
-              const SizedBox(height: 12),
-
-              // ── SECTION 3: Legs / Position ─────────────────────────────────
-              _SectionCard(
-                title: _stratType == _StratType.options ? '3  Option Legs' : '3  Position',
-                icon: _stratType == _StratType.options ? Icons.layers_rounded : Icons.bar_chart_rounded,
-                status: _sectionStatus('legs'),
-                expanded: _secLegs,
-                onToggle: () => setState(() => _secLegs = !_secLegs),
-                child: _stratType == _StratType.options ? _legsContent2() : _stockPositionContent(),
-              ),
-              const SizedBox(height: 12),
-
-              // ── SECTION 4: Risk & Exit ─────────────────────────────────────
-              _SectionCard(
-                title: '4  Risk & Exit',
-                icon: Icons.shield_outlined,
-                status: _sectionStatus('risk'),
-                expanded: _secRisk,
-                onToggle: () => setState(() => _secRisk = !_secRisk),
-                child: _riskContent(),
-              ),
-              const SizedBox(height: 12),
-
-              // ── SECTION 5: Backtest ────────────────────────────────────────
-              _SectionCard(
-                title: '5  Backtest',
-                icon: Icons.analytics_rounded,
-                expanded: _secBacktest,
-                onToggle: () => setState(() => _secBacktest = !_secBacktest),
-                child: _backtestContent(),
-              ),
-              const SizedBox(height: 20),
-
-              // ── Inline action card — embedded in scroll ────────────────────
-              _ActionCard(
-                score: _completionScore,
-                pendingItems: _pendingItems,
-                readyToDeploy: _readyToDeploy,
-                saving: _saving,
-                isEditing: _editing,
-                onSaveDraft: _saving ? null : _saveDraft,
-                onDeploy: _saving ? null : _deployNow,
-              ),
-            ]),
-          ),
+            ),
+          ],
         ),
-      ],
+      ),
     ),
-  ),
   );
 
   AppBar _appBar() => AppBar(
@@ -1351,22 +1385,22 @@ class _CSS extends State<CreateStrategyScreen> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: _K.surface, borderRadius: BorderRadius.circular(14),
+        color: _K.surface, borderRadius: BorderRadius.circular(10),
         border: Border.all(color: _K.primary.withValues(alpha: 0.35), width: 1.5),
         boxShadow: _K.shadow,
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Container(width: 32, height: 32, decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(9)),
-            child: const Icon(Icons.bolt_rounded, color: _K.primary, size: 17)),
+          Container(width: 32, height: 32, decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(8)),
+              child: const Icon(Icons.bolt_rounded, color: _K.primary, size: 17)),
           const SizedBox(width: 10),
           const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Entry Trigger', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _K.t1)),
             Text('Engine checks this every minute', style: TextStyle(fontSize: 10, color: _K.t3)),
           ])),
           Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(color: _K.profit.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(6)),
-            child: const Text('REQUIRED', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: _K.profit, letterSpacing: 0.5))),
+              decoration: BoxDecoration(color: _K.profit.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(6)),
+              child: const Text('REQUIRED', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: _K.profit, letterSpacing: 0.5))),
         ]),
         const SizedBox(height: 12),
         Row(children: [
@@ -1383,7 +1417,7 @@ class _CSS extends State<CreateStrategyScreen> {
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(10)),
+            decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(8), border: Border.all(color: _K.divider)),
             child: const Row(children: [
               Icon(Icons.flash_on_rounded, size: 13, color: _K.warning), SizedBox(width: 6),
               Expanded(child: Text('Market order placed immediately when deployed.', style: TextStyle(fontSize: 11, color: _K.t2, height: 1.4))),
@@ -1424,7 +1458,7 @@ class _CSS extends State<CreateStrategyScreen> {
                     onTap: () => setState(() { conds[i].logic = conds[i].logic == 'AND' ? 'OR' : 'AND'; }),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-                      decoration: BoxDecoration(color: conds[i].logic == 'AND' ? _K.primary : _K.warning, borderRadius: BorderRadius.circular(20)),
+                      decoration: BoxDecoration(color: conds[i].logic == 'AND' ? _K.primary : _K.warning, borderRadius: BorderRadius.circular(10)),
                       child: Text(conds[i].logic, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white, letterSpacing: 0.5)),
                     ),
                   ),
@@ -1437,7 +1471,7 @@ class _CSS extends State<CreateStrategyScreen> {
           onTap: () => setState(() => conds.add(_Condition())),
           child: Container(
             padding: const EdgeInsets.symmetric(vertical: 12),
-            decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(12), border: Border.all(color: _K.primary.withValues(alpha: 0.3))),
+            decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(8), border: Border.all(color: _K.primary.withValues(alpha: 0.3))),
             child: const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               Icon(Icons.add_circle_rounded, color: _K.primary, size: 18), SizedBox(width: 6),
               Text('Add Condition', style: TextStyle(color: _K.primary, fontWeight: FontWeight.w700, fontSize: 13)),
@@ -1485,6 +1519,30 @@ class _CSS extends State<CreateStrategyScreen> {
             ]),
           ),
         ),
+        // V1 engine limitation notice for multi-leg strategies
+        if (_legs.length > 1) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: _K.warning.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: _K.warning.withValues(alpha: 0.25)),
+            ),
+            child: const Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(Icons.info_outline_rounded, size: 14, color: _K.warning),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Multi-leg execution is not yet supported by the live engine (V1). '
+                      'Only the primary leg will be executed automatically. '
+                      'You can still save and use this strategy for backtesting and manual tracking.',
+                  style: TextStyle(fontSize: 11, color: _K.warning, height: 1.5),
+                ),
+              ),
+            ]),
+          ),
+        ],
         const SizedBox(height: 16),
         _Label('Order Type'),
         _Drop(value: _orderType, items: const ['Market Order', 'Limit Order', 'SL Order', 'SL-M Order'], onChanged: (v) => setState(() => _orderType = v!)),
@@ -1519,7 +1577,7 @@ class _CSS extends State<CreateStrategyScreen> {
       ]),
       const SizedBox(height: 16),
       Container(height: 200, padding: const EdgeInsets.all(16), decoration: _K.card(),
-        child: CustomPaint(painter: _PayoffPainter(points: pts, minPnl: minPnl, range: range), child: const SizedBox.expand())),
+          child: CustomPaint(painter: _PayoffPainter(points: pts, minPnl: minPnl, range: range), child: const SizedBox.expand())),
       const SizedBox(height: 8),
       Center(child: Text('Spot range: ₹${_fmt(pts.first.spot)} – ₹${_fmt(pts.last.spot)}', style: const TextStyle(fontSize: 11, color: _K.t3))),
       const SizedBox(height: 16),
@@ -1530,8 +1588,8 @@ class _CSS extends State<CreateStrategyScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10), decoration: _K.card(),
           child: Row(children: [
             Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(color: l.side == 'Buy' ? _K.profitBg : _K.lossBg, borderRadius: BorderRadius.circular(6)),
-              child: Text(l.side, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: l.side == 'Buy' ? _K.profit : _K.loss))),
+                decoration: BoxDecoration(color: l.side == 'Buy' ? _K.profitBg : _K.lossBg, borderRadius: BorderRadius.circular(6)),
+                child: Text(l.side, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: l.side == 'Buy' ? _K.profit : _K.loss))),
             const SizedBox(width: 8),
             Expanded(child: Text('Leg ${i+1}: ${l.optType} ${l.strikeLabel}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _K.t1))),
             _GreekChip(label: 'Δ', value: g.delta.toStringAsFixed(2)), const SizedBox(width: 4),
@@ -1550,8 +1608,8 @@ class _CSS extends State<CreateStrategyScreen> {
     Container(
       padding: const EdgeInsets.all(14), decoration: _K.card(border: _K.primary.withValues(alpha: 0.2)),
       child: Row(children: [
-        Container(width: 40, height: 40, decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(10)),
-          child: const Center(child: Icon(Icons.bar_chart_rounded, color: _K.primary, size: 20))),
+        Container(width: 40, height: 40, decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(8)),
+            child: const Center(child: Icon(Icons.bar_chart_rounded, color: _K.primary, size: 20))),
         const SizedBox(width: 12),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(_stockSymbol.isEmpty ? 'No symbol selected' : _stockSymbol, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: _K.t1)),
@@ -1636,7 +1694,7 @@ class _CSS extends State<CreateStrategyScreen> {
           const SizedBox(height: 4),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: _K.divider)),
+            decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(8), border: Border.all(color: _K.divider)),
             child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
               const Text('Enabled', style: TextStyle(fontSize: 12, color: _K.t2)),
               SizedBox(height: 20, child: Switch.adaptive(value: _trailSl, onChanged: (v) => setState(() => _trailSl = v), activeColor: _K.primary)),
@@ -1679,7 +1737,7 @@ class _CSS extends State<CreateStrategyScreen> {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: _moveSLtoCost ? _K.profit.withValues(alpha: 0.05) : _K.surfaceAlt,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(10),
           border: Border.all(color: _moveSLtoCost ? _K.profit.withValues(alpha: 0.3) : _K.divider),
         ),
         child: Row(children: [
@@ -1687,7 +1745,7 @@ class _CSS extends State<CreateStrategyScreen> {
             width: 36, height: 36,
             decoration: BoxDecoration(
               color: _moveSLtoCost ? _K.profit.withValues(alpha: 0.12) : _K.surface,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(8),
               border: Border.all(color: _moveSLtoCost ? _K.profit.withValues(alpha: 0.3) : _K.divider),
             ),
             child: Icon(Icons.shield_rounded, size: 18, color: _moveSLtoCost ? _K.profit : _K.t3),
@@ -1766,7 +1824,7 @@ class _CSS extends State<CreateStrategyScreen> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
             width: 48, height: 36,
-            decoration: BoxDecoration(color: sel ? _K.primary : _K.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: sel ? _K.primary : _K.divider)),
+            decoration: BoxDecoration(color: sel ? _K.primary : _K.surfaceAlt, borderRadius: BorderRadius.circular(8), border: Border.all(color: sel ? _K.primary : _K.divider)),
             child: Center(child: Text(day, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2))),
           ),
         );
@@ -1812,10 +1870,10 @@ class _CSS extends State<CreateStrategyScreen> {
               onTap: () => setState(() => _reEntryWait = m),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 120),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
                 decoration: BoxDecoration(
                   color: sel ? _K.primary : _K.surfaceAlt,
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: sel ? _K.primary : _K.divider),
                 ),
                 child: Text('${m}m', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2)),
@@ -1843,10 +1901,10 @@ class _CSS extends State<CreateStrategyScreen> {
           onTap: () => setState(() { _btRange = r; _btResult = null; }),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
             decoration: BoxDecoration(
               color: sel ? _K.primary : _K.surfaceAlt,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(10),
               border: Border.all(color: sel ? _K.primary : _K.divider),
             ),
             child: Text(r, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2)),
@@ -1870,7 +1928,7 @@ class _CSS extends State<CreateStrategyScreen> {
           padding: const EdgeInsets.symmetric(vertical: 14),
           decoration: BoxDecoration(
             color: _btResult != null ? _K.surfaceAlt : _K.primary,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(10),
             border: _btResult != null ? Border.all(color: _K.divider) : null,
             boxShadow: _btResult == null ? [
               BoxShadow(
@@ -1913,8 +1971,8 @@ class _CSS extends State<CreateStrategyScreen> {
       'slPct':      _slCtrl.text.trim().isEmpty  ? '50'  : _slCtrl.text.trim(),
       'tgtPct':     _tgtCtrl.text.trim().isEmpty ? '100' : _tgtCtrl.text.trim(),
       'action':     _stratType == _StratType.options
-                      ? (_style == 'Selling' ? 'SELL' : 'BUY')
-                      : (_stockStyle == 'Long' ? 'BUY' : 'SELL'),
+          ? (_style == 'Selling' ? 'SELL' : 'BUY')
+          : (_stockStyle == 'Long' ? 'BUY' : 'SELL'),
       'shares':     int.tryParse(_sharesCtrl.text.trim()) ?? 10,
       'entryConds': _entryConds.map((c) => c.toMap()).toList(),
       'exitConds':  _exitConds.map((c) => c.toMap()).toList(),
@@ -1956,8 +2014,8 @@ class _CSS extends State<CreateStrategyScreen> {
   };
   double _liveSpot(String symbol) =>
       LivePriceService.instance.getPrice(symbol)?.ltp ??
-      _kStaticSpot[symbol] ??
-      24500.0;
+          _kStaticSpot[symbol] ??
+          24500.0;
 
   /// Safe numeric coercion — handles int, double, String, and null from Firestore.
   double? _toDouble(dynamic v) {
@@ -1991,70 +2049,76 @@ class _SectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final badgeColor = status == 'done'    ? _K.profit
-                     : status == 'partial' ? _K.warning
-                     : _K.t4;
+        : status == 'partial' ? _K.warning
+        : _K.t4;
     final badgeIcon  = status == 'done'    ? Icons.check_rounded
-                     : status == 'partial' ? Icons.edit_rounded
-                     : Icons.radio_button_unchecked_rounded;
+        : status == 'partial' ? Icons.edit_rounded
+        : Icons.radio_button_unchecked_rounded;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: _K.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: status == 'done' ? _K.profit.withValues(alpha: 0.25) : _K.divider),
-        boxShadow: _K.shadow,
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        InkWell(
-          onTap: onToggle,
-          borderRadius: expanded
-              ? const BorderRadius.vertical(top: Radius.circular(16))
-              : BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-            child: Row(children: [
-              Container(
-                width: 32, height: 32,
-                decoration: BoxDecoration(
-                  color: status == 'done' ? _K.profit.withValues(alpha: 0.1) : _K.primaryBg,
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Icon(icon, color: status == 'done' ? _K.profit : _K.primary, size: 17),
-              ),
-              const SizedBox(width: 12),
-              Expanded(child: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _K.t1))),
-              // Status badge
-              if (status != null) ...[
-                Container(
-                  width: 22, height: 22,
-                  decoration: BoxDecoration(
-                    color: badgeColor.withValues(alpha: 0.12),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: badgeColor.withValues(alpha: 0.4)),
-                  ),
-                  child: Icon(badgeIcon, size: 12, color: badgeColor),
-                ),
-                const SizedBox(width: 8),
-              ],
-              AnimatedRotation(
-                turns: expanded ? 0.5 : 0,
-                duration: const Duration(milliseconds: 200),
-                child: const Icon(Icons.keyboard_arrow_down_rounded, color: _K.t3, size: 22),
-              ),
-            ]),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+        child: Container(
+          decoration: BoxDecoration(
+            gradient: _K.glass,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: status == 'done' ? _K.profit.withValues(alpha: 0.25) : _K.divider),
+            boxShadow: _K.shadow,
           ),
-        ),
-        AnimatedCrossFade(
-          firstChild: const SizedBox.shrink(),
-          secondChild: Column(children: [
-            Divider(height: 1, color: _K.divider),
-            Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 16), child: child),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            InkWell(
+              onTap: onToggle,
+              borderRadius: expanded
+                  ? const BorderRadius.vertical(top: Radius.circular(10))
+                  : BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                child: Row(children: [
+                  Container(
+                    width: 32, height: 32,
+                    decoration: BoxDecoration(
+                      color: status == 'done' ? _K.profit.withValues(alpha: 0.1) : _K.primaryBg,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(icon, color: status == 'done' ? _K.profit : _K.primary, size: 17),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _K.t1))),
+                  // Status badge
+                  if (status != null) ...[
+                    Container(
+                      width: 22, height: 22,
+                      decoration: BoxDecoration(
+                        color: badgeColor.withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: badgeColor.withValues(alpha: 0.4)),
+                      ),
+                      child: Icon(badgeIcon, size: 12, color: badgeColor),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  AnimatedRotation(
+                    turns: expanded ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    child: const Icon(Icons.keyboard_arrow_down_rounded, color: _K.t3, size: 22),
+                  ),
+                ]),
+              ),
+            ),
+            AnimatedCrossFade(
+              firstChild: const SizedBox.shrink(),
+              secondChild: Column(children: [
+                Divider(height: 1, color: _K.divider),
+                Padding(padding: const EdgeInsets.fromLTRB(16, 14, 16, 16), child: child),
+              ]),
+              crossFadeState: expanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
+              duration: const Duration(milliseconds: 220),
+              sizeCurve: Curves.easeInOut,
+            ),
           ]),
-          crossFadeState: expanded ? CrossFadeState.showSecond : CrossFadeState.showFirst,
-          duration: const Duration(milliseconds: 220),
-          sizeCurve: Curves.easeInOut,
         ),
-      ]),
+      ),
     );
   }
 }
@@ -2081,17 +2145,17 @@ class _ActionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final pct = score / 100.0;
     final statusLabel = score >= 80 ? 'Ready to deploy'
-                      : score >= 40 ? 'In progress'
-                      : 'Just started';
+        : score >= 40 ? 'In progress'
+        : 'Just started';
     final statusColor = score >= 80 ? _K.profit
-                      : score >= 40 ? _K.warning
-                      : _K.t3;
+        : score >= 40 ? _K.warning
+        : _K.t3;
 
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: _K.surface,
-        borderRadius: BorderRadius.circular(20),
+        gradient: _K.glass,
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(
           color: readyToDeploy ? _K.profit.withValues(alpha: 0.35) : _K.divider,
           width: readyToDeploy ? 1.5 : 1,
@@ -2120,7 +2184,7 @@ class _ActionCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
               color: statusColor.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(10),
               border: Border.all(color: statusColor.withValues(alpha: 0.3)),
             ),
             child: Text('$score%', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: statusColor)),
@@ -2148,7 +2212,7 @@ class _ActionCard extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
             decoration: BoxDecoration(
               color: _K.surfaceAlt,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(8),
               border: Border.all(color: _K.divider),
             ),
             child: Column(
@@ -2192,7 +2256,7 @@ class _ActionCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               color: _K.profit.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(8),
               border: Border.all(color: _K.profit.withValues(alpha: 0.25)),
             ),
             child: Row(children: [
@@ -2217,17 +2281,17 @@ class _ActionCard extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 14),
             decoration: BoxDecoration(
               color: saving ? _K.surfaceAlt : _K.surface,
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(10),
               border: Border.all(color: _K.divider, width: 1.5),
             ),
             child: Center(child: saving
-              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: _K.t3))
-              : Row(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.save_outlined, size: 16, color: _K.t2),
-                  const SizedBox(width: 8),
-                  Text(isEditing ? 'Update Draft' : 'Save as Draft',
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _K.t2)),
-                ]),
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: _K.t3))
+                : Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.save_outlined, size: 16, color: _K.t2),
+              const SizedBox(width: 8),
+              Text(isEditing ? 'Update Draft' : 'Save as Draft',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _K.t2)),
+            ]),
             ),
           ),
         ),
@@ -2243,28 +2307,28 @@ class _ActionCard extends StatelessWidget {
             decoration: BoxDecoration(
               gradient: readyToDeploy
                   ? const LinearGradient(
-                      colors: [Color(0xFF16A34A), Color(0xFF15803D)],
-                      begin: Alignment.topLeft, end: Alignment.bottomRight,
-                    )
+                colors: [Color(0xFF16A34A), Color(0xFF15803D)],
+                begin: Alignment.topLeft, end: Alignment.bottomRight,
+              )
                   : LinearGradient(colors: [_K.t4, _K.t4]),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(10),
               boxShadow: readyToDeploy ? [
                 BoxShadow(color: _K.profit.withValues(alpha: 0.35), blurRadius: 16, offset: const Offset(0, 6)),
               ] : [],
             ),
             child: Center(child: saving
-              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-              : Row(mainAxisSize: MainAxisSize.min, children: [
-                  Text(readyToDeploy ? '🚀' : '🔒', style: const TextStyle(fontSize: 16)),
-                  const SizedBox(width: 8),
-                  Text(
-                    readyToDeploy ? 'Deploy Live' : 'Complete strategy to deploy',
-                    style: TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.w800,
-                      color: readyToDeploy ? Colors.white : _K.t3,
-                    ),
-                  ),
-                ]),
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : Row(mainAxisSize: MainAxisSize.min, children: [
+              Text(readyToDeploy ? '🚀' : '🔒', style: const TextStyle(fontSize: 16)),
+              const SizedBox(width: 8),
+              Text(
+                readyToDeploy ? 'Deploy Live' : 'Complete strategy to deploy',
+                style: TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w800,
+                  color: readyToDeploy ? Colors.white : _K.t3,
+                ),
+              ),
+            ]),
             ),
           ),
         ),
@@ -2321,7 +2385,7 @@ class _TypeCard extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: selected ? _K.primaryBg : _K.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: selected ? _K.primary : _K.divider, width: selected ? 2 : 1),
         boxShadow: selected ? null : _K.shadow,
       ),
@@ -2412,10 +2476,9 @@ class _StockSearchFieldState extends State<_StockSearchField> {
       // Input field
       Container(
         decoration: BoxDecoration(
-          color: _K.surface,
-          borderRadius: BorderRadius.circular(12),
+          color: _K.surfaceAlt,
+          borderRadius: BorderRadius.circular(8),
           border: Border.all(color: _open ? _K.primary : _K.divider),
-          boxShadow: _K.shadow,
         ),
         child: Row(children: [
           Expanded(child: TextField(
@@ -2431,8 +2494,11 @@ class _StockSearchFieldState extends State<_StockSearchField> {
                   ? 'Search symbol or company name…'
                   : widget.value,
               hintStyle: const TextStyle(fontSize: 13, color: _K.t3),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
               border: InputBorder.none,
+              enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none, errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none, filled: false, isCollapsed: false,
             ),
           )),
           // Trailing: spinner or search icon
@@ -2451,7 +2517,7 @@ class _StockSearchFieldState extends State<_StockSearchField> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: _K.primaryBg,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(color: _K.primary.withValues(alpha: 0.25)),
           ),
           child: Row(children: [
@@ -2479,61 +2545,61 @@ class _StockSearchFieldState extends State<_StockSearchField> {
           constraints: const BoxConstraints(maxHeight: 240),
           decoration: BoxDecoration(
             color: _K.surface,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(color: _K.divider),
             boxShadow: _K.shadow,
           ),
           child: _loading && _results.isEmpty
               ? const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: _K.primary)),
-                    SizedBox(width: 10),
-                    Text('Searching…', style: TextStyle(fontSize: 12, color: _K.t3)),
-                  ]),
-                )
+            padding: EdgeInsets.all(16),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: _K.primary)),
+              SizedBox(width: 10),
+              Text('Searching…', style: TextStyle(fontSize: 12, color: _K.t3)),
+            ]),
+          )
               : _results.isEmpty
-                  ? const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Text('No instruments found', style: TextStyle(fontSize: 12, color: _K.t3)),
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      shrinkWrap: true,
-                      itemCount: _results.length,
-                      separatorBuilder: (_, __) => Divider(height: 1, color: _K.divider),
-                      itemBuilder: (_, i) {
-                        final inst = _results[i];
-                        return InkWell(
-                          onTap: () => _select(inst),
-                          borderRadius: BorderRadius.circular(8),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                            child: Row(children: [
-                              Container(
-                                width: 36, height: 36,
-                                decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(8)),
-                                child: Center(child: Text(
-                                  inst.symbol.length > 3 ? inst.symbol.substring(0, 3) : inst.symbol,
-                                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: _K.primary),
-                                )),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Text(inst.symbol, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _K.t1)),
-                                if (inst.name.isNotEmpty && inst.name != inst.symbol)
-                                  Text(inst.name, style: const TextStyle(fontSize: 11, color: _K.t3), maxLines: 1, overflow: TextOverflow.ellipsis),
-                              ])),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(6), border: Border.all(color: _K.divider)),
-                                child: Text(inst.exchange, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: _K.t2, letterSpacing: 0.3)),
-                              ),
-                            ]),
-                          ),
-                        );
-                      },
+              ? const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('No instruments found', style: TextStyle(fontSize: 12, color: _K.t3)),
+          )
+              : ListView.separated(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            shrinkWrap: true,
+            itemCount: _results.length,
+            separatorBuilder: (_, __) => Divider(height: 1, color: _K.divider),
+            itemBuilder: (_, i) {
+              final inst = _results[i];
+              return InkWell(
+                onTap: () => _select(inst),
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  child: Row(children: [
+                    Container(
+                      width: 36, height: 36,
+                      decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(8)),
+                      child: Center(child: Text(
+                        inst.symbol.length > 3 ? inst.symbol.substring(0, 3) : inst.symbol,
+                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: _K.primary),
+                      )),
                     ),
+                    const SizedBox(width: 12),
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(inst.symbol, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: _K.t1)),
+                      if (inst.name.isNotEmpty && inst.name != inst.symbol)
+                        Text(inst.name, style: const TextStyle(fontSize: 11, color: _K.t3), maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ])),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(6), border: Border.all(color: _K.divider)),
+                      child: Text(inst.exchange, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: _K.t2, letterSpacing: 0.3)),
+                    ),
+                  ]),
+                ),
+              );
+            },
+          ),
         ),
       ],
     ],
@@ -2554,52 +2620,52 @@ class _StockPositionSizingInputs extends StatelessWidget {
     padding: const EdgeInsets.all(14), decoration: _K.card(),
     child: mode == 'Fixed Shares'
         ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            _StepperField(
-              ctrl: sharesCtrl,
-              label: 'Number of Shares',
-              min: 1,
-              max: 10000,
-              presets: const [5, 10, 25, 50, 100],
-              suffix: '',
-            ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(10)),
-              child: Row(children: [
-                const Icon(Icons.info_outline_rounded, size: 13, color: _K.primary),
-                const SizedBox(width: 6),
-                ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: sharesCtrl,
-                  builder: (_, v, __) {
-                    final qty = int.tryParse(v.text) ?? 0;
-                    return Text('$qty shares of $symbol per trade', style: const TextStyle(fontSize: 11, color: _K.primary, fontWeight: FontWeight.w600));
-                  },
-                ),
-              ]),
-            ),
-          ])
+      _StepperField(
+        ctrl: sharesCtrl,
+        label: 'Number of Shares',
+        min: 1,
+        max: 10000,
+        presets: const [5, 10, 25, 50, 100],
+        suffix: '',
+      ),
+      const SizedBox(height: 10),
+      Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(8)),
+        child: Row(children: [
+          const Icon(Icons.info_outline_rounded, size: 13, color: _K.primary),
+          const SizedBox(width: 6),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: sharesCtrl,
+            builder: (_, v, __) {
+              final qty = int.tryParse(v.text) ?? 0;
+              return Text('$qty shares of $symbol per trade', style: const TextStyle(fontSize: 11, color: _K.primary, fontWeight: FontWeight.w600));
+            },
+          ),
+        ]),
+      ),
+    ])
         : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(child: _NumField(ctrl: pctCapCtrl, label: '% of Capital', hint: '5', suffix: '%')),
-              const SizedBox(width: 12),
-              Expanded(child: _NumField(ctrl: capitalCtrl, label: 'Total Capital', hint: '1,00,000', prefix: '₹')),
-            ]),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(10)),
-              child: Row(children: [
-                const Icon(Icons.info_outline_rounded, size: 13, color: _K.primary),
-                const SizedBox(width: 6),
-                Expanded(child: Builder(builder: (_) {
-                  final pct = double.tryParse(pctCapCtrl.text) ?? 5.0;
-                  final cap = double.tryParse(capitalCtrl.text.replaceAll(',', '')) ?? 100000.0;
-                  return Text('Approx ₹${(cap * pct / 100).toStringAsFixed(0)} per trade', style: const TextStyle(fontSize: 11, color: _K.primary, fontWeight: FontWeight.w600));
-                })),
-              ]),
-            ),
-          ]),
+      Row(children: [
+        Expanded(flex: 2, child: _NumField(ctrl: pctCapCtrl, label: '% of Capital', hint: '5', suffix: '%')),
+        const SizedBox(width: 12),
+        Expanded(flex: 3, child: _NumField(ctrl: capitalCtrl, label: 'Total Capital', hint: '1,00,000', prefix: '₹')),
+      ]),
+      const SizedBox(height: 10),
+      Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(8)),
+        child: Row(children: [
+          const Icon(Icons.info_outline_rounded, size: 13, color: _K.primary),
+          const SizedBox(width: 6),
+          Expanded(child: Builder(builder: (_) {
+            final pct = double.tryParse(pctCapCtrl.text) ?? 5.0;
+            final cap = double.tryParse(capitalCtrl.text.replaceAll(',', '')) ?? 100000.0;
+            return Text('Approx ₹${(cap * pct / 100).toStringAsFixed(0)} per trade', style: const TextStyle(fontSize: 11, color: _K.primary, fontWeight: FontWeight.w600));
+          })),
+        ]),
+      ),
+    ]),
   );
 }
 
@@ -2617,66 +2683,66 @@ class _PositionSizingInputs extends StatelessWidget {
     padding: const EdgeInsets.all(14), decoration: _K.card(),
     child: mode == 'Fixed Lots'
         ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                _StepperField(
-                  ctrl: lotsCtrl,
-                  label: 'Number of Lots',
-                  min: 1,
-                  max: 50,
-                  presets: const [1, 2, 5, 10],
-                  suffix: '',
-                ),
-              ])),
-              const SizedBox(width: 12),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Lot size', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _K.t3)),
-                const SizedBox(height: 4),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-                  decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: _K.divider)),
-                  child: Text('${lotSize.toInt()} ($underlying)', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t2)),
-                ),
-              ])),
-            ]),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(10)),
-              child: Row(children: [
-                const Icon(Icons.info_outline_rounded, size: 13, color: _K.primary),
-                const SizedBox(width: 6),
-                Expanded(child: ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: lotsCtrl,
-                  builder: (_, v, __) {
-                    final lots = int.tryParse(v.text) ?? 1;
-                    return Text('Total qty: ${lots * lotSize.toInt()} units of $underlying', style: const TextStyle(fontSize: 11, color: _K.primary, fontWeight: FontWeight.w600));
-                  },
-                )),
-              ]),
-            ),
-          ])
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(flex: 3, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _StepperField(
+            ctrl: lotsCtrl,
+            label: 'Number of Lots',
+            min: 1,
+            max: 50,
+            presets: const [1, 2, 5, 10],
+            suffix: '',
+          ),
+        ])),
+        const SizedBox(width: 12),
+        Expanded(flex: 2, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Lot size', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _K.t3)),
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+            decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(8), border: Border.all(color: _K.divider)),
+            child: Text('${lotSize.toInt()} ($underlying)', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t2)),
+          ),
+        ])),
+      ]),
+      const SizedBox(height: 10),
+      Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(8)),
+        child: Row(children: [
+          const Icon(Icons.info_outline_rounded, size: 13, color: _K.primary),
+          const SizedBox(width: 6),
+          Expanded(child: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: lotsCtrl,
+            builder: (_, v, __) {
+              final lots = int.tryParse(v.text) ?? 1;
+              return Text('Total qty: ${lots * lotSize.toInt()} units of $underlying', style: const TextStyle(fontSize: 11, color: _K.primary, fontWeight: FontWeight.w600));
+            },
+          )),
+        ]),
+      ),
+    ])
         : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(child: _NumField(ctrl: pctCapCtrl, label: '% of Capital', hint: '5', suffix: '%')),
-              const SizedBox(width: 12),
-              Expanded(child: _NumField(ctrl: capitalCtrl, label: 'Total Capital', hint: '1,00,000', prefix: '₹')),
-            ]),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(10)),
-              child: Row(children: [
-                const Icon(Icons.info_outline_rounded, size: 13, color: _K.primary),
-                const SizedBox(width: 6),
-                Expanded(child: Builder(builder: (_) {
-                  final pct = double.tryParse(pctCapCtrl.text) ?? 5.0;
-                  final cap = double.tryParse(capitalCtrl.text.replaceAll(',', '')) ?? 100000.0;
-                  return Text('Approx allocated: ₹${(cap * pct / 100).toStringAsFixed(0)} per trade', style: const TextStyle(fontSize: 11, color: _K.primary, fontWeight: FontWeight.w600));
-                })),
-              ]),
-            ),
-          ]),
+      Row(children: [
+        Expanded(flex: 2, child: _NumField(ctrl: pctCapCtrl, label: '% of Capital', hint: '5', suffix: '%')),
+        const SizedBox(width: 12),
+        Expanded(flex: 3, child: _NumField(ctrl: capitalCtrl, label: 'Total Capital', hint: '1,00,000', prefix: '₹')),
+      ]),
+      const SizedBox(height: 10),
+      Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(8)),
+        child: Row(children: [
+          const Icon(Icons.info_outline_rounded, size: 13, color: _K.primary),
+          const SizedBox(width: 6),
+          Expanded(child: Builder(builder: (_) {
+            final pct = double.tryParse(pctCapCtrl.text) ?? 5.0;
+            final cap = double.tryParse(capitalCtrl.text.replaceAll(',', '')) ?? 100000.0;
+            return Text('Approx allocated: ₹${(cap * pct / 100).toStringAsFixed(0)} per trade', style: const TextStyle(fontSize: 11, color: _K.primary, fontWeight: FontWeight.w600));
+          })),
+        ]),
+      ),
+    ]),
   );
 }
 
@@ -2728,7 +2794,7 @@ class _PayoffMetric extends StatelessWidget {
   Widget build(BuildContext context) => Expanded(
     child: Container(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.06), borderRadius: BorderRadius.circular(12), border: Border.all(color: color.withValues(alpha: 0.15))),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.06), borderRadius: BorderRadius.circular(8), border: Border.all(color: color.withValues(alpha: 0.15))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(label, style: const TextStyle(fontSize: 10, color: _K.t3, fontWeight: FontWeight.w500)),
         const SizedBox(height: 4),
@@ -2813,7 +2879,7 @@ class _MarginEstimate extends StatelessWidget {
           colors: [const Color(0xFF1E3A8A).withValues(alpha: 0.06), const Color(0xFF4F46E5).withValues(alpha: 0.04)],
           begin: Alignment.topLeft, end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: _K.primary.withValues(alpha: 0.18)),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -2861,7 +2927,7 @@ class _MarginTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-    decoration: BoxDecoration(color: color.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(10), border: Border.all(color: color.withValues(alpha: 0.2))),
+    decoration: BoxDecoration(color: color.withValues(alpha: 0.07), borderRadius: BorderRadius.circular(8), border: Border.all(color: color.withValues(alpha: 0.2))),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Text(label, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: color, letterSpacing: 0.4)),
@@ -2890,13 +2956,13 @@ class _CondEmptyState extends StatelessWidget {
     final title     = isExit
         ? 'No exit conditions set'
         : isFilter
-            ? 'No filter conditions set'
-            : 'No entry conditions set';
+        ? 'No filter conditions set'
+        : 'No entry conditions set';
     final body = isExit
         ? 'The strategy will exit based on Stop-Loss / Target in Step 4.\nAdd a condition here for indicator-based exits (e.g. RSI > 70).'
         : isFilter
-            ? 'Filters run before entry — useful for market regime checks (e.g. VIX < 20).'
-            : 'Add at least one condition to define when the strategy should enter.';
+        ? 'Filters run before entry — useful for market regime checks (e.g. VIX < 20).'
+        : 'Add at least one condition to define when the strategy should enter.';
 
     return Column(children: [
       Container(
@@ -2905,7 +2971,7 @@ class _CondEmptyState extends StatelessWidget {
         child: Column(children: [
           Container(
             width: 48, height: 48,
-            decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(14)),
+            decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(10)),
             child: Icon(icon, color: _K.primary, size: 22),
           ),
           const SizedBox(height: 12),
@@ -2917,7 +2983,7 @@ class _CondEmptyState extends StatelessWidget {
             onTap: onAdd,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-              decoration: BoxDecoration(color: _K.primary, borderRadius: BorderRadius.circular(20)),
+              decoration: BoxDecoration(color: _K.primary, borderRadius: BorderRadius.circular(10)),
               child: const Row(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.add_circle_rounded, color: Colors.white, size: 16),
                 SizedBox(width: 6),
@@ -3006,7 +3072,7 @@ class _CondRowState extends State<_CondRow> {
       return ['EMA', 'SMA', 'VWAP', 'WMA', 'Bollinger Bands'];
     }
     switch (indicator) {
-      // Oscillators — numeric only, no indicator comparison makes sense
+    // Oscillators — numeric only, no indicator comparison makes sense
       case 'RSI':
       case 'Stochastic':
       case 'ADX':
@@ -3017,11 +3083,11 @@ class _CondRowState extends State<_CondRow> {
       case 'Option Premium':
         return [];
 
-      // MACD — compare to 0 (zero line) or signal line (handled via paramC)
+    // MACD — compare to 0 (zero line) or signal line (handled via paramC)
       case 'MACD':
         return [];
 
-      // Trend / MA indicators — can cross/compare against other MAs
+    // Trend / MA indicators — can cross/compare against other MAs
       case 'EMA':
       case 'SMA':
       case 'WMA':
@@ -3039,8 +3105,8 @@ class _CondRowState extends State<_CondRow> {
       case 'ATR':
         return ['EMA', 'SMA'];      // smoothed ATR comparison
 
-      // Signal-based — these have their own direction signal built-in
-      // (rhsNone mode is more appropriate for these)
+    // Signal-based — these have their own direction signal built-in
+    // (rhsNone mode is more appropriate for these)
       case 'Supertrend':
         return [];
 
@@ -3207,54 +3273,38 @@ class _CondRowState extends State<_CondRow> {
               }),
               if (params.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Row(children: [
-                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    _LabeledMiniField(
-                      label: params[0],
-                      hint: _defaultParam(safeInd, 0),
-                      initial: cond.paramA,
-                      onChanged: (v) { cond.paramA = v; onChanged?.call(cond); },
-                    ),
-                    const SizedBox(height: 4),
-                    _PeriodChips(
-                      indicator: safeInd, paramIndex: 0,
-                      current: cond.paramA,
-                      onTap: (v) { cond.paramA = v; onChanged?.call(cond); },
-                    ),
-                  ])),
-                  if (params.length >= 2) ...[
-                    const SizedBox(width: 8),
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      _LabeledMiniField(
-                        label: params[1],
-                        hint: _defaultParam(safeInd, 1),
-                        initial: cond.paramB,
-                        onChanged: (v) { cond.paramB = v; onChanged?.call(cond); },
-                      ),
-                      const SizedBox(height: 4),
-                      _PeriodChips(
-                        indicator: safeInd, paramIndex: 1,
-                        current: cond.paramB,
-                        onTap: (v) { cond.paramB = v; onChanged?.call(cond); },
-                      ),
-                    ])),
+                // Unified single-boundary group: all params (e.g. Fast 20 | Slow 50)
+                // live inside ONE bordered container instead of separate boxes.
+                _ParamGroup(
+                  labels: params,
+                  hints: [for (var i = 0; i < params.length; i++) _defaultParam(safeInd, i)],
+                  values: [
+                    cond.paramA,
+                    if (params.length >= 2) cond.paramB,
+                    if (params.length >= 3) cond.paramC,
                   ],
-                  if (params.length >= 3) ...[
-                    const SizedBox(width: 8),
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      _LabeledMiniField(
-                        label: params[2],
-                        hint: _defaultParam(safeInd, 2),
-                        initial: cond.paramC,
-                        onChanged: (v) { cond.paramC = v; onChanged?.call(cond); },
-                      ),
-                      const SizedBox(height: 4),
-                      _PeriodChips(
-                        indicator: safeInd, paramIndex: 2,
-                        current: cond.paramC,
-                        onTap: (v) { cond.paramC = v; onChanged?.call(cond); },
-                      ),
-                    ])),
+                  onChanged: (i, v) {
+                    if (i == 0) cond.paramA = v;
+                    if (i == 1) cond.paramB = v;
+                    if (i == 2) cond.paramC = v;
+                    onChanged?.call(cond);
+                  },
+                ),
+                const SizedBox(height: 6),
+                // Quick-pick chips, aligned with the param cells above
+                Row(children: [
+                  for (var i = 0; i < params.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 12),
+                    Expanded(child: _PeriodChips(
+                      indicator: safeInd, paramIndex: i,
+                      current: i == 0 ? cond.paramA : (i == 1 ? cond.paramB : cond.paramC),
+                      onTap: (v) {
+                        if (i == 0) cond.paramA = v;
+                        if (i == 1) cond.paramB = v;
+                        if (i == 2) cond.paramC = v;
+                        onChanged?.call(cond);
+                      },
+                    )),
                   ],
                 ]),
               ],
@@ -3331,7 +3381,9 @@ class _CondRowState extends State<_CondRow> {
                     const Icon(Icons.schedule_rounded, size: 12, color: _K.primary),
                     const SizedBox(width: 6),
                     Expanded(child: Text(
-                      'Evaluating on ${cond.timeframe} candles (strategy runs on $strategyTf)',
+                      'Timeframe saved as ${cond.timeframe}. '
+                          'Note: the live engine currently evaluates all conditions on 1-min price updates. '
+                          'Multi-timeframe OHLCV evaluation is coming in a future release.',
                       style: const TextStyle(fontSize: 10, color: _K.primary, height: 1.4),
                     )),
                   ]),
@@ -3440,20 +3492,26 @@ class _CondRowState extends State<_CondRow> {
               ),
             ] else if (!cond.rhsIsInd) ...[
               // Numeric value input — with quick-pick chips for known oscillators
-              _ValueQuickPicks(indicator: safeInd, current: cond.valueA, onTap: (v) { cond.valueA = v; onChanged?.call(cond); }),
-              const SizedBox(height: 6),
-              _MiniField(
-                hint: valueHint,
-                initial: cond.valueA,
-                onChanged: (v) { cond.valueA = v; onChanged?.call(cond); },
-              ),
+              Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                SizedBox(width: 88, child: _MiniField(
+                  label: 'Value', hint: valueHint, initial: cond.valueA,
+                  onChanged: (v) { cond.valueA = v; onChanged?.call(cond); },
+                )),
+                const SizedBox(width: 8),
+                Expanded(child: _ValueQuickPicks(indicator: safeInd, current: cond.valueA,
+                    onTap: (v) { cond.valueA = v; onChanged?.call(cond); })),
+              ]),
             ] else ...[
-              // Indicator-vs-indicator: name dropdown + period field
-              Row(children: [
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  _SectionLabel('Indicator'),
-                  const SizedBox(height: 4),
-                  _MiniDrop(
+              // Indicator-vs-indicator: dropdown + period inside one unified group
+              Container(
+                decoration: BoxDecoration(
+                  color: _K.surfaceAlt,
+                  borderRadius: BorderRadius.circular(8),
+                  // no border — the condition card already provides the outer boundary
+                ),
+                child: Row(children: [
+                  Expanded(child: _MiniDrop(
+                    bare: true,
                     value: rhsOptions.contains(cond.valueB) ? cond.valueB : rhsOptions.first,
                     items: rhsOptions,
                     onChanged: (v) {
@@ -3461,20 +3519,17 @@ class _CondRowState extends State<_CondRow> {
                       cond.paramC2 = _defaultParam(v, 0);
                       onChanged?.call(cond);
                     },
-                  ),
-                ])),
-                const SizedBox(width: 8),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  _SectionLabel('Period'),
-                  const SizedBox(height: 4),
-                  _MiniField(
+                  )),
+                  Container(width: 1, margin: const EdgeInsets.symmetric(vertical: 8), color: _K.divider),
+                  Expanded(child: _ParamCell(
+                    label: 'Period',
                     hint: _defaultParam(cond.valueB.isEmpty ? (rhsOptions.isNotEmpty ? rhsOptions.first : '') : cond.valueB, 0).isEmpty ? '20'
                         : _defaultParam(cond.valueB.isEmpty ? rhsOptions.first : cond.valueB, 0),
                     initial: cond.paramC2,
                     onChanged: (v) { cond.paramC2 = v; onChanged?.call(cond); },
-                  ),
-                ])),
-              ]),
+                  )),
+                ]),
+              ),
               const SizedBox(height: 6),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -3484,7 +3539,7 @@ class _CondRowState extends State<_CondRow> {
                   const SizedBox(width: 6),
                   Expanded(child: Text(
                     'Comparing ${cond.lhsType == 'Price' ? cond.lhsPrice : cond.indicator} against '
-                    '${cond.valueB}(${cond.paramC2.isEmpty ? _defaultParam(cond.valueB, 0) : cond.paramC2})',
+                        '${cond.valueB}(${cond.paramC2.isEmpty ? _defaultParam(cond.valueB, 0) : cond.paramC2})',
                     style: const TextStyle(fontSize: 10, color: _K.primary, height: 1.4),
                   )),
                 ]),
@@ -3511,7 +3566,7 @@ class _RhsModePill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: active ? _K.primary : _K.surfaceAlt,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: active ? _K.primary : _K.divider),
       ),
       child: Text(
@@ -3543,9 +3598,9 @@ String _signalDescription(String indicator) {
 // Small helper: section label inside a condition card
 // ─────────────────────────────────────────────────────────────────────────────
 class _SectionLabel extends StatelessWidget {  const _SectionLabel(this.text);
-  final String text;
-  @override
-  Widget build(BuildContext context) =>
+final String text;
+@override
+Widget build(BuildContext context) =>
     Text(text, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: _K.t3, letterSpacing: 0.4));
 }
 
@@ -3594,15 +3649,78 @@ class _ToggleSegment extends StatelessWidget {
   );
 }
 
-class _LabeledMiniField extends StatelessWidget {
-  const _LabeledMiniField({required this.label, required this.hint, required this.initial, required this.onChanged});
+// Unified param group: all indicator params (e.g. EMA Fast 20 | Slow 50)
+// share ONE outer boundary with a thin vertical divider between cells.
+class _ParamGroup extends StatelessWidget {
+  const _ParamGroup({required this.labels, required this.hints, required this.values, required this.onChanged});
+  final List<String> labels, hints, values;
+  final void Function(int paramIndex, String value) onChanged;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    decoration: BoxDecoration(
+      color: _K.surfaceAlt,
+      borderRadius: BorderRadius.circular(8),
+      // no border — the condition card already provides the outer boundary
+    ),
+    child: Row(children: [
+      for (var i = 0; i < labels.length; i++) ...[
+        if (i > 0) Container(width: 1, margin: const EdgeInsets.symmetric(vertical: 8), color: _K.divider),
+        Expanded(child: _ParamCell(
+          label: labels[i], hint: hints[i], initial: values[i],
+          onChanged: (v) => onChanged(i, v),
+        )),
+      ],
+    ]),
+  );
+}
+
+class _ParamCell extends StatefulWidget {
+  const _ParamCell({required this.label, required this.hint, required this.initial, required this.onChanged});
   final String label, hint, initial; final ValueChanged<String> onChanged;
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-    Text(label, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: _K.t3)),
-    const SizedBox(height: 3),
-    _MiniField(hint: hint, initial: initial, onChanged: onChanged),
-  ]);
+  State<_ParamCell> createState() => _ParamCellState();
+}
+
+class _ParamCellState extends State<_ParamCell> {
+  final TextEditingController _ctrl = TextEditingController(text: '');
+
+  @override
+  void initState() { super.initState(); _ctrl.text = widget.initial; }
+
+  @override
+  void didUpdateWidget(covariant _ParamCell old) {
+    super.didUpdateWidget(old);
+    // Sync external updates (period chips) into the visible text
+    if (widget.initial != old.initial && _ctrl.text != widget.initial) {
+      _ctrl.text = widget.initial;
+    }
+  }
+
+  @override
+  void dispose() { _ctrl.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Text(widget.label, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: _K.t3)),
+      const SizedBox(height: 2),
+      TextField(
+        controller: _ctrl, onChanged: widget.onChanged,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
+        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _K.t1),
+        decoration: InputDecoration(
+          hintText: widget.hint, hintStyle: const TextStyle(fontSize: 12, color: _K.t4),
+          isDense: true, contentPadding: EdgeInsets.zero, border: InputBorder.none,
+          enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
+          disabledBorder: InputBorder.none, errorBorder: InputBorder.none,
+          focusedErrorBorder: InputBorder.none, filled: false, isCollapsed: false,
+        ),
+      ),
+    ]),
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3623,7 +3741,7 @@ class _AdvPanel extends StatelessWidget {
     decoration: _K.card(),
     child: Column(children: [
       InkWell(
-        onTap: onToggleExpand, borderRadius: BorderRadius.circular(16),
+        onTap: onToggleExpand, borderRadius: BorderRadius.circular(10),
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(children: [
@@ -3730,7 +3848,7 @@ class _LegCard extends StatelessWidget {
           if (leg.strikeMode == 'ATM+N') ...[
             Center(child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(20)),
+              decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(10)),
               child: Text(leg.strikeLabel, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _K.primary)),
             )),
             const SizedBox(height: 8),
@@ -3775,7 +3893,7 @@ class _LegCard extends StatelessWidget {
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 150),
                   width: 36, height: 20,
-                  decoration: BoxDecoration(color: leg.useSetupExpiry ? _K.primary : _K.divider, borderRadius: BorderRadius.circular(10)),
+                  decoration: BoxDecoration(color: leg.useSetupExpiry ? _K.primary : _K.divider, borderRadius: BorderRadius.circular(8)),
                   child: Align(
                     alignment: leg.useSetupExpiry ? Alignment.centerRight : Alignment.centerLeft,
                     child: Container(width: 16, height: 16, margin: const EdgeInsets.symmetric(horizontal: 2), decoration: const BoxDecoration(shape: BoxShape.circle, color: Colors.white)),
@@ -3788,7 +3906,7 @@ class _LegCard extends StatelessWidget {
           if (leg.useSetupExpiry)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(10)),
+              decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(8)),
               child: Row(children: [
                 const Icon(Icons.link_rounded, size: 14, color: _K.primary), const SizedBox(width: 6),
                 Text(setupExpiry, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _K.primary)),
@@ -3818,7 +3936,7 @@ class _TriggerTypeBtn extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(
         color: sel ? _K.primary : _K.surfaceAlt,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: sel ? _K.primary : _K.divider),
       ),
       child: Center(child: Text(label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2))),
@@ -3845,14 +3963,17 @@ class _TxtInput extends StatelessWidget {
   final TextEditingController ctrl; final String hint;
   @override
   Widget build(BuildContext context) => Container(
-    decoration: BoxDecoration(color: _K.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: _K.divider), boxShadow: _K.shadow),
+    decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(8), border: Border.all(color: _K.divider)),
     child: TextField(
       controller: ctrl,
       style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _K.t1),
       decoration: InputDecoration(
         hintText: hint, hintStyle: const TextStyle(fontSize: 13, color: _K.t3),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
         border: InputBorder.none,
+        enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
+        disabledBorder: InputBorder.none, errorBorder: InputBorder.none,
+        focusedErrorBorder: InputBorder.none, filled: false, isCollapsed: false,
       ),
     ),
   );
@@ -3870,11 +3991,11 @@ class _Chips extends StatelessWidget {
         onTap: () => onTap(o),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 130),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
           decoration: BoxDecoration(
-            color: s ? _K.primary : _K.surface, borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: s ? _K.primary : _K.divider, width: s ? 1.5 : 1),
-            boxShadow: s ? null : _K.shadow,
+            color: s ? _K.primary : _K.surface, borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: s ? _K.primary : _K.divider, width: 1),
+
           ),
           child: Text(o, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: s ? Colors.white : _K.t2)),
         ),
@@ -3892,54 +4013,115 @@ class _Drop extends StatelessWidget {
     // fall back to first item to avoid the DropdownButton assertion crash.
     final safe = items.contains(value) ? value : items.first;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-      decoration: BoxDecoration(color: _K.surface, borderRadius: BorderRadius.circular(12), border: Border.all(color: _K.divider), boxShadow: _K.shadow),
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(8), border: Border.all(color: _K.divider)),
       child: DropdownButtonHideUnderline(child: DropdownButton<String>(
-        value: safe, isExpanded: true,
+        value: safe, isExpanded: true, isDense: true,
         icon: const Icon(Icons.keyboard_arrow_down_rounded, color: _K.t3, size: 18),
         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t1),
         onChanged: onChanged,
-        items: items.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
+        items: items.map((e) => DropdownMenuItem(value: e, child: Text(e, maxLines: 1, overflow: TextOverflow.ellipsis))).toList(),
       )),
     );
   }
 }
 
 class _MiniDrop extends StatelessWidget {
-  const _MiniDrop({required this.value, required this.items, required this.onChanged});
+  const _MiniDrop({required this.value, required this.items, required this.onChanged, this.bare = false});
   final String value; final List<String> items; final ValueChanged<String?> onChanged;
+  final bool bare; // when true: borderless, for use inside a unified group
   @override
   Widget build(BuildContext context) {
     final safe = items.contains(value) ? value : items.first;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(8), border: Border.all(color: _K.divider)),
+      height: 44,
+      padding: EdgeInsets.symmetric(horizontal: bare ? 12 : 10),
+      decoration: BoxDecoration(
+        color: bare ? Colors.transparent : _K.surfaceAlt,
+        borderRadius: bare ? BorderRadius.zero : BorderRadius.circular(8),
+        border: bare ? null : Border.all(color: _K.divider),
+      ),
       child: DropdownButtonHideUnderline(child: DropdownButton<String>(
         value: safe, isExpanded: true, isDense: true,
         icon: const Icon(Icons.keyboard_arrow_down_rounded, color: _K.t3, size: 15),
-        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _K.t1),
+        style: TextStyle(fontSize: bare ? 13 : 12, fontWeight: FontWeight.w600, color: _K.t1),
         onChanged: onChanged,
-        items: items.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
+        items: items.map((e) => DropdownMenuItem(value: e, child: Text(e, maxLines: 1, overflow: TextOverflow.ellipsis))).toList(),
       )),
     );
   }
 }
 
-class _MiniField extends StatelessWidget {
-  const _MiniField({required this.hint, this.initial = '', required this.onChanged});
-  final String hint, initial; final ValueChanged<String> onChanged;
+class _MiniField extends StatefulWidget {
+  const _MiniField({required this.hint, this.initial = '', required this.onChanged, this.label});
+  final String hint, initial; final String? label; final ValueChanged<String> onChanged;
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-    decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(8), border: Border.all(color: _K.divider)),
-    child: TextFormField(
-      initialValue: initial, onChanged: onChanged,
-      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
-      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _K.t1),
-      decoration: InputDecoration(hintText: hint, hintStyle: const TextStyle(fontSize: 12, color: _K.t3), isDense: true, contentPadding: EdgeInsets.zero, border: InputBorder.none),
-    ),
-  );
+  State<_MiniField> createState() => _MiniFieldState();
+}
+
+class _MiniFieldState extends State<_MiniField> {
+  final TextEditingController _ctrl = TextEditingController(text: '');
+  final FocusNode _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl.text = widget.initial;
+    _focus.addListener(() { if (mounted) setState(() {}); });
+  }
+
+  @override
+  void didUpdateWidget(covariant _MiniField old) {
+    super.didUpdateWidget(old);
+    // Sync external updates (quick-pick chips) into the visible text
+    if (widget.initial != old.initial && _ctrl.text != widget.initial) {
+      _ctrl.text = widget.initial;
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final focused = _focus.hasFocus;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      if (widget.label != null) ...[
+        Text(widget.label!, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: _K.t3)),
+        const SizedBox(height: 4),
+      ],
+      AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        decoration: BoxDecoration(
+          color: focused ? _K.primaryBg : _K.surfaceAlt,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: focused ? _K.primary : _K.divider),
+        ),
+        child: TextFormField(
+          controller: _ctrl,
+          focusNode: _focus,
+          onChanged: widget.onChanged,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[\d.]'))],
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _K.t1),
+          decoration: InputDecoration(
+            hintText: widget.hint, hintStyle: const TextStyle(fontSize: 12, color: _K.t4),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
+            disabledBorder: InputBorder.none, errorBorder: InputBorder.none,
+            focusedErrorBorder: InputBorder.none, filled: false, isCollapsed: false,
+          ),
+        ),
+      ),
+    ]);
+  }
 }
 
 class _NumField extends StatelessWidget {
@@ -3950,7 +4132,7 @@ class _NumField extends StatelessWidget {
     Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _K.t3)),
     const SizedBox(height: 4),
     Container(
-      decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: _K.divider)),
+      decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(8), border: Border.all(color: _K.divider)),
       child: TextField(
         controller: ctrl,
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -3963,6 +4145,9 @@ class _NumField extends StatelessWidget {
           suffixStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: _K.t3),
           contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
           border: InputBorder.none,
+          enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
+          disabledBorder: InputBorder.none, errorBorder: InputBorder.none,
+          focusedErrorBorder: InputBorder.none, filled: false, isCollapsed: false,
         ),
       ),
     ),
@@ -3975,14 +4160,14 @@ class _SegBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     height: 42, padding: const EdgeInsets.all(3),
-    decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(12), border: Border.all(color: _K.divider)),
+    decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(8), border: Border.all(color: _K.divider)),
     child: Row(children: options.map((o) {
       final s = o == sel;
       return Expanded(child: GestureDetector(
         onTap: () => onChanged(o),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 130),
-          decoration: BoxDecoration(color: s ? _K.primary : Colors.transparent, borderRadius: BorderRadius.circular(9)),
+          decoration: BoxDecoration(color: s ? _K.primary : Colors.transparent, borderRadius: BorderRadius.circular(8)),
           child: Center(child: Text(o, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: s ? Colors.white : _K.t2))),
         ),
       ));
@@ -3999,7 +4184,7 @@ class _PillBtn extends StatelessWidget {
     child: AnimatedContainer(
       duration: const Duration(milliseconds: 120),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-      decoration: BoxDecoration(color: sel ? _K.primary : _K.surfaceAlt, borderRadius: BorderRadius.circular(20), border: Border.all(color: sel ? _K.primary : _K.divider)),
+      decoration: BoxDecoration(color: sel ? _K.primary : _K.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: sel ? _K.primary : _K.divider)),
       child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: sel ? Colors.white : _K.t2)),
     ),
   );
@@ -4024,7 +4209,7 @@ class _RChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-    decoration: BoxDecoration(color: color.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(20), border: Border.all(color: color.withValues(alpha: 0.2))),
+    decoration: BoxDecoration(color: color.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(10), border: Border.all(color: color.withValues(alpha: 0.2))),
     child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color)),
   );
 }
@@ -4093,11 +4278,9 @@ class _RiskModeFieldState extends State<_RiskModeField> {
     final color      = widget.isLoss ? _K.loss : _K.profit;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      // Label
+      // Label and mode selectors remain grouped.
       Text(widget.label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t1)),
-      const SizedBox(height: 8),
-
-      // ── Mode selector cards ──────────────────────────────────────────────
+      const SizedBox(height: 6),
       Row(children: [
         Expanded(child: _ModeCard(
           label:    '% of Entry',
@@ -4118,50 +4301,48 @@ class _RiskModeFieldState extends State<_RiskModeField> {
       const SizedBox(height: 10),
 
       // ── Preset chips ──────────────────────────────────────────────────────
-      Wrap(spacing: 6, runSpacing: 6, children: [
-        ...presets.map((p) {
-          final sel = isPreset && currentVal == p && !_showCustom;
-          return GestureDetector(
-            onTap: () => setState(() { widget.ctrl.text = p; _showCustom = false; }),
+      LayoutBuilder(builder: (context, constraints) {
+        final picks = Wrap(spacing: 6, runSpacing: 6, children: [
+          ...presets.map((p) {
+            final sel = isPreset && currentVal == p && !_showCustom;
+            return GestureDetector(
+              onTap: () => setState(() { widget.ctrl.text = p; _showCustom = false; }),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                decoration: BoxDecoration(
+                  color: sel ? color : _K.surfaceAlt,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: sel ? color : _K.divider),
+                ),
+                child: Text(
+                  '${widget.mode == '₹' ? '₹' : ''}$p${widget.mode == '%' ? '%' : ''}',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2),
+                ),
+              ),
+            );
+          }),
+          // Custom chip
+          GestureDetector(
+            onTap: () => setState(() {
+              _showCustom = true;
+              if (isPreset) widget.ctrl.clear();
+            }),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 120),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
               decoration: BoxDecoration(
-                color: sel ? color : _K.surfaceAlt,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: sel ? color : _K.divider),
+                color: _showCustom ? color.withValues(alpha: 0.08) : _K.surfaceAlt,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: _showCustom ? color.withValues(alpha: 0.5) : _K.divider),
               ),
-              child: Text(
-                '${widget.mode == '₹' ? '₹' : ''}$p${widget.mode == '%' ? '%' : ''}',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2),
-              ),
+              child: Text('✏️ Custom', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _showCustom ? color : _K.t2)),
             ),
-          );
-        }),
-        // Custom chip
-        GestureDetector(
-          onTap: () => setState(() {
-            _showCustom = true;
-            if (isPreset) widget.ctrl.clear();
-          }),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-            decoration: BoxDecoration(
-              color: _showCustom ? color.withValues(alpha: 0.08) : _K.surfaceAlt,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: _showCustom ? color.withValues(alpha: 0.5) : _K.divider),
-            ),
-            child: Text('✏️ Custom', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _showCustom ? color : _K.t2)),
           ),
-        ),
-      ]),
-
-      // ── Custom input ──────────────────────────────────────────────────────
-      if (_showCustom) ...[
-        const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: color.withValues(alpha: 0.4))),
+        ]);
+        if (!_showCustom) return picks;
+        final field = Container(
+          decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(8), border: Border.all(color: _K.divider)),
           child: TextField(
             controller: widget.ctrl,
             autofocus: true,
@@ -4173,12 +4354,24 @@ class _RiskModeFieldState extends State<_RiskModeField> {
               hintStyle: const TextStyle(fontSize: 12, color: _K.t3),
               suffixText: _activeSuffix(),
               suffixStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: color),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
               border: InputBorder.none,
+              enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none, errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none, filled: false, isCollapsed: false,
             ),
           ),
-        ),
-      ],
+        );
+        if (constraints.maxWidth >= 240) {
+          return Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+            SizedBox(width: 98, child: field), const SizedBox(width: 8),
+            Expanded(child: picks),
+          ]);
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          picks, const SizedBox(height: 6), field,
+        ]);
+      }),
 
       // ── Live ₹ equivalent ─────────────────────────────────────────────────
       if (widget.equiv != null && widget.equiv! > 0) ...[
@@ -4215,7 +4408,7 @@ class _ModeCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: selected ? color.withValues(alpha: 0.08) : _K.surfaceAlt,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: selected ? color : _K.divider, width: selected ? 1.5 : 1),
       ),
       child: Row(children: [
@@ -4253,7 +4446,7 @@ class _SqOffCard extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: selected ? _K.primaryBg : _K.surfaceAlt,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: selected ? _K.primary : _K.divider, width: selected ? 1.5 : 1),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -4319,7 +4512,7 @@ class _InlinePayoff extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: _K.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: _K.divider),
         boxShadow: _K.shadow,
       ),
@@ -4339,7 +4532,7 @@ class _InlinePayoff extends StatelessWidget {
               onTap: onExpand,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(20)),
+                decoration: BoxDecoration(color: _K.primaryBg, borderRadius: BorderRadius.circular(10)),
                 child: const Row(mainAxisSize: MainAxisSize.min, children: [
                   Text('Full View', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: _K.primary)),
                   SizedBox(width: 3),
@@ -4409,7 +4602,7 @@ class _InlineMetChip extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
     decoration: BoxDecoration(
       color: color.withValues(alpha: 0.08),
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(10),
       border: Border.all(color: color.withValues(alpha: 0.2)),
     ),
     child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -4476,57 +4669,56 @@ class _QuickChipFieldState extends State<_QuickChipField> {
       Text(widget.label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _K.t3)),
       const SizedBox(height: 6),
       // Chip row
-      Wrap(spacing: 6, runSpacing: 6, children: [
-        ...widget.presets.map((p) {
-          final sel = activePreset == p && !_showCustom;
-          return GestureDetector(
-            onTap: () {
-              setState(() {
-                widget.ctrl.text = p;
-                _showCustom = false;
-              });
-            },
+      LayoutBuilder(builder: (context, constraints) {
+        final picks = Wrap(spacing: 6, runSpacing: 6, children: [
+          ...widget.presets.map((p) {
+            final sel = activePreset == p && !_showCustom;
+            return GestureDetector(
+              onTap: () {
+                setState(() {
+                  widget.ctrl.text = p;
+                  _showCustom = false;
+                });
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                decoration: BoxDecoration(
+                  color: sel ? _K.primary : _K.surfaceAlt,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: sel ? _K.primary : _K.divider),
+                ),
+                child: Text(
+                  '${widget.prefix ?? ''}$p${widget.suffix ?? ''}',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2),
+                ),
+              ),
+            );
+          }),
+          // Custom chip
+          GestureDetector(
+            onTap: () => setState(() {
+              _showCustom = true;
+              if (_isPreset(widget.ctrl.text)) widget.ctrl.clear();
+            }),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 120),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
               decoration: BoxDecoration(
-                color: sel ? _K.primary : _K.surfaceAlt,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: sel ? _K.primary : _K.divider),
+                color: _showCustom ? _K.primaryBg : _K.surfaceAlt,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: _showCustom ? _K.primary : _K.divider),
               ),
               child: Text(
-                '${widget.prefix ?? ''}$p${widget.suffix ?? ''}',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2),
+                '✏️ Custom',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _showCustom ? _K.primary : _K.t2),
               ),
             ),
-          );
-        }),
-        // Custom chip
-        GestureDetector(
-          onTap: () => setState(() {
-            _showCustom = true;
-            if (_isPreset(widget.ctrl.text)) widget.ctrl.clear();
-          }),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-            decoration: BoxDecoration(
-              color: _showCustom ? _K.primaryBg : _K.surfaceAlt,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: _showCustom ? _K.primary : _K.divider),
-            ),
-            child: Text(
-              '✏️ Custom',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _showCustom ? _K.primary : _K.t2),
-            ),
           ),
-        ),
-      ]),
-      // Custom text field — shown only when "Custom" chip is tapped
-      if (_showCustom) ...[
-        const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: _K.primary.withValues(alpha: 0.35))),
+        ]);
+        if (!_showCustom) return picks;
+        final field = Container(
+          decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(8), border: Border.all(color: _K.divider)),
           child: TextField(
             controller: widget.ctrl,
             autofocus: true,
@@ -4540,12 +4732,24 @@ class _QuickChipFieldState extends State<_QuickChipField> {
               suffixText: widget.suffix,
               prefixStyle: const TextStyle(fontSize: 13, color: _K.t3),
               suffixStyle: const TextStyle(fontSize: 13, color: _K.t3),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
               border: InputBorder.none,
+              enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none, errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none, filled: false, isCollapsed: false,
             ),
           ),
-        ),
-      ],
+        );
+        if (constraints.maxWidth >= 240) {
+          return Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+            SizedBox(width: 98, child: field), const SizedBox(width: 8),
+            Expanded(child: picks),
+          ]);
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          picks, const SizedBox(height: 6), field,
+        ]);
+      }),
     ]);
   }
 }
@@ -4594,9 +4798,8 @@ class _StepperFieldState extends State<_StepperField> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(widget.label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: _K.t3)),
       const SizedBox(height: 6),
-      // Preset chips row
-      if (widget.presets.isNotEmpty)
-        Wrap(spacing: 6, runSpacing: 6, children: widget.presets.map((p) {
+      LayoutBuilder(builder: (context, constraints) {
+        final picks = Wrap(spacing: 6, runSpacing: 6, children: widget.presets.map((p) {
           final sel = _val == p;
           return GestureDetector(
             onTap: () { widget.ctrl.text = '$p'; },
@@ -4605,44 +4808,54 @@ class _StepperFieldState extends State<_StepperField> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               decoration: BoxDecoration(
                 color: sel ? _K.primary : _K.surfaceAlt,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: sel ? _K.primary : _K.divider),
               ),
               child: Text('$p${widget.suffix}', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2)),
             ),
           );
-        }).toList()),
-      const SizedBox(height: 8),
-      // +/- stepper row
-      Container(
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(10), border: Border.all(color: _K.divider)),
-        child: Row(children: [
-          // Minus button
-          _StepBtn(icon: Icons.remove_rounded, enabled: _val > widget.min, onTap: () {
-            final v = (_val - 1).clamp(widget.min, widget.max);
-            widget.ctrl.text = '$v';
-          }),
-          // Current value (editable inline)
-          Expanded(child: Center(child: IntrinsicWidth(child: TextField(
-            controller: widget.ctrl,
-            textAlign: TextAlign.center,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _K.t1),
-            decoration: InputDecoration(
-              isDense: true, contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              border: InputBorder.none,
-              hintText: '${widget.min}', hintStyle: const TextStyle(fontSize: 14, color: _K.t3),
-            ),
-          )))),
-          // Plus button
-          _StepBtn(icon: Icons.add_rounded, enabled: _val < widget.max, onTap: () {
-            final v = (_val + 1).clamp(widget.min, widget.max);
-            widget.ctrl.text = '$v';
-          }),
-        ]),
-      ),
+        }).toList());
+        final counter = Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(color: _K.surfaceAlt, borderRadius: BorderRadius.circular(8), border: Border.all(color: _K.divider)),
+          child: Row(children: [
+            // Minus button
+            _StepBtn(icon: Icons.remove_rounded, enabled: _val > widget.min, onTap: () {
+              final v = (_val - 1).clamp(widget.min, widget.max);
+              widget.ctrl.text = '$v';
+            }),
+            // Current value (editable inline)
+            Expanded(child: TextField(
+              controller: widget.ctrl,
+              textAlign: TextAlign.center,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _K.t1),
+              decoration: InputDecoration(
+                isDense: true, contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none, focusedBorder: InputBorder.none,
+                disabledBorder: InputBorder.none, errorBorder: InputBorder.none,
+                focusedErrorBorder: InputBorder.none, filled: false, isCollapsed: false,
+                hintText: '${widget.min}', hintStyle: const TextStyle(fontSize: 14, color: _K.t3),
+              ),
+            )),
+            // Plus button
+            _StepBtn(icon: Icons.add_rounded, enabled: _val < widget.max, onTap: () {
+              final v = (_val + 1).clamp(widget.min, widget.max);
+              widget.ctrl.text = '$v';
+            }),
+          ]),
+        );
+        if (widget.presets.isEmpty) return counter;
+        if (constraints.maxWidth >= 260) {
+          return Row(children: [SizedBox(width: 124, child: counter),
+            const SizedBox(width: 8), Expanded(child: picks)]);
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          picks, const SizedBox(height: 6), counter,
+        ]);
+      }),
     ]);
   }
 }
@@ -4704,7 +4917,7 @@ class _ValueQuickPicks extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
           decoration: BoxDecoration(
             color: sel ? _K.primary : _K.surfaceAlt,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(10),
             border: Border.all(color: sel ? _K.primary : _K.divider),
           ),
           child: Text(v, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2)),
@@ -4754,7 +4967,7 @@ class _PeriodChips extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
           decoration: BoxDecoration(
             color: sel ? _K.primary : _K.surfaceAlt,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(10),
             border: Border.all(color: sel ? _K.primary : _K.divider),
           ),
           child: Text(p, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2)),
@@ -4782,7 +4995,7 @@ class _BtInlineResult extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: _K.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: pnlColor.withValues(alpha: 0.25)),
       ),
       child: Column(
@@ -4793,7 +5006,7 @@ class _BtInlineResult extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
             decoration: BoxDecoration(
               color: pnlColor.withValues(alpha: 0.06),
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
             ),
             child: Row(
               children: [
@@ -4820,7 +5033,7 @@ class _BtInlineResult extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
                     color: pnlColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
                     isProfit ? '✓ Profitable' : '✗ Loss',
@@ -5007,7 +5220,7 @@ class _TemplatesSheetState extends State<_TemplatesSheet> {
           const Padding(
             padding: EdgeInsets.fromLTRB(20, 2, 20, 12),
             child: Align(alignment: Alignment.centerLeft,
-              child: Text('Tap a card to auto-fill the builder', style: TextStyle(fontSize: 12, color: _K.t3))),
+                child: Text('Tap a card to auto-fill the builder', style: TextStyle(fontSize: 12, color: _K.t3))),
           ),
 
           // ── Bias filter row ───────────────────────────────────────────────
@@ -5026,7 +5239,7 @@ class _TemplatesSheetState extends State<_TemplatesSheet> {
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                     decoration: BoxDecoration(
                       color: sel ? b.color : _K.surfaceAlt,
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: sel ? b.color : _K.divider),
                     ),
                     child: Text(b.label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2)),
@@ -5058,7 +5271,7 @@ class _TemplatesSheetState extends State<_TemplatesSheet> {
                     padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
                     decoration: BoxDecoration(
                       color: _K.surfaceAlt,
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: _K.divider),
                     ),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -5118,11 +5331,11 @@ class _TemplatesSheetState extends State<_TemplatesSheet> {
                       width: 104, height: 62,
                       decoration: BoxDecoration(
                         color: _K.surfaceAlt,
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: _K.divider),
                       ),
                       child: ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(8),
                         child: PayoffThumbnail(
                           legs:         thumbLegs,
                           spotPrice:    24500,
@@ -5141,7 +5354,7 @@ class _TemplatesSheetState extends State<_TemplatesSheet> {
                       Wrap(spacing: 6, children: [
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(color: bias.color.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(12)),
+                          decoration: BoxDecoration(color: bias.color.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(8)),
                           child: Text(bias.label, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: bias.color)),
                         ),
                         _RChip(label: p.style, color: _K.primary),

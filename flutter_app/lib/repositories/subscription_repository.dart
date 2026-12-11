@@ -25,7 +25,7 @@ class SubscriptionRepositoryImpl implements SubscriptionRepository {
       'start_date': Timestamp.fromDate(DateTime.now()),
       'expiry_date': Timestamp.fromDate(expiry),
       'is_active': true,
-    });
+    }, SetOptions(merge: false));
   }
 
   @override

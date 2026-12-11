@@ -1,7 +1,20 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
-import '../utils/app_theme.dart';
+import 'dart:ui' show ImageFilter;
+
+// Local light glass tokens, consistent with the other updated screens.
+abstract final class _RiskGlass {
+  static const bg = Color(0xFFF4F7FC);
+  static const primary = Color(0xFF087F83);
+  static const ink = Color(0xFF14253C);
+  static const muted = Color(0xFF52647B);
+  static const border = Color(0xFFD5E0ED);
+  static const profit = Color(0xFF087F59);
+  static const loss = Color(0xFFC43853);
+  static const info = Color(0xFF3467B5);
+  static const infoBg = Color(0xFFE8F0FD);
+}
 
 /// AlgoConfigScreen — reads/writes `app_config/algo_risk` in Firestore.
 ///
@@ -73,6 +86,7 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
     setState(() { _loading = true; _error = null; });
     try {
       final snap = await FirebaseFirestore.instance.doc(_doc).get();
+      if (!mounted) return;
       final d    = snap.data() ?? {};
       _algoEnabled           = d['algo_enabled']         as bool?   ?? false;
       _capitalCtrl.text      = ((d['total_capital']      as num?)?.toDouble() ?? 100_000.0).toStringAsFixed(0);
@@ -118,7 +132,7 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: const Text('Config saved'),
-            backgroundColor: const Color(0xFF10B981),
+            backgroundColor: _RiskGlass.profit,
             behavior: SnackBarBehavior.floating,
             margin: const EdgeInsets.all(16),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -130,7 +144,7 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Save failed: $e'),
-            backgroundColor: const Color(0xFFEF4444),
+            backgroundColor: _RiskGlass.loss,
             behavior: SnackBarBehavior.floating,
             margin: const EdgeInsets.all(16),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -147,15 +161,15 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F7FB),
+      backgroundColor: _RiskGlass.bg,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: _RiskGlass.bg,
         elevation: 0,
         scrolledUnderElevation: 0,
         titleSpacing: 16,
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh_rounded, color: AuroraColors.violet),
+            icon: const Icon(Icons.refresh_rounded, color: _RiskGlass.primary),
             onPressed: _loading ? null : _loadConfig,
           ),
         ],
@@ -165,7 +179,7 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
               height: 36, width: 36,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(10),
-                color: const Color(0xFFF1F3F7),
+                color: const Color(0xFFE0F3F1),
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(10),
@@ -177,19 +191,25 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('Algo Config',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 20, color: Color(0xFF111827))),
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 20, color: _RiskGlass.ink)),
                 Text('Risk & execution settings',
-                    style: TextStyle(fontSize: 12, color: Colors.grey.shade500)),
+                    style: TextStyle(fontSize: 12, color: _RiskGlass.muted)),
               ],
             ),
           ],
         ),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: AuroraColors.violet))
-          : _error != null
-              ? _buildError()
-              : _buildForm(),
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft, end: Alignment.bottomRight,
+            colors: [Color(0xFFF4F7FC), Color(0xFFE0F3F1), Color(0xFFDCE8FC)],
+          ),
+        ),
+        child: _loading
+            ? const Center(child: CircularProgressIndicator(color: _RiskGlass.primary))
+            : _error != null ? _buildError() : _buildForm(),
+      ),
     );
   }
 
@@ -203,14 +223,14 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
             Icon(Icons.error_outline_rounded, size: 48, color: Colors.red.shade300),
             const SizedBox(height: 16),
             const Text('Failed to load config',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF374151))),
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _RiskGlass.muted)),
             const SizedBox(height: 8),
             Text(_error!, textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade500)),
+                style: TextStyle(fontSize: 12, color: _RiskGlass.muted)),
             const SizedBox(height: 24),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                backgroundColor: AuroraColors.violet, foregroundColor: Colors.white,
+                backgroundColor: _RiskGlass.primary, foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
               ),
@@ -239,12 +259,12 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(14),
                     color: _algoEnabled
-                        ? const Color(0xFF10B981).withValues(alpha: 0.12)
-                        : const Color(0xFFEF4444).withValues(alpha: 0.10),
+                        ? _RiskGlass.profit.withValues(alpha: 0.12)
+                        : _RiskGlass.loss.withValues(alpha: 0.10),
                   ),
                   child: Icon(
                     _algoEnabled ? Icons.play_circle_outline_rounded : Icons.pause_circle_outline_rounded,
-                    color: _algoEnabled ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                    color: _algoEnabled ? _RiskGlass.profit : _RiskGlass.loss,
                     size: 24,
                   ),
                 ),
@@ -254,11 +274,11 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text('Auto-Execute',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF111827))),
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _RiskGlass.ink)),
                       const SizedBox(height: 2),
                       Text(
                         _algoEnabled ? 'Orders placed automatically on condition' : 'Manual only — engine paused',
-                        style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                        style: TextStyle(fontSize: 12, color: _RiskGlass.muted),
                       ),
                     ],
                   ),
@@ -266,7 +286,7 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
                 Switch.adaptive(
                   value: _algoEnabled,
                   onChanged: (v) => setState(() => _algoEnabled = v),
-                  activeColor: AuroraColors.violet,
+                  activeColor: _RiskGlass.primary,
                 ),
               ],
             ),
@@ -345,11 +365,11 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
               icon: Icons.shield_outlined,
               validator: _validatePercent,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              accentColor: const Color(0xFFEF4444),
+              accentColor: _RiskGlass.loss,
               previewValue: _derivedDailyLoss > 0
                   ? '= ₹${_derivedDailyLoss.toStringAsFixed(0)} max daily loss'
                   : null,
-              previewColor: const Color(0xFFEF4444),
+              previewColor: _RiskGlass.loss,
             ),
           ),
 
@@ -358,22 +378,22 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: AuroraColors.infoBg,
+              color: _RiskGlass.infoBg,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AuroraColors.info.withValues(alpha: 0.25)),
+              border: Border.all(color: _RiskGlass.info.withValues(alpha: 0.25)),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Icon(Icons.info_outline_rounded, size: 16, color: AuroraColors.info),
+                const Icon(Icons.info_outline_rounded, size: 16, color: _RiskGlass.info),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     'When today\'s total realised loss reaches the daily limit, '
-                    'the engine automatically stops placing new entry orders until midnight.',
+                        'the engine automatically stops placing new entry orders until midnight.',
                     style: TextStyle(
                         fontSize: 12, height: 1.5,
-                        color: AuroraColors.info.withValues(alpha: 0.85)),
+                        color: _RiskGlass.info.withValues(alpha: 0.85)),
                   ),
                 ),
               ],
@@ -389,13 +409,13 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
               onPressed: _saving ? null : _save,
               icon: _saving
                   ? const SizedBox(
-                      width: 16, height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  width: 16, height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                   : const Icon(Icons.save_rounded, size: 18),
               label: Text(_saving ? 'Saving…' : 'Save Config',
                   style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
               style: ElevatedButton.styleFrom(
-                backgroundColor: AuroraColors.violet,
+                backgroundColor: _RiskGlass.primary,
                 foregroundColor: Colors.white,
                 disabledBackgroundColor: Colors.grey.shade300,
                 elevation: 0,
@@ -413,7 +433,7 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
   String? _validatePercent(String? v) {
     if (v == null || v.trim().isEmpty) return 'Required';
     final n = double.tryParse(v.trim());
-    if (n == null) return 'Enter a number';
+    if (n == null || !n.isFinite) return 'Enter a number';
     if (n <= 0 || n > 100) return 'Must be between 0 and 100';
     return null;
   }
@@ -429,7 +449,7 @@ class _AlgoConfigScreenState extends State<AlgoConfigScreen> {
   String? _validatePositiveNumber(String? v) {
     if (v == null || v.trim().isEmpty) return 'Required';
     final n = double.tryParse(v.trim());
-    if (n == null) return 'Enter a number';
+    if (n == null || !n.isFinite) return 'Enter a number';
     if (n <= 0) return 'Must be greater than 0';
     return null;
   }
@@ -445,14 +465,29 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
+    return DecoratedBox(
       decoration: BoxDecoration(
-        color: Colors.white,
         borderRadius: BorderRadius.circular(20),
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 8, offset: const Offset(0, 3))],
+        boxShadow: const [BoxShadow(color: Color(0x10274A70), blurRadius: 18, offset: Offset(0, 5))],
       ),
-      child: child,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+          child: Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft, end: Alignment.bottomRight,
+                colors: [Color(0xF5FFFFFF), Color(0xCFEAF4FA)],
+              ),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: _RiskGlass.border),
+            ),
+            child: child,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -467,7 +502,7 @@ class _SectionHeader extends StatelessWidget {
       padding: const EdgeInsets.only(left: 4),
       child: Text(label,
           style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800,
-              color: Colors.grey.shade500, letterSpacing: 0.8)),
+              color: _RiskGlass.muted, letterSpacing: 0.8)),
     );
   }
 }
@@ -475,7 +510,7 @@ class _SectionHeader extends StatelessWidget {
 class _Divider extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
-      Divider(height: 24, color: Colors.grey.shade100);
+      Divider(height: 24, color: _RiskGlass.border);
 }
 
 class _ConfigField extends StatelessWidget {
@@ -488,7 +523,7 @@ class _ConfigField extends StatelessWidget {
     required this.keyboardType,
     this.suffix,
     this.prefix,
-    this.accentColor = AuroraColors.violet,
+    this.accentColor = _RiskGlass.primary,
     this.previewValue,
     this.previewColor,
   });
@@ -524,23 +559,25 @@ class _ConfigField extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(label,
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF374151))),
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _RiskGlass.muted)),
               const SizedBox(height: 6),
               TextFormField(
                 controller: controller,
                 keyboardType: keyboardType,
                 validator: validator,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Color(0xFF111827)),
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: _RiskGlass.ink),
                 decoration: InputDecoration(
                   hintText: hint,
                   prefixText: prefix,
                   suffixText: suffix,
-                  suffixStyle: TextStyle(fontSize: 12, color: Colors.grey.shade400, fontWeight: FontWeight.w500),
+                  suffixStyle: TextStyle(fontSize: 12, color: _RiskGlass.muted, fontWeight: FontWeight.w500),
                   isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 0),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: accentColor, width: 1.5)),
+                  filled: true,
+                  fillColor: const Color(0xBFFFFFFF),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: _RiskGlass.border)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: _RiskGlass.border)),
+                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: accentColor, width: 1.5)),
                   errorBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFEF4444), width: 1.5)),
                   focusedErrorBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFEF4444), width: 1.5)),
                 ),
@@ -550,7 +587,7 @@ class _ConfigField extends StatelessWidget {
                 Text(previewValue!,
                     style: TextStyle(
                         fontSize: 11, fontWeight: FontWeight.w600,
-                        color: (previewColor ?? AuroraColors.violet).withValues(alpha: 0.7))),
+                        color: (previewColor ?? _RiskGlass.primary).withValues(alpha: 0.7))),
               ],
             ],
           ),

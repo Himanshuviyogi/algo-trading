@@ -7,3 +7,4 @@ export 'option_chain_cubit.dart';
 export 'plans_cubit.dart';
 export 'signal_detail_cubit.dart';
 export 'subscription_cubit.dart';
+export 'entitlement_cubit.dart';

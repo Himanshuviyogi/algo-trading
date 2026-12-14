@@ -512,14 +512,24 @@ GoRouter createAppRouter({
             }
           } catch (_) {}
 
-          // ── Firestore admins doc — keyed by phone, uid, or email ─────────
+          // ── Firestore admins doc — keyed by phone variants, uid, or email ─
           // Rules allow a signed-in user to GET (probe) a single admins doc,
-          // so this works without the custom claim being set.
+          // so this works without the custom claim being set. Phone doc ids
+          // may be stored with/without '+' and with/without the country code,
+          // so all normalizations are probed.
           try {
             final fs = FirebaseFirestore.instance;
             final email = FirebaseAuth.instance.currentUser?.email;
+            final phone = authState.phoneNumber.trim();
+            final phoneVariants = <String>{
+              if (phone.isNotEmpty) ...[
+                phone,
+                phone.replaceAll('+', ''),
+                if (phone.startsWith('+91')) phone.substring(3),
+              ],
+            };
             final candidates = <String>[
-              authState.phoneNumber,
+              ...phoneVariants,
               authState.uid,
               if (email != null && email.trim().isNotEmpty) email,
             ].where((s) => s.trim().isNotEmpty).toList();

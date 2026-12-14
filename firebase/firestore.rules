@@ -11,9 +11,12 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.token.admin == true;
     }
     
-    // Admins collection — only admins can read (prevents leaking admin email list)
-    match /admins/{email} {
-      allow read: if isAdmin();
+    // Admins collection — a signed-in user may GET (probe) a single doc so the
+    // client-side admin gate can check their own entry without the custom
+    // claim; listing (enumerating all admins) and writes stay admin-only.
+    match /admins/{adminId} {
+      allow get:   if isAuthenticated();
+      allow list:  if isAdmin();
       allow write: if isAdmin();
     }
 
@@ -138,8 +141,15 @@ service cloud.firestore {
     }
 
     // Notifications history
+    // Personal trade alerts (user_id set) are readable only by their owner or
+    // an admin. Broadcast notifications (no user_id field) stay readable by
+    // all signed-in users.
     match /notifications/{notifId} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthenticated()
+                  && (resource == null
+                      || !('user_id' in resource.data)
+                      || resource.data.user_id == request.auth.uid
+                      || isAdmin());
       allow write: if isAdmin();
     }
 
@@ -172,7 +182,10 @@ service cloud.firestore {
 
     // Activation requests — users create their own, admin reads/writes all
     match /activation_requests/{requestId} {
-      allow read:   if isAuthenticated() && (request.auth.uid == resource.data.user_id || isAdmin());
+      allow read:   if isAuthenticated()
+                    && (resource == null
+                        || request.auth.uid == resource.data.user_id
+                        || isAdmin());
       allow create: if isAuthenticated() && request.auth.uid == request.resource.data.user_id;
       allow update: if isAdmin();
       allow delete: if isAdmin();

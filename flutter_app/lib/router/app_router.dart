@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';import '../screens/algo_config_screen.dart';
@@ -501,17 +502,41 @@ GoRouter createAppRouter({
         redirect: (context, state) async {
           final authState = authBloc.state;
           if (authState is! AuthAuthenticated) return '/home/dashboard';
-          // Check if user's email is in the admins collection
+
+          // ── Fast path: admin custom claim on the ID token ────────────────
           try {
-            final user = await FirebaseFirestore.instance
-                .collection('admins')
-                .doc(authState.phoneNumber)
-                .get();
-            if (!user.exists) return '/home/dashboard';
-          } catch (_) {
-            return '/home/dashboard';
+            final fbUser = FirebaseAuth.instance.currentUser;
+            if (fbUser != null) {
+              final token = await fbUser.getIdTokenResult();
+              if (token.claims?['admin'] == true) return null;
+            }
+          } catch (_) {}
+
+          // ── Firestore admins doc — keyed by phone, uid, or email ─────────
+          // Rules allow a signed-in user to GET (probe) a single admins doc,
+          // so this works without the custom claim being set.
+          try {
+            final fs = FirebaseFirestore.instance;
+            final email = FirebaseAuth.instance.currentUser?.email;
+            final candidates = <String>[
+              authState.phoneNumber,
+              authState.uid,
+              if (email != null && email.trim().isNotEmpty) email,
+            ].where((s) => s.trim().isNotEmpty).toList();
+
+            for (final id in candidates) {
+              final snap = await fs.collection('admins').doc(id.trim()).get();
+              if (snap.exists) return null; // allow through
+            }
+            debugPrint(
+              '[AdminGuard] No admins doc for "${candidates.join('", "')}" — '
+              'create one in Firestore (admins/{phoneNumber}) or set the '
+              'admin custom claim.',
+            );
+          } catch (e) {
+            debugPrint('[AdminGuard] admins lookup failed: $e');
           }
-          return null; // allow through
+          return '/home/dashboard';
         },
         builder: (context, state) => const AdminSeedScreen(),
       ),

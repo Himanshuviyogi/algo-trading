@@ -1,6 +1,11 @@
+import 'dart:convert';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+
+import '../services/order_service.dart';
 // ─────────────────────────────────────────────────────────────────────────────
 // Admin Seed Screen
 //
@@ -1585,6 +1590,171 @@ class _AdminSeedScreenState extends State<AdminSeedScreen> {
     }
   }
 
+  // ── TEMP: Place a real order via the price server ─────────────────────────
+  // Uses the connected broker account of [uid]. LIMIT @ ₹1 is the safe
+  // default (never fills); MARKET executes immediately at LTP.
+
+  static const String _kServerUrl = String.fromEnvironment(
+    'PRICE_SERVER_URL',
+    defaultValue: 'http://31.172.87.141:3002',
+  );
+
+  Future<void> _placeLiveOrder({
+    required String uid,
+    required String symbol,
+    required String exchange,
+    required String action,
+    required String orderType,
+    required int quantity,
+    required double price,
+  }) async {
+    try {
+      final result = await OrderService.instance.placeOrder(
+        userId:    uid,
+        signalId:  'admin_live_test',
+        symbol:    symbol,
+        exchange:  exchange,
+        action:    action,
+        orderType: orderType,
+        quantity:  quantity,
+        price:     price,
+      );
+      _snack(
+        '✅ Order placed — Angel ID: ${result.angelOrderId ?? "none"} '
+        '(order ${result.firestoreOrderId})',
+        ok: true,
+      );
+    } on OrderBlockedException catch (e) {
+      _snack('⛔ Blocked by risk check: ${e.reason}', ok: false);
+    } on OrderServerException catch (e) {
+      _snack('❌ Server: ${e.message}', ok: false);
+    } catch (e) {
+      _snack('❌ Failed: $e', ok: false);
+    }
+  }
+
+  // ── TEMP: Seed an auto-trigger strategy ──────────────────────────────────
+  // Writes users/{uid}/strategies with status 'watching' and an at-market
+  // entry condition — the Firebase engine picks it up on its next minute
+  // tick (market hours only) and places the entry order automatically.
+
+  static const String _autoTriggerSeedId = 'seed_auto_trigger_live';
+
+  Future<void> _seedAutoTriggerStrategy(String uid, String symbol) async {
+    try {
+      // Fetch current LTP so SL/target are real absolute prices.
+      double ltp = 0;
+      try {
+        final res = await http
+            .get(Uri.parse('$_kServerUrl/price/$symbol'))
+            .timeout(const Duration(seconds: 10));
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        ltp = (body['ltp'] as num?)?.toDouble() ?? 0;
+      } catch (_) {/* engine stamps entry_ltp anyway */}
+
+      final doc = <String, dynamic>{
+        'name':        'AUTO-TRIGGER TEST — $symbol (at market)',
+        'strategy_type': 'stocks',
+        'market':      'NSE Equity',
+        'instrument_type': 'Stocks',
+        'underlying':  symbol,
+        'stock_name':  symbol,
+        'stock': {
+          'symbol':   symbol,
+          'name':     symbol,
+          'exchange': 'NSE',
+          'logo_url': null,
+        },
+        'trade': {
+          'action':      'BUY',
+          'entry_price': ltp,
+          'order_type':  'MARKET',
+          'product_type': 'MIS',
+        },
+        // at_market + watching → engine places the order on the next tick
+        'entry_condition_type':  'at_market',
+        'entry_condition_price': ltp,
+        'auto_execute': true,
+
+        // position sizing — smallest possible exposure
+        'position_sizing': 'Fixed Shares',
+        'shares':          1,
+        'quantity':         1,
+
+        'order_type':   'MARKET',
+        'product_type': 'MIS',
+        'validity':     'DAY',
+
+        // exits — −1% SL / +2% target from LTP so the monitor closes it
+        'analysis': {
+          if (ltp > 0) 'stoploss': ltp * 0.99,
+          if (ltp > 0) 'target':   ltp * 1.02,
+          'duration': 'Intraday',
+        },
+        'sl_pct':     1.0,
+        'target_pct': 2.0,
+
+        'trailing_sl_enabled': false,
+        'trailing_sl_mode':    'pct',
+        'trailing_sl_value':   0,
+
+        'strategy_style': 'Long',
+        'timeframe':      '5m',
+        'paper_trade':    false,
+        'time_exit':      'Square off at 3:15 PM',
+        'start_time':     '09:20 AM',
+        'end_time':       '03:00 PM',
+        'trading_days':   ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+        're_entry':       false,
+
+        'entry_conditions':  [],
+        'exit_conditions':   [],
+        'filter_conditions': [],
+
+        'created_at': FieldValue.serverTimestamp(),
+        'user_id':    uid,
+        'source':     'user',
+        'status':     'watching',
+        'category':   'stocks',
+        'type':       'stocks_strategy',
+        'confidence': 'high',
+        'tags':       ['auto-trigger', 'admin-test'],
+        'seed_id':    _autoTriggerSeedId,
+      };
+
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('strategies')
+          .add(doc);
+
+      _snack(
+        '✅ Auto-trigger strategy seeded for $symbol${ltp > 0 ? " (LTP ₹${ltp.toStringAsFixed(2)})" : ""}. '
+        'Engine places the order on its next market-hours tick.',
+        ok: true,
+      );
+    } catch (e) {
+      _snack('❌ Seed failed: $e', ok: false);
+    }
+  }
+
+  Future<void> _deleteAutoTriggerSeeds(String uid) async {
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('strategies')
+          .where('seed_id', isEqualTo: _autoTriggerSeedId)
+          .get();
+      final batch = FirebaseFirestore.instance.batch();
+      for (final d in snap.docs) batch.delete(d.reference);
+      await batch.commit();
+      _snack('🗑 Deleted ${snap.docs.length} auto-trigger strategies.', ok: true);
+    } catch (e) {
+      _snack('Delete failed: $e', ok: false);
+    }
+  }
+
   void _snack(String msg, {required bool ok}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -1706,6 +1876,19 @@ class _AdminSeedScreenState extends State<AdminSeedScreen> {
                       seeding:    _seeding,
                       onSeed:     _seedUserStrategy,
                       onDeleteAll: _deleteUserSeeds,
+                    ),
+
+                    const SizedBox(height: 28),
+
+                    // ── TEMP: Live order placement ────────────────────────
+                    _LiveOrderSection(onPlace: _placeLiveOrder),
+
+                    const SizedBox(height: 28),
+
+                    // ── TEMP: Auto-trigger strategy ──────────────────────
+                    _AutoTriggerSection(
+                      onSeed:      _seedAutoTriggerStrategy,
+                      onDeleteAll: _deleteAutoTriggerSeeds,
                     ),
 
                     const SizedBox(height: 28),
@@ -2817,6 +3000,464 @@ class _SeedOrdersSectionState extends State<_SeedOrdersSection> {
           );
         }),
       ],
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TEMP — _LiveOrderSection: place a REAL order directly from the admin screen
+// Routes through the price server using the connected broker account of the
+// given uid. LIMIT @ ₹1 is safe (never fills); MARKET executes at LTP.
+// Remove this section before public release.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _LiveOrderSection extends StatefulWidget {
+  const _LiveOrderSection({required this.onPlace});
+
+  final Future<void> Function({
+    required String uid,
+    required String symbol,
+    required String exchange,
+    required String action,
+    required String orderType,
+    required int quantity,
+    required double price,
+  }) onPlace;
+
+  @override
+  State<_LiveOrderSection> createState() => _LiveOrderSectionState();
+}
+
+class _LiveOrderSectionState extends State<_LiveOrderSection> {
+  final _uidCtrl   = TextEditingController();
+  final _priceCtrl = TextEditingController(text: '1');
+
+  static const _stocks = <String>[
+    'SBIN', 'RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'WIPRO', 'AXISBANK',
+  ];
+
+  String _symbol   = 'SBIN';
+  String _action   = 'BUY';
+  String _orderType = 'LIMIT';
+  int    _qty       = 1;
+  bool   _placing   = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _uidCtrl.text = FirebaseAuth.instance.currentUser?.uid ?? '';
+  }
+
+  @override
+  void dispose() {
+    _uidCtrl.dispose();
+    _priceCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _place() async {
+    if (_placing) return;
+    final uid = _uidCtrl.text.trim();
+    if (uid.isEmpty) {
+      _toast('Enter the UID whose broker account should place this order.');
+      return;
+    }
+
+    final isMarket = _orderType == 'MARKET';
+    final price = isMarket ? 0.0 : (double.tryParse(_priceCtrl.text) ?? 1.0);
+
+    // Real money confirmation — MARKET orders fill immediately.
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          isMarket ? '⚠️ Place REAL market order?' : 'Place order?',
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
+        ),
+        content: Text(
+          isMarket
+              ? '$_action $_qty × $_symbol as MARKET — this executes instantly '
+                  'at LTP on the broker account of the entered UID.'
+              : '$_action $_qty × $_symbol as LIMIT @ ₹${price.toStringAsFixed(2)}. '
+                  'A ₹1 limit price will sit open and never fill — safe for testing.',
+          style: const TextStyle(fontSize: 13, height: 1.5),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0E7C6B)),
+            child: const Text('Place Order'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _placing = true);
+    await widget.onPlace(
+      uid:       uid,
+      symbol:    _symbol,
+      exchange:  'NSE',
+      action:    _action,
+      orderType: _orderType,
+      quantity:  _qty,
+      price:     price,
+    );
+    if (mounted) setState(() => _placing = false);
+  }
+
+  void _toast(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      backgroundColor: const Color(0xFFD1483F),
+      behavior: SnackBarBehavior.floating,
+      margin: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE5E3DB)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Icon(Icons.bolt_rounded, color: Color(0xFFD1483F), size: 18),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text('TEMP · Live Order Placement',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF14161D))),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFDECEA),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text('REAL MONEY',
+                  style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Color(0xFFD1483F))),
+            ),
+          ]),
+          const SizedBox(height: 4),
+          const Text(
+            'Places a real order via the price server using the broker '
+            'account connected for the UID below. LIMIT @ ₹1 never fills (safe).',
+            style: TextStyle(fontSize: 11, color: Color(0xFF9C9DA6), height: 1.5),
+          ),
+          const SizedBox(height: 14),
+
+          // UID
+          TextField(
+            controller: _uidCtrl,
+            decoration: InputDecoration(
+              labelText: 'User UID (broker-connected account)',
+              labelStyle: const TextStyle(fontSize: 12),
+              isDense: true,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            style: const TextStyle(fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+
+          // Row 1: stock + action
+          Row(children: [
+            Expanded(child: _picker('Stock', _stocks, _symbol, (v) => setState(() => _symbol = v!))),
+            const SizedBox(width: 10),
+            Expanded(child: _picker('Action', const ['BUY', 'SELL'], _action, (v) => setState(() => _action = v!))),
+          ]),
+          const SizedBox(height: 12),
+
+          // Row 2: order type + qty
+          Row(children: [
+            Expanded(child: _picker('Order Type', const ['LIMIT', 'MARKET'], _orderType,
+                (v) => setState(() => _orderType = v!))),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Quantity', style: TextStyle(fontSize: 11, color: Color(0xFF9C9DA6))),
+                  const SizedBox(height: 4),
+                  Row(children: [
+                    _qtyBtn(Icons.remove_rounded, () => setState(() { if (_qty > 1) _qty--; })),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Text('$_qty', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                    ),
+                    _qtyBtn(Icons.add_rounded, () => setState(() => _qty++)),
+                  ]),
+                ],
+              ),
+            ),
+          ]),
+          if (_orderType == 'LIMIT') ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _priceCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Limit price (₹1 = safe, never fills)',
+                labelStyle: const TextStyle(fontSize: 12),
+                isDense: true,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              style: const TextStyle(fontSize: 13),
+            ),
+          ],
+          const SizedBox(height: 16),
+
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _placing ? null : _place,
+              icon: _placing
+                  ? const SizedBox(width: 15, height: 15,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.send_rounded, size: 16),
+              label: Text(_placing ? 'Placing…' : 'Place Live Order',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0E7C6B),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(vertical: 13),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _picker(String label, List<String> options, String value, ValueChanged<String?> onChanged) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontSize: 11, color: Color(0xFF9C9DA6))),
+        const SizedBox(height: 4),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFE5E3DB)),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              value: value,
+              isExpanded: true,
+              items: options
+                  .map((o) => DropdownMenuItem(value: o, child: Text(o, style: const TextStyle(fontSize: 13))))
+                  .toList(),
+              onChanged: onChanged,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _qtyBtn(IconData icon, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: const Color(0xFFE5E3DB)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Icon(icon, size: 16, color: const Color(0xFF3548C7)),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TEMP — _AutoTriggerSection: seed a watching at-market strategy for a uid.
+// The Firebase engine picks it up on its next market-hours minute tick and
+// places the entry order automatically — end-to-end auto-execution test.
+// Remove this section before public release.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _AutoTriggerSection extends StatefulWidget {
+  const _AutoTriggerSection({
+    required this.onSeed,
+    required this.onDeleteAll,
+  });
+
+  final Future<void> Function(String uid, String symbol) onSeed;
+  final Future<void> Function(String uid) onDeleteAll;
+
+  @override
+  State<_AutoTriggerSection> createState() => _AutoTriggerSectionState();
+}
+
+class _AutoTriggerSectionState extends State<_AutoTriggerSection> {
+  final _uidCtrl = TextEditingController();
+
+  static const _stocks = <String>[
+    'SBIN', 'RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'WIPRO', 'AXISBANK',
+  ];
+
+  String _symbol = 'SBIN';
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _uidCtrl.text = FirebaseAuth.instance.currentUser?.uid ?? '';
+  }
+
+  @override
+  void dispose() {
+    _uidCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _seed() async {
+    final uid = _uidCtrl.text.trim();
+    if (uid.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text('Enter the UID whose broker account should trade this strategy.'),
+        backgroundColor: const Color(0xFFD1483F),
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.all(16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ));
+      return;
+    }
+    setState(() => _busy = true);
+    await widget.onSeed(uid, _symbol);
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _deleteAll() async {
+    final uid = _uidCtrl.text.trim();
+    if (uid.isEmpty) return;
+    setState(() => _busy = true);
+    await widget.onDeleteAll(uid);
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE5E3DB)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Icon(Icons.auto_mode_rounded, color: Color(0xFF3548C7), size: 18),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text('TEMP · Auto-Trigger Strategy',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: Color(0xFF14161D))),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE8EAFB),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text('ENGINE TEST',
+                  style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Color(0xFF3548C7))),
+            ),
+          ]),
+          const SizedBox(height: 4),
+          const Text(
+            'Seeds a "watching" at-market strategy (1 share, MIS, SL −1% / target +2%). '
+            'The engine places the entry order automatically on its next market-hours '
+            'minute tick — full auto-execution path.',
+            style: TextStyle(fontSize: 11, color: Color(0xFF9C9DA6), height: 1.5),
+          ),
+          const SizedBox(height: 14),
+
+          TextField(
+            controller: _uidCtrl,
+            decoration: InputDecoration(
+              labelText: 'User UID (broker-connected account)',
+              labelStyle: const TextStyle(fontSize: 12),
+              isDense: true,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            style: const TextStyle(fontSize: 13),
+          ),
+          const SizedBox(height: 12),
+
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Stock', style: TextStyle(fontSize: 11, color: Color(0xFF9C9DA6))),
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFE5E3DB)),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: _symbol,
+                    isExpanded: true,
+                    items: _stocks
+                        .map((o) => DropdownMenuItem(value: o, child: Text(o, style: const TextStyle(fontSize: 13))))
+                        .toList(),
+                    onChanged: (v) => setState(() => _symbol = v!),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          Row(children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                onPressed: _busy ? null : _seed,
+                icon: _busy
+                    ? const SizedBox(width: 15, height: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.rocket_launch_rounded, size: 16),
+                label: const Text('Seed & Auto-Trade',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF3548C7),
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _deleteAll,
+              icon: const Icon(Icons.delete_sweep_rounded, size: 16, color: Color(0xFFD1483F)),
+              label: const Text('Clear',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFFD1483F))),
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: Color(0xFFD1483F)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+              ),
+            ),
+          ]),
+        ],
+      ),
     );
   }
 }

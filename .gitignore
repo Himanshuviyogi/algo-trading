@@ -36,3 +36,5 @@ firebase/functions/.runtimeconfig.json
 
 # Price server — has its own repo: github.com/Himanshuviyogi/algo-price-server
 price-server/
+# Firebase Functions dotenv (uploaded at deploy, contains service secret)
+firebase/functions/.env*

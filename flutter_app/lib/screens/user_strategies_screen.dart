@@ -243,6 +243,8 @@ class _UserStrategiesScreenState extends State<UserStrategiesScreen>
           onTap: () => context.push('/algo-config'),
           tooltip: 'Algo Settings',
         ),
+        const SizedBox(width: 6),
+        _StratNotificationBell(onTap: () => context.push('/notifications')),
         const SizedBox(width: 10),
       ],
       bottom: PreferredSize(
@@ -389,6 +391,108 @@ class _GlossIconBtn extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Notification bell — app bar action with live unread badge
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _StratNotificationBell extends StatelessWidget {
+  const _StratNotificationBell({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final authState = context.read<AuthBloc>().state;
+    final uid = authState is AuthAuthenticated ? authState.uid : null;
+
+    if (uid == null) {
+      return GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 38, height: 38,
+          decoration: BoxDecoration(
+            color: _S.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: _S.divider, width: 1),
+          ),
+          child: const Icon(Icons.notifications_outlined, color: _S.violet, size: 18),
+        ),
+      );
+    }
+
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('notifications')
+          .where('user_id', isEqualTo: uid)
+          .where('is_read', isEqualTo: false)
+          .snapshots(),
+      builder: (context, snap) {
+        final unread = snap.data?.docs.length ?? 0;
+        return GestureDetector(
+          onTap: onTap,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                width: 38, height: 38,
+                decoration: BoxDecoration(
+                  color: unread > 0
+                      ? _S.violet.withValues(alpha: 0.08)
+                      : _S.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: unread > 0
+                        ? _S.violet.withValues(alpha: 0.35)
+                        : _S.divider,
+                    width: 1,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _S.violet.withValues(alpha: 0.07),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Icon(
+                  unread > 0
+                      ? Icons.notifications_rounded
+                      : Icons.notifications_outlined,
+                  color: _S.violet,
+                  size: 18,
+                ),
+              ),
+              if (unread > 0)
+                Positioned(
+                  top: -4,
+                  right: -4,
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFEF4444),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: Text(
+                        unread > 9 ? '9+' : '$unread',
+                        style: const TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w900,
+                          color: Colors.white,
+                          height: 1.2,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Performance summary header — Aurora gradient surface, glossy stat chips
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -398,7 +502,7 @@ class _PerformanceHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    int live = 0, watching = 0, closed = 0, drafts = 0, profitable = 0;
+    int live = 0, watching = 0, closed = 0, drafts = 0, profitable = 0, rejected = 0;
 
     for (final doc in docs) {
       final d = doc.data() as Map<String, dynamic>;
@@ -407,6 +511,8 @@ class _PerformanceHeader extends StatelessWidget {
         drafts++;
       } else if (status == 'watching') {
         watching++;
+      } else if (status == 'order_rejected') {
+        rejected++;
       } else if (status == 'in_position' || status == 'live') {
         live++;
       } else if (status == 'closed' ||
@@ -451,9 +557,9 @@ class _PerformanceHeader extends StatelessWidget {
             _HeaderDivider(),
             _HeaderStatChip(
               label: 'Watching',
-              value: '$watching',
+              value: '${watching + rejected}',
               icon: Icons.radar_rounded,
-              color: _S.warning,
+              color: rejected > 0 ? _S.loss : _S.warning,
             ),
             _HeaderDivider(),
             _HeaderStatChip(
@@ -888,7 +994,7 @@ List<QueryDocumentSnapshot> _applyFilter(
       case _StatusFilter.live:
         return status == 'live' || status == 'in_position';
       case _StatusFilter.watching:
-        return status == 'watching';
+        return status == 'watching' || status == 'order_rejected';
       case _StatusFilter.drafts:
         return status == 'active';
       case _StatusFilter.closed:
@@ -943,6 +1049,7 @@ class _StrategyCard extends StatelessWidget {
     this.productType = 'CNC',
     this.validity = 'DAY',
     this.validTill,
+    this.deployedAt,
   });
 
   final String docId;
@@ -979,6 +1086,7 @@ class _StrategyCard extends StatelessWidget {
   final String productType;
   final String validity;
   final DateTime? validTill;
+  final DateTime? deployedAt;
 
   factory _StrategyCard.fromFirestore(
       Map<String, dynamic> d, String docId,
@@ -1027,54 +1135,63 @@ class _StrategyCard extends StatelessWidget {
         if (v is String) return DateTime.tryParse(v);
         return null;
       }(),
+      deployedAt: () {
+        final v = d['deployed_at'];
+        if (v is Timestamp) return v.toDate();
+        if (v is String) return DateTime.tryParse(v);
+        return null;
+      }(),
     );
   }
 
   // ── Derived state helpers ────────────────────────────────────────────────
 
   bool get _isDraft => status == 'active';
-  bool get _isClosed =>
-      status == 'closed' ||
+  bool get _isClosed => status == 'closed' ||
           status == 'target_hit' ||
           status == 'sl_hit' ||
           status == 'hit_target' ||
           status == 'stoploss_hit';
-  bool get _isWatching   => status == 'watching';
-  bool get _isInPosition => status == 'in_position';
+  bool get _isWatching       => status == 'watching';
+  bool get _isInPosition     => status == 'in_position';
+  bool get _isOrderRejected  => status == 'order_rejected';
 
   Color get _statusColor {
     if (dropEnabled && !isPublished && status == 'watching') return _S.warning;
     switch (status) {
-      case 'active':      return _S.t3;
-      case 'watching':    return _S.warning;
-      case 'in_position': return _S.info;
-      case 'target_hit':  return _S.profit;
-      case 'sl_hit':      return _S.loss;
-      case 'closed':      return _S.t3;
-      default:            return _S.violet;
+      case 'active':          return _S.t3;
+      case 'watching':        return _S.warning;
+      case 'in_position':     return _S.info;
+      case 'target_hit':      return _S.profit;
+      case 'sl_hit':          return _S.loss;
+      case 'closed':          return _S.t3;
+      case 'order_rejected':  return _S.loss;
+      default:                return _S.violet;
     }
   }
 
   Gradient get _statusGradient {
     if (dropEnabled && !isPublished && status == 'watching') return _S.gradWarning;
     switch (status) {
-      case 'in_position': return _S.gradInfo;
-      case 'target_hit':  return _S.gradProfit;
-      case 'sl_hit':      return _S.gradLoss;
-      case 'watching':    return _S.gradWarning;
-      default:            return _S.gradBrand;
+      case 'in_position':     return _S.gradInfo;
+      case 'target_hit':      return _S.gradProfit;
+      case 'sl_hit':          return _S.gradLoss;
+      case 'watching':        return _S.gradWarning;
+      case 'order_rejected':  return _S.gradLoss;
+      default:                return _S.gradBrand;
     }
   }
 
   String get _statusLabel {
     switch (status) {
-      case 'active':      return 'Draft';
-      case 'watching':    return 'Watching';
-      case 'in_position': return 'In Position';
-      case 'target_hit':  return 'Target Hit ✓';
-      case 'sl_hit':      return 'SL Hit';
-      case 'closed':      return 'Closed';
-      default:            return 'Live';
+      case 'active':          return 'Draft';
+      case 'watching':        return 'Watching';
+      case 'in_position':     return 'In Position';
+      case 'target_hit':      return 'Target Hit ✓';
+      case 'sl_hit':          return 'SL Hit';
+      case 'closed':          return 'Closed';
+      case 'order_rejected':  return '⚠ Order Rejected';
+      default:                return 'Live';
     }
   }
 
@@ -1171,6 +1288,45 @@ class _StrategyCard extends StatelessWidget {
         initialRange: rawData['backtest_range'] as String? ?? '3 Months');
   }
 
+  /// One-tap recovery for order_rejected strategies: clear the failure
+  /// stamps and hand the strategy back to the engine as watching.
+  Future<void> _redeploy(BuildContext context) async {
+    if (uid == null || docId.isEmpty) return;
+    try {
+      await FirebaseFirestore.instance
+          .collection('users').doc(uid)
+          .collection('strategies').doc(docId)
+          .update({
+        'status':                 'watching',
+        'auto_execute':           true,
+        'deployed_at':            FieldValue.serverTimestamp(),
+        'last_rejection_reason':  FieldValue.delete(),
+        'last_rejected_order_id': FieldValue.delete(),
+        'last_rejected_at':       FieldValue.delete(),
+        'meta.updated_at':        FieldValue.serverTimestamp(),
+      });
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: const Text('Strategy redeployed — engine is watching.'),
+          backgroundColor: _S.profit,
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.all(16),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ));
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Redeploy failed: $e'),
+          backgroundColor: _S.loss,
+          behavior: SnackBarBehavior.floating,
+          margin: const EdgeInsets.all(16),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ));
+      }
+    }
+  }
+
   Future<void> _deploy(BuildContext context) async {
     if (uid == null || docId.isEmpty) return;
 
@@ -1189,15 +1345,44 @@ class _StrategyCard extends StatelessWidget {
       return;
     }
 
+    // ── Duration picker bottom sheet ─────────────────────────────────────────
+    final chosen = await showModalBottomSheet<_DeployDuration>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const _DeployDurationSheet(),
+    );
+    if (chosen == null || !context.mounted) return;
+
+    // Resolve valid_till from chosen duration
+    Timestamp? validTillTs;
+    if (chosen.duration != 'forever') {
+      DateTime exp;
+      switch (chosen.duration) {
+        case 'today':
+          final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+          final eod = DateTime(nowIst.year, nowIst.month, nowIst.day, 23, 59, 0);
+          exp = eod.subtract(const Duration(hours: 5, minutes: 30));
+        case '1w':
+          exp = DateTime.now().toUtc().add(const Duration(days: 7));
+        case '30d':
+          exp = DateTime.now().toUtc().add(const Duration(days: 30));
+        default:
+          exp = chosen.customDate?.toUtc() ?? DateTime.now().toUtc().add(const Duration(days: 7));
+      }
+      validTillTs = Timestamp.fromDate(exp);
+    }
+
     try {
       await FirebaseFirestore.instance
           .collection('users').doc(uid)
           .collection('strategies').doc(docId)
           .update({
-        'status':          'watching',
-        'auto_execute':    true,
-        'deployed_at':     FieldValue.serverTimestamp(),
-        'meta.updated_at': FieldValue.serverTimestamp(),
+        'status':            'watching',
+        'auto_execute':      true,
+        'deployed_at':       FieldValue.serverTimestamp(),
+        'deploy_duration':   chosen.duration,
+        if (validTillTs != null) 'valid_till': validTillTs,
+        'meta.updated_at':   FieldValue.serverTimestamp(),
       });
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -1571,6 +1756,16 @@ class _StrategyCard extends StatelessWidget {
                       ),
                   ]),
 
+                  // ── Inline rejection feedback ─────────────────────────
+                  // Failure visibility right on the card: reason + tap to fix.
+                  if (_isOrderRejected) ...[
+                    const SizedBox(height: 10),
+                    _RejectionRow(
+                      reason:
+                          rawData['last_rejection_reason'] as String? ?? '',
+                    ),
+                  ],
+
                   // ── Payoff thumbnail (options only) ───────────────────
                   if (category == 'options') ...[
                     const SizedBox(height: 16),
@@ -1603,6 +1798,7 @@ class _StrategyCard extends StatelessWidget {
                       isDraft:      _isDraft,
                       isWatching:   _isWatching,
                       isInPosition: _isInPosition,
+                      isRejected:   _isOrderRejected,
                       onBacktest:   () => _backtest(context),
                       onEdit:       () => context.push('/create-strategy', extra: {
                         'editDocId': docId,
@@ -1610,6 +1806,7 @@ class _StrategyCard extends StatelessWidget {
                         'prefill':   rawData,
                       }),
                       onDeploy:     () => _deploy(context),
+                      onRedeploy:   () => _redeploy(context),
                       onCancel:     () => _cancelOrClose(context),
                     ),
                   ],
@@ -1617,10 +1814,12 @@ class _StrategyCard extends StatelessWidget {
                   // ── Footer: duration · qty · R:R + "View details" ─────
                   const SizedBox(height: 14),
                   _CardFooter(
-                    duration:   duration,
-                    quantity:   quantity,
-                    paperTrade: paperTrade,
-                    rrValue:    _rrValue(),
+                    duration:     duration,
+                    quantity:     quantity,
+                    paperTrade:   paperTrade,
+                    rrValue:      _rrValue(),
+                    watchingLabel: _watchingSinceLabel(),
+                    expiryLabel:  _expiryLabel(),
                   ),
                 ],
               ),
@@ -1637,6 +1836,29 @@ class _StrategyCard extends StatelessWidget {
     final downside = (entry - sl).abs();
     if (downside == 0) return null;
     return upside / downside;
+  }
+
+  /// Returns e.g. "Watching 3d" / "Watching 2h" for display on the card footer.
+  /// Returns null for non-watching or no deployedAt.
+  String? _watchingSinceLabel() {
+    if (!_isWatching) return null;
+    final d = deployedAt;
+    if (d == null) return null;
+    final diff = DateTime.now().difference(d);
+    if (diff.inMinutes < 60) return 'Watching ${diff.inMinutes}m';
+    if (diff.inHours < 24) return 'Watching ${diff.inHours}h';
+    return 'Watching ${diff.inDays}d';
+  }
+
+  /// Returns e.g. "Expires 25 Dec" if valid_till is set, else null.
+  String? _expiryLabel() {
+    if (validTill == null) return null;
+    if (!_isWatching) return null;
+    final diff = validTill!.difference(DateTime.now());
+    if (diff.isNegative) return 'Expired';
+    if (diff.inHours < 24) return 'Expires today';
+    if (diff.inDays == 1) return 'Expires tomorrow';
+    return 'Expires in ${diff.inDays}d';
   }
 }
 
@@ -2292,23 +2514,97 @@ class _TagsRow extends StatelessWidget {
 // Action buttons — slim pill strip at card bottom
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ── Rejection feedback row ────────────────────────────────────────────────────
+// Shown directly on a strategy card whose entry order was rejected — the
+// failure reason plus a nudge toward the detail screen's Fix & Redeploy flow.
+
+class _RejectionRow extends StatelessWidget {
+  const _RejectionRow({required this.reason});
+  final String reason;
+
+  @override
+  Widget build(BuildContext context) {
+    final short = reason.trim();
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: _S.lossBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _S.loss.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.error_outline_rounded,
+              size: 15, color: _S.loss),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              short.isEmpty
+                  ? 'Entry order rejected — strategy paused. Open for details.'
+                  : 'Rejected: $short',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: _S.loss,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _ActionButtonsRow extends StatelessWidget {
   const _ActionButtonsRow({
     required this.isDraft,
     required this.isWatching,
     required this.isInPosition,
+    required this.isRejected,
     required this.onBacktest,
     required this.onEdit,
     required this.onDeploy,
+    required this.onRedeploy,
     required this.onCancel,
   });
   final bool isDraft;
   final bool isWatching;
   final bool isInPosition;
-  final VoidCallback onBacktest, onEdit, onDeploy, onCancel;
+  final bool isRejected;
+  final VoidCallback onBacktest, onEdit, onDeploy, onRedeploy, onCancel;
 
   @override
   Widget build(BuildContext context) {
+    // Rejected — recovery actions instead of normal lifecycle buttons
+    if (isRejected) {
+      return Row(children: [
+        Expanded(
+            child: _PillBtn(
+                icon: Icons.refresh_rounded,
+                label: 'Redeploy',
+                color: _S.loss,
+                onTap: onRedeploy)),
+        const SizedBox(width: 10),
+        Expanded(
+            child: _PillBtn(
+                icon: Icons.edit_rounded,
+                label: 'Edit',
+                color: _S.t2,
+                onTap: onEdit)),
+        const SizedBox(width: 10),
+        Expanded(
+            child: _PillBtn(
+                icon: Icons.analytics_rounded,
+                label: 'Backtest',
+                color: _S.info,
+                onTap: onBacktest)),
+      ]);
+    }
+
     if (isDraft) {
       return Column(children: [
         // Deploy CTA — full-width gradient
@@ -2467,27 +2763,81 @@ class _CardFooter extends StatelessWidget {
     required this.quantity,
     required this.paperTrade,
     this.rrValue,
+    this.watchingLabel,
+    this.expiryLabel,
   });
   final String duration;
   final int quantity;
   final bool paperTrade;
   final double? rrValue;
+  final String? watchingLabel;   // e.g. "Watching 3d"
+  final String? expiryLabel;     // e.g. "Expires in 4d"
 
   @override
   Widget build(BuildContext context) {
     final rrIsGood = rrValue != null && rrValue! >= 2.0;
     final rrColor  = rrIsGood ? _S.profit : _S.warning;
 
-    return Row(children: [
-      if (duration.isNotEmpty) ...[
-        const Icon(Icons.schedule_rounded, size: 12, color: _S.t3),
-        const SizedBox(width: 4),
-        Text(duration,
-            style: const TextStyle(
-                fontSize: 11, color: _S.t3, fontWeight: FontWeight.w500)),
-      ],
-      if (quantity > 1) ...[
-        const SizedBox(width: 10),
+    // Show "Watching Xd" label in place of / alongside duration when watching
+    final showDuration = watchingLabel != null
+        ? watchingLabel!
+        : duration.isNotEmpty ? duration : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // ── Expiry banner (amber, only when valid_till is set) ──────────────
+        if (expiryLabel != null) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: _S.warning.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: _S.warning.withValues(alpha: 0.25)),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(
+                expiryLabel == 'Expired'
+                    ? Icons.timer_off_rounded
+                    : Icons.hourglass_bottom_rounded,
+                size: 11,
+                color: expiryLabel == 'Expired' ? _S.loss : _S.warning,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                expiryLabel!,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: expiryLabel == 'Expired' ? _S.loss : _S.warning,
+                ),
+              ),
+            ]),
+          ),
+        ],
+        // ── Main footer row ────────────────────────────────────────────────
+        Row(children: [
+          if (showDuration != null) ...[
+            Icon(
+              watchingLabel != null
+                  ? Icons.radar_rounded
+                  : Icons.schedule_rounded,
+              size: 12,
+              color: watchingLabel != null ? _S.warning : _S.t3,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              showDuration,
+              style: TextStyle(
+                fontSize: 11,
+                color: watchingLabel != null ? _S.warning : _S.t3,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+          if (quantity > 1) ...[
+            const SizedBox(width: 10),
         Container(
             width: 3,
             height: 3,
@@ -2549,7 +2899,9 @@ class _CardFooter extends StatelessWidget {
           Icon(Icons.chevron_right_rounded, size: 13, color: Colors.white),
         ]),
       ),
-    ]);
+        ]),   // end main footer Row
+      ],      // end Column children
+    );        // end Column
   }
 }
 
@@ -3949,3 +4301,183 @@ List<_PrebuiltStrategy> _getPrebuiltStrategies() => [
     },
   ),
 ];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Deploy Duration — model + bottom sheet
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _DeployDuration {
+  const _DeployDuration({required this.duration, this.customDate});
+  final String duration;      // 'today' | '1w' | '30d' | 'forever' | 'custom'
+  final DateTime? customDate; // used only when duration == 'custom'
+}
+
+class _DeployDurationSheet extends StatefulWidget {
+  const _DeployDurationSheet();
+  @override
+  State<_DeployDurationSheet> createState() => _DeployDurationSheetState();
+}
+
+class _DeployDurationSheetState extends State<_DeployDurationSheet> {
+  String    _selected   = 'forever';
+  DateTime? _customDate;
+
+  String _subtitle(String dur) {
+    if (dur == 'today')   return 'Expires at 11:59 PM IST today';
+    if (dur == '1w')      return 'Engine watches for 7 days';
+    if (dur == '30d')     return 'Engine watches for 30 days';
+    if (dur == 'custom' && _customDate != null)
+      return 'Expires ${_customDate!.day}/${_customDate!.month}/${_customDate!.year}';
+    return 'Watches until you cancel manually';
+  }
+
+  IconData _icon(String dur) {
+    if (dur == 'today')   return Icons.wb_sunny_rounded;
+    if (dur == '1w')      return Icons.date_range_rounded;
+    if (dur == '30d')     return Icons.calendar_month_rounded;
+    if (dur == 'custom')  return Icons.edit_calendar_rounded;
+    return Icons.all_inclusive_rounded;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: _S.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Handle
+          Center(
+            child: Container(
+              width: 36, height: 4,
+              margin: const EdgeInsets.only(bottom: 20),
+              decoration: BoxDecoration(
+                color: _S.t3.withValues(alpha: 0.3),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const Text(
+            '⏱  How long should it watch?',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: _S.t1),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Engine auto-cancels the strategy if entry is not triggered before the expiry.',
+            style: TextStyle(fontSize: 12, color: _S.t3),
+          ),
+          const SizedBox(height: 20),
+          // Duration options
+          ...['today', '1w', '30d', 'forever'].map((opt) {
+            final labels = {'today': 'Today Only', '1w': '1 Week', '30d': '30 Days', 'forever': 'No Expiry'};
+            final sel = _selected == opt;
+            return GestureDetector(
+              onTap: () => setState(() => _selected = opt),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                decoration: BoxDecoration(
+                  color: sel ? _S.violet.withValues(alpha: 0.08) : _S.surface2,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: sel ? _S.violet : _S.divider,
+                    width: sel ? 1.5 : 1,
+                  ),
+                ),
+                child: Row(children: [
+                  Container(
+                    width: 36, height: 36,
+                    decoration: BoxDecoration(
+                      color: sel ? _S.violet.withValues(alpha: 0.12) : _S.t3.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(_icon(opt), size: 18, color: sel ? _S.violet : _S.t3),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(labels[opt]!, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: sel ? _S.violet : _S.t1)),
+                    Text(_subtitle(opt), style: const TextStyle(fontSize: 11, color: _S.t3)),
+                  ])),
+                  if (sel)
+                    const Icon(Icons.check_circle_rounded, color: _S.violet, size: 20),
+                ]),
+              ),
+            );
+          }),
+          // Custom date picker
+          GestureDetector(
+            onTap: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: _customDate ?? DateTime.now().add(const Duration(days: 7)),
+                firstDate: DateTime.now().add(const Duration(days: 1)),
+                lastDate: DateTime.now().add(const Duration(days: 365)),
+                builder: (ctx, child) => Theme(
+                  data: Theme.of(ctx).copyWith(
+                    colorScheme: const ColorScheme.light(primary: _S.violet),
+                  ),
+                  child: child!,
+                ),
+              );
+              if (picked != null) setState(() { _selected = 'custom'; _customDate = picked; });
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              margin: const EdgeInsets.only(bottom: 20),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              decoration: BoxDecoration(
+                color: _selected == 'custom' ? _S.violet.withValues(alpha: 0.08) : _S.surface2,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: _selected == 'custom' ? _S.violet : _S.divider,
+                  width: _selected == 'custom' ? 1.5 : 1,
+                ),
+              ),
+              child: Row(children: [
+                Container(
+                  width: 36, height: 36,
+                  decoration: BoxDecoration(
+                    color: _selected == 'custom' ? _S.violet.withValues(alpha: 0.12) : _S.t3.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(Icons.edit_calendar_rounded, size: 18, color: _selected == 'custom' ? _S.violet : _S.t3),
+                ),
+                const SizedBox(width: 14),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Custom Date', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _selected == 'custom' ? _S.violet : _S.t1)),
+                  Text(_subtitle('custom'), style: const TextStyle(fontSize: 11, color: _S.t3)),
+                ])),
+                if (_selected == 'custom')
+                  const Icon(Icons.check_circle_rounded, color: _S.violet, size: 20),
+              ]),
+            ),
+          ),
+          // Confirm button
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _S.violet,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                elevation: 0,
+              ),
+              onPressed: () => Navigator.pop(
+                context,
+                _DeployDuration(duration: _selected, customDate: _customDate),
+              ),
+              child: const Text('Deploy Strategy', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

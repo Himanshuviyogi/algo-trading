@@ -154,11 +154,12 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
       _status == 'sl_hit' ||
       _status == 'hit_target' ||    // legacy
       _status == 'stoploss_hit';    // legacy
-  bool get _isWatching   => _status == 'watching';
-  bool get _isInPosition => _status == 'in_position';
-  bool get _isDraft      => _status == 'active';   // saved but not deployed
-  bool get _isDropArmed  => _isWatching || (_dropEnabled && !_isPublished);
-  bool get _isBuy        => _action.toUpperCase() == 'BUY';
+  bool get _isWatching       => _status == 'watching';
+  bool get _isInPosition     => _status == 'in_position';
+  bool get _isDraft          => _status == 'active';
+  bool get _isOrderRejected  => _status == 'order_rejected';
+  bool get _isDropArmed      => _isWatching || (_dropEnabled && !_isPublished);
+  bool get _isBuy            => _action.toUpperCase() == 'BUY';
 
   @override
   void initState() {
@@ -586,6 +587,57 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
                   const SizedBox(height: 14),
                 ],
 
+                // ── Order Rejected banner ────────────────────────────────
+                if (_isOrderRejected) ...[
+                  _OrderRejectedBanner(
+                    reason: widget.data['last_rejection_reason'] as String? ?? '',
+                    onRedeploy: () async {
+                      setState(() => _deploying = true);
+                      try {
+                        await FirebaseFirestore.instance
+                            .collection('users')
+                            .doc(widget.uid)
+                            .collection('strategies')
+                            .doc(widget.docId)
+                            .update({
+                          'status': 'watching',
+                          'auto_execute': true,
+                          'last_rejection_reason': FieldValue.delete(),
+                          'last_rejected_order_id': FieldValue.delete(),
+                          'last_rejected_at': FieldValue.delete(),
+                          'meta.updated_at': FieldValue.serverTimestamp(),
+                          'deployed_at': FieldValue.serverTimestamp(),
+                        });
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Row(children: [
+                                Icon(Icons.refresh_rounded, color: Colors.white, size: 18),
+                                SizedBox(width: 10),
+                                Text('Strategy redeployed — engine is watching.'),
+                              ]),
+                              backgroundColor: Color(0xFF087F59),
+                              behavior: SnackBarBehavior.floating,
+                              margin: EdgeInsets.all(16),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.all(Radius.circular(12))),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Redeploy failed: $e')),
+                          );
+                        }
+                      } finally {
+                        if (mounted) setState(() => _deploying = false);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                ],
+
                 // ── Drop Armed / Watching banner ─────────────────────────
                 if (_isDropArmed) ...[
                   _DropArmedBanner(
@@ -685,6 +737,30 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
               'editUid': widget.uid,
               'prefill': widget.data,
             }),
+          )
+              : _isOrderRejected
+              ? _RejectedActions(
+            deploying: _deploying,
+            onRedeploy: () async {
+              setState(() => _deploying = true);
+              try {
+                await FirebaseFirestore.instance
+                    .collection('users')
+                    .doc(widget.uid)
+                    .collection('strategies')
+                    .doc(widget.docId)
+                    .update({
+                  'status': 'watching',
+                  'auto_execute': true,
+                  'last_rejection_reason': FieldValue.delete(),
+                  'last_rejected_order_id': FieldValue.delete(),
+                  'last_rejected_at': FieldValue.delete(),
+                  'meta.updated_at': FieldValue.serverTimestamp(),
+                  'deployed_at': FieldValue.serverTimestamp(),
+                });
+              } catch (_) {}
+              if (mounted) setState(() => _deploying = false);
+            },
           )
               : _BottomActions(
             ltp: ltp,
@@ -922,6 +998,70 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Order Rejected banner — shown when strategy has status='order_rejected'
+// Tells the user exactly what failed and lets them redeploy in one tap.
+// ─────────────────────────────────────────────────────────────────────────────
+class _OrderRejectedBanner extends StatelessWidget {
+  const _OrderRejectedBanner({required this.reason, required this.onRedeploy});
+  final String reason;
+  final VoidCallback onRedeploy;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFEF2F2),
+      borderRadius: BorderRadius.circular(_ST.r14),
+      border: Border.all(color: const Color(0xFFFCA5A5)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(children: [
+          const Icon(Icons.error_outline_rounded, color: Color(0xFFDC2626), size: 20),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              'Order Rejected — Strategy Paused',
+              style: TextStyle(
+                fontSize: 14, fontWeight: FontWeight.w700,
+                color: Color(0xFFDC2626),
+              ),
+            ),
+          ),
+        ]),
+        if (reason.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            reason,
+            style: const TextStyle(fontSize: 12, color: Color(0xFF7F1D1D), height: 1.4),
+          ),
+        ],
+        const SizedBox(height: 12),
+        const Text(
+          'Fix the issue (e.g. add funds, check broker connection) and redeploy to resume watching.',
+          style: TextStyle(fontSize: 12, color: Color(0xFF991B1B), height: 1.4),
+        ),
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: onRedeploy,
+            icon: const Icon(Icons.refresh_rounded, size: 16),
+            label: const Text('Fix & Redeploy'),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              minimumSize: const Size.fromHeight(44),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10)),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 // Draft banner — shown when strategy has status='active' (saved but not deployed)
 // ─────────────────────────────────────────────────────────────────────────────
 class _DraftBanner extends StatelessWidget {
@@ -949,6 +1089,37 @@ class _DraftBanner extends StatelessWidget {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Rejected actions bar — shown when strategy has status='order_rejected'
+// ─────────────────────────────────────────────────────────────────────────────
+class _RejectedActions extends StatelessWidget {
+  const _RejectedActions({required this.deploying, required this.onRedeploy});
+  final bool deploying;
+  final VoidCallback onRedeploy;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+    decoration: const BoxDecoration(
+      color: Colors.white,
+      border: Border(top: BorderSide(color: Color(0xFFFCA5A5), width: 1.5)),
+    ),
+    child: FilledButton.icon(
+      onPressed: deploying ? null : onRedeploy,
+      icon: deploying
+          ? const SizedBox(
+              width: 16, height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+          : const Icon(Icons.refresh_rounded, size: 18),
+      label: Text(deploying ? 'Redeploying…' : 'Fix & Redeploy'),
+      style: FilledButton.styleFrom(
+        backgroundColor: const Color(0xFFDC2626),
+        minimumSize: const Size.fromHeight(50),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+    ),
+  );
+}
+
 // Deploy actions bar — replaces Close for draft strategies
 // ─────────────────────────────────────────────────────────────────────────────
 class _DeployActions extends StatelessWidget {

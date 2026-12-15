@@ -5,25 +5,30 @@ import 'package:equatable/equatable.dart';
 
 /// Supported brokers. Add a new value here when expanding to more brokers.
 enum BrokerType {
-  angelOne;
+  angelOne,
+  upstox;
 
   /// Human-readable display name.
   String get displayName => switch (this) {
         BrokerType.angelOne => 'Angel One',
+        BrokerType.upstox => 'Upstox',
       };
 
   /// Firestore document ID for this broker.
   String get id => switch (this) {
         BrokerType.angelOne => 'angel_one',
+        BrokerType.upstox => 'upstox',
       };
 
   /// Icon asset path for this broker.
   String get iconAsset => switch (this) {
         BrokerType.angelOne => 'assets/images/angel_one_logo.png',
+        BrokerType.upstox => 'assets/images/upstox_logo.png',
       };
 
   static BrokerType? fromId(String id) => switch (id) {
         'angel_one' => BrokerType.angelOne,
+        'upstox' => BrokerType.upstox,
         _ => null,
       };
 }
@@ -132,24 +137,36 @@ class BrokerConnection extends Equatable {
 
 /// Input DTO used when saving a new or updated broker connection.
 ///
-/// Only three fields are needed from the user:
-///   - clientId   : their Angel One login ID (e.g. "A123456")
-///   - pin        : their 4-digit MPIN
-///   - totpSecret : base-32 TOTP secret from Angel One Security settings
+/// Angel One fields:
+///   - clientId   : Angel One client code (e.g. "A123456")
+///   - pin        : 4-digit MPIN
+///   - totpSecret : base-32 TOTP secret from Angel One security settings
+///   - apiKey     : the user's own SmartAPI app key (required for real orders)
 ///
-/// The platform's own API key (X-PrivateKey) is kept server-side in env vars
-/// and is never required from users. This matches how platforms like AlgoTest
-/// and Sensibull handle AngelOne broker connections.
+/// Upstox fields:
+///   - apiKey     : the user's Upstox app API key (required)
+///   - pin        : the user's 6-digit Upstox PIN
+///   - totpSecret : base-32 TOTP secret from Upstox security settings
+///   - clientId   : not needed — the price server derives user_id after verify
 class BrokerConnectionInput {
   const BrokerConnectionInput({
     required this.broker,
     required this.clientId,
     required this.totpSecret,
     required this.pin,
+    this.apiKey,
   });
 
   final BrokerType broker;
   final String clientId;
+
+  /// Optional Angel One SmartAPI app key belonging to THIS user's account.
+  /// Required for real order execution in the user's own broker account:
+  /// Angel One authorizes order placement only for the client that owns the
+  /// API key, so per-user keys are the multi-account execution path. When
+  /// empty, the platform key is used (works only for the platform owner's
+  /// account — suitable for demos/paper flows).
+  final String? apiKey;
 
   /// TOTP secret key (base-32 encoded) used by the price server to generate
   /// time-based OTPs for Angel One programmatic login.
@@ -161,6 +178,8 @@ class BrokerConnectionInput {
   Map<String, dynamic> toFirestore() => {
         'broker_id':    broker.id,
         'client_id':    clientId,
+        if (apiKey != null && apiKey!.trim().isNotEmpty)
+          'api_key':    apiKey!.trim(),
         'totp_secret':  totpSecret,
         'pin':          pin,
         'is_connected': false, // set to true by price server after verification

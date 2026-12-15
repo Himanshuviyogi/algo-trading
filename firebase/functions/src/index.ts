@@ -33,7 +33,8 @@ type StrategyStatus =
   | "target_hit"
   | "sl_hit"
   | "closed"
-  | "live";
+  | "live"
+  | "order_rejected";  // entry order was rejected — engine skips this until user redeploys
 
 interface UserStrategy {
   status: StrategyStatus;
@@ -642,6 +643,7 @@ async function _persistNotification(params: {
       pnl:         params.pnl        ?? null,
       plan_id:     null,   // null for personal trade alerts (not plan-broadcast)
       signal_id:   null,
+      is_read:     false,  // unread by default; Flutter can flip to true on view
       sent_at:     Timestamp.now(),
       created_at:  Timestamp.now(),
     });
@@ -844,11 +846,11 @@ export const onOrderStatusChanged = onDocumentWritten(
 
     if (!userId) return;
 
-    const token = await getUserFcmToken(userId);
-    if (!token) return;
-
-    const isFilled = newStatus === "complete";
-    const isExit   = role === "exit";
+    const isFilled    = newStatus === "complete";
+    const isExit      = role === "exit";
+    const isRejected  = newStatus === "rejected";
+    const strategyId  = (after.strategy_id ?? after.signal_id) as string | undefined;
+    const rejReason   = (after.rejection_reason as string | undefined) ?? "";
 
     const title = isFilled
       ? (isExit
@@ -860,21 +862,105 @@ export const onOrderStatusChanged = onDocumentWritten(
       ? (isExit
           ? `${qty} × ${symbol} sold @ ₹${price.toFixed(2)}`
           : `${qty} × ${symbol} ${action === "BUY" ? "bought" : "sold"} @ ₹${price.toFixed(2)}`)
-      : `Your ${action} order for ${qty} ${symbol} was rejected. ${(after.rejection_reason as string | undefined) ?? ""}`.trim();
+      : `Your ${action} order for ${qty} × ${symbol} was rejected.${rejReason ? " " + rejReason : ""}`;
 
-    await sendToDevice(token, title, body, {
-      type:     isFilled ? (isExit ? "position_closed" : "order_filled") : "order_rejected",
-      order_id: orderId,
+    const notifType = isFilled
+      ? (isExit ? "position_closed" : "order_filled")
+      : "order_rejected";
+
+    // ── 1. Persist to notifications collection ───────────────────────────
+    // Always write to Firestore first — this is what the notification history
+    // screen reads. FCM is best-effort on top of this durable record.
+    await _persistNotification({
+      userId,
+      title,
+      body,
+      type:       notifType,
+      strategyId: strategyId ?? undefined,
       symbol,
-      action,
     });
 
-    // ── Auto-sync positions on entry order fill ──────────────────────────
-    // When an entry order is filled, automatically call the price server
-    // POST /sync-positions/:userId so the positions collection is updated
-    // immediately — users don't have to manually tap "Sync from broker".
-    // This also ensures the max_open_positions risk check in onStrategyEntryCheck
-    // reads the correct count on the next minute tick.
+    // ── 2a. Entry order rejected → pause the strategy ───────────────────
+    if (isRejected && role === "entry" && strategyId) {
+      try {
+        const db = getFirestore();
+        const stratRef = db.collection("users").doc(userId)
+          .collection("strategies").doc(strategyId);
+        const stratSnap = await stratRef.get();
+        // Only pause if still watching (entry_order_id was written but status
+        // not yet flipped — the new flow leaves it watching until confirmed).
+        if (stratSnap.exists &&
+            (stratSnap.data()?.status === "watching" ||
+             stratSnap.data()?.status === "order_rejected")) {
+          await stratRef.update({
+            status:                   "order_rejected",
+            last_rejection_reason:    rejReason,
+            last_rejected_order_id:   orderId,
+            last_rejected_at:         FieldValue.serverTimestamp(),
+            "meta.updated_at":        FieldValue.serverTimestamp(),
+          });
+          console.log(
+            `[onOrderStatusChanged] ⏸ Strategy ${strategyId} paused (order_rejected) for user ${userId}: ${rejReason}`
+          );
+        }
+      } catch (stratErr) {
+        console.warn(
+          `[onOrderStatusChanged] Failed to pause strategy ${strategyId}:`,
+          stratErr instanceof Error ? stratErr.message : stratErr
+        );
+      }
+    }
+
+    // ── 2b. Entry order confirmed → flip strategy to in_position ────────
+    // The engine no longer sets in_position immediately after callPlaceOrder.
+    // We do it here so the strategy only enters position when the broker
+    // actually accepted and executed the order — not on receipt alone.
+    if (isFilled && role === "entry" && strategyId) {
+      try {
+        const db = getFirestore();
+        const stratRef = db.collection("users").doc(userId)
+          .collection("strategies").doc(strategyId);
+        const stratSnap = await stratRef.get();
+        const stratData = stratSnap.data();
+        if (stratSnap.exists && stratData?.status === "watching") {
+          const avgFill = (after.avg_price as number | undefined) ?? price;
+          await stratRef.update({
+            status:                "in_position",
+            entered_at:            FieldValue.serverTimestamp(),
+            dropped_at:            FieldValue.serverTimestamp(),
+            "meta.updated_at":     FieldValue.serverTimestamp(),
+            // Update entry_ltp with the actual average fill price if available
+            ...(avgFill > 0 && { entry_ltp: avgFill }),
+          });
+          console.log(
+            `[onOrderStatusChanged] ✅ Strategy ${strategyId} confirmed in_position for user ${userId} @ ₹${avgFill}`
+          );
+        }
+      } catch (stratErr) {
+        console.warn(
+          `[onOrderStatusChanged] Failed to confirm in_position for strategy ${strategyId}:`,
+          stratErr instanceof Error ? stratErr.message : stratErr
+        );
+      }
+    }
+
+    // ── 3. Send FCM push — best-effort on top of the durable Firestore write ──
+    const token = await getUserFcmToken(userId);
+    if (token) {
+      await sendToDevice(token, title, body, {
+        type:        notifType,
+        order_id:    orderId,
+        symbol,
+        action,
+        ...(strategyId && { strategy_id: strategyId }),
+      });
+    }
+
+    // ── 4. Auto-sync positions on entry order fill ───────────────────────
+    // When an entry order fills, call the price server /sync-positions so the
+    // positions collection is updated immediately — users don't have to tap
+    // "Sync", and the max_open_positions risk check sees the correct count on
+    // the next minute tick.
     if (isFilled && !isExit) {
       try {
         const serviceSecret = process.env.PRICE_SERVER_SECRET ?? "";
@@ -891,7 +977,6 @@ export const onOrderStatusChanged = onDocumentWritten(
         );
         console.log(`[onOrderStatusChanged] ✅ Auto-synced positions for user ${userId} after entry fill.`);
       } catch (syncErr) {
-        // Non-fatal — positions will still appear on next manual sync.
         console.warn(
           `[onOrderStatusChanged] Position auto-sync failed for ${userId}:`,
           syncErr instanceof Error ? syncErr.message : syncErr
@@ -1345,11 +1430,17 @@ export const onStrategyEntryCheck = onSchedule(
           continue;
         }
 
-        // Write the entry order doc
+        // Write the entry order doc — status starts as 'pending'.
+        // The price-server runs a deferred syncOrderBook ~4s after placement
+        // which will update this doc with the real Angel One status
+        // (complete / open / rejected). onOrderStatusChanged will then fire
+        // and either confirm the entry (setting strategy to in_position) or
+        // reject it (pausing the strategy). Never default to 'complete' here —
+        // that caused fake "Order Filled" notifications for rejected orders.
         await writeOrderDoc(result.firestoreOrderId, {
           strategyId: strategyDocId, userId: w.userId, symbol, exchange,
           action, orderType: rawOrderType, quantity: finalQty, price: entryPrice,
-          angelOrderId: result.angelOrderId, status: result.status ?? "complete",
+          angelOrderId: result.angelOrderId, status: "pending",
           orderRole: "entry",
           productType,
           validity,
@@ -1420,19 +1511,23 @@ export const onStrategyEntryCheck = onSchedule(
           );
         }
 
-        // Update strategy: watching → in_position
-        // entry_qty is stamped here so the position monitor can read the
-        // exact quantity to use for the exit order — critical when the
-        // entry quantity was computed from % of Capital at runtime.
+        // ── Strategy status: stay in 'watching' until order is confirmed ──
+        // We no longer flip to 'in_position' here. The deferred syncOrderBook
+        // in the price server (~4s) will update the order doc with Angel One's
+        // real status. onOrderStatusChanged then fires:
+        //   • order complete  → sets strategy to 'in_position' (see that trigger)
+        //   • order rejected  → sets strategy to 'order_rejected'
+        // This prevents the app showing "In Position" for orders that Angel One
+        // has rejected (e.g. insufficient funds).
+        //
+        // We DO write the metadata fields needed by onOrderStatusChanged so it
+        // can flip the strategy correctly when the order confirms.
         await w.docRef.update({
-          status:                "in_position",
           entry_order_id:        result.firestoreOrderId,
           entry_ltp:             ltp,
           entry_qty:             finalQty,
-          entered_at:            FieldValue.serverTimestamp(),
           drop_enabled:          false,
           is_published:          true,
-          dropped_at:            FieldValue.serverTimestamp(),
           "meta.updated_at":     FieldValue.serverTimestamp(),
           "trade.current_price": ltp,
           ...(trailSlCurrent !== null && { trailing_sl_current: trailSlCurrent }),
@@ -1447,14 +1542,16 @@ export const onStrategyEntryCheck = onSchedule(
           `${action} ${finalQty}×${symbol} @ ₹${entryPrice} → orderId=${result.firestoreOrderId}`
         );
 
-        // Send push notification + persist to notifications collection
+        // Persist "Order Placed" notification — the order has been submitted to
+        // the broker but not yet confirmed. onOrderStatusChanged will fire the
+        // "Order Filled" or "Order Rejected" notification once confirmed.
         const isPaper     = isStrategyPaper;
         const entryTitle  = isPaper
           ? `📄 Paper Trade: ${action} ${symbol}`
           : `🚀 Order Placed: ${action} ${symbol}`;
         const entryBody   = isPaper
           ? `Paper trade entry at ₹${ltp.toFixed(2)} · ${finalQty} × ${(w.strategy.stock?.name ?? symbol)} · no real money moved`
-          : `Entry at ₹${ltp.toFixed(2)} · ${finalQty} × ${(w.strategy.stock?.name ?? symbol)} · monitoring started`;
+          : `Order submitted at ₹${ltp.toFixed(2)} · ${finalQty} × ${(w.strategy.stock?.name ?? symbol)} · awaiting broker confirmation`;
 
         const token = await getUserFcmToken(w.userId);
         if (token) {
@@ -2715,6 +2812,85 @@ export const onAlgoStatsUpdate = onSchedule(
       );
     } catch (err) {
       console.error("[AlgoStats] Failed:", err instanceof Error ? err.message : err);
+    }
+  }
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// onMorningSummary
+//
+// Runs every weekday at 09:15 IST (03:45 UTC).
+// Sends each user a push notification summarising how many strategies are
+// actively watching, so they know the engine is armed for the day.
+//
+// Only notifies users who:
+//   - Have at least 1 strategy in 'watching' status
+//   - Have a valid algo_fcm_token stored
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const onMorningSummary = onSchedule(
+  {
+    schedule:       "45 3 * * 1-5",   // 03:45 UTC = 09:15 IST, Mon–Fri
+    region:         "us-central1",
+    timeoutSeconds: 300,
+  },
+  async (_context) => {
+    const db = getFirestore();
+
+    console.log("[MorningSummary] Running morning strategy summary...");
+
+    try {
+      // Find all strategies in 'watching' status across all users
+      const watchingSnap = await db
+        .collectionGroup("strategies")
+        .where("status", "==", "watching")
+        .get();
+
+      if (watchingSnap.empty) {
+        console.log("[MorningSummary] No watching strategies — nothing to notify.");
+        return;
+      }
+
+      // Group by userId
+      const byUser = new Map<string, { count: number; symbols: string[] }>();
+      for (const doc of watchingSnap.docs) {
+        const uid = _extractUidFromPath(doc.ref.path);
+        if (!uid) continue;
+        const sym = (doc.data().stock?.symbol as string | undefined) ?? "";
+        const existing = byUser.get(uid) ?? { count: 0, symbols: [] };
+        existing.count++;
+        if (sym && !existing.symbols.includes(sym)) existing.symbols.push(sym);
+        byUser.set(uid, existing);
+      }
+
+      let notifiedCount = 0;
+      for (const [userId, info] of byUser.entries()) {
+        const token = await getUserFcmToken(userId);
+        if (!token) continue;
+
+        const symList = info.symbols.slice(0, 3).join(", ");
+        const more    = info.symbols.length > 3 ? ` +${info.symbols.length - 3} more` : "";
+        const title   = `📡 ${info.count} ${info.count === 1 ? "strategy is" : "strategies are"} watching today`;
+        const body    = `${symList}${more} — engine is armed and monitoring.`;
+
+        await sendToDevice(token, title, body, {
+          type: "morning_summary",
+          count: String(info.count),
+        });
+
+        await _persistNotification({
+          userId,
+          title,
+          body,
+          type:  "morning_summary",
+        });
+
+        notifiedCount++;
+      }
+
+      console.log(`[MorningSummary] Sent morning summary to ${notifiedCount} users.`);
+    } catch (err) {
+      console.error("[MorningSummary] Failed:", err instanceof Error ? err.message : err);
     }
   }
 );

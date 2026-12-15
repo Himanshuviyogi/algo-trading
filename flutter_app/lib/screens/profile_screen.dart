@@ -594,11 +594,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _buildBrokerCard() {
     return BlocBuilder<BrokerCubit, BrokerState>(
       builder: (context, brokerState) {
-        BrokerConnection? angelOne;
+        // Find the first connected broker (Angel One preferred, then others).
+        BrokerConnection? connected;
         if (brokerState is BrokerLoaded) {
-          angelOne = brokerState.connectionFor(BrokerType.angelOne);
+          connected = brokerState.connections
+              .where((c) => c.isConnected)
+              .fold<BrokerConnection?>(null, (prev, c) {
+            if (prev == null) return c;
+            if (c.broker == BrokerType.angelOne) return c;
+            return prev;
+          });
         }
-        final isConnected = angelOne?.isConnected ?? false;
+        final isConnected = connected != null;
 
         return _FintechCard(
           onTap: () => context.push('/broker-setup'),
@@ -626,7 +633,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      BrokerType.angelOne.displayName,
+                      isConnected
+                          ? connected!.broker.displayName
+                          : 'Broker',
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
                         fontSize: 13,
@@ -636,7 +645,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     const SizedBox(height: 1),
                     Text(
                       isConnected
-                          ? 'Linked · ${angelOne!.clientId}'
+                          ? 'Linked · ${connected!.clientId.isNotEmpty ? connected.clientId : connected.broker.displayName}'
                           : 'Connect broker API for trading',
                       style: TextStyle(
                         fontSize: 11,

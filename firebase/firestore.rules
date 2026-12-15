@@ -150,6 +150,12 @@ service cloud.firestore {
                       || !('user_id' in resource.data)
                       || resource.data.user_id == request.auth.uid
                       || isAdmin());
+      // Users may only mark their own notifications read (flip is_read).
+      // All other writes (create, delete, any other field) remain admin-only.
+      allow update: if isAuthenticated()
+                    && resource.data.user_id == request.auth.uid
+                    && request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['is_read']);
       allow write: if isAdmin();
     }
 

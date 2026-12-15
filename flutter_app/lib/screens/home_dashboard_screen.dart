@@ -397,16 +397,8 @@ class _DashboardAppBar extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 8),
-        // Notification icon — invisible but preserves layout space
-        Opacity(
-          opacity: 0,
-          child: IgnorePointer(
-            child: _AppBarAction(
-              icon: Icons.notifications_outlined,
-              onTap: onNotificationsTap,
-            ),
-          ),
-        ),
+        // Notification bell — visible and tappable, shows unread count badge
+        _NotificationBell(onTap: onNotificationsTap),
         const SizedBox(width: 8),
         _GlossySubscriptionButton(onTap: onPlansTap),
         const SizedBox(width: 16),
@@ -433,6 +425,100 @@ class _AppBarAction extends StatelessWidget {
         ),
         child: Icon(icon, color: _DT.t1, size: 17),
       ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Notification bell with live unread badge
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _NotificationBell extends StatelessWidget {
+  const _NotificationBell({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final authState = context.read<AuthBloc>().state;
+    final uid = authState is AuthAuthenticated ? authState.uid : null;
+    if (uid == null) {
+      return GestureDetector(
+        onTap: onTap,
+        child: _FrostedCard(
+          height: 36, width: 36,
+          decoration: BoxDecoration(
+            color: _DT.surface.withValues(alpha: 0.62),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: _DT.divider, width: 1),
+          ),
+          child: const Icon(Icons.notifications_outlined, color: _DT.t1, size: 17),
+        ),
+      );
+    }
+
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('notifications')
+          .where('user_id', isEqualTo: uid)
+          .where('is_read', isEqualTo: false)
+          .snapshots(),
+      builder: (context, snap) {
+        final unread = snap.data?.docs.length ?? 0;
+        return GestureDetector(
+          onTap: onTap,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              _FrostedCard(
+                height: 36, width: 36,
+                decoration: BoxDecoration(
+                  color: unread > 0
+                      ? const Color(0xFF6366F1).withValues(alpha: 0.08)
+                      : _DT.surface.withValues(alpha: 0.62),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: unread > 0
+                        ? const Color(0xFF6366F1).withValues(alpha: 0.35)
+                        : _DT.divider,
+                    width: 1,
+                  ),
+                ),
+                child: Icon(
+                  unread > 0
+                      ? Icons.notifications_rounded
+                      : Icons.notifications_outlined,
+                  color: unread > 0 ? const Color(0xFF6366F1) : _DT.t1,
+                  size: 17,
+                ),
+              ),
+              if (unread > 0)
+                Positioned(
+                  top: -4,
+                  right: -4,
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFEF4444),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: Text(
+                        unread > 9 ? '9+' : '$unread',
+                        style: const TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                          height: 1.2,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

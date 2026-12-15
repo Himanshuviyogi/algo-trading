@@ -499,6 +499,15 @@ class _CSS extends State<CreateStrategyScreen> {
   bool   _trailSl         = false;
   bool   _paperTrade      = false;
 
+  // ── Deploy duration — how long the strategy stays in "watching" ────────────
+  // 'today'    → valid_till = today 11:59 PM IST
+  // '1w'       → valid_till = 7 days from now
+  // '30d'      → valid_till = 30 days from now
+  // 'custom'   → user picks a date via date picker
+  // 'forever'  → valid_till is NOT written (engine watches indefinitely)
+  String    _deployDuration     = 'forever';
+  DateTime? _deployCustomDate;   // used only when _deployDuration == 'custom'
+
   // ── SL / Target mode: '% of entry' or '₹ amount' ─────────────────────────
   String _slMode  = '%';   // '%' | '₹'
   String _tgtMode = '%';   // '%' | '₹'
@@ -725,6 +734,9 @@ class _CSS extends State<CreateStrategyScreen> {
       _trailSl    = d['trailing_sl']   as bool?   ?? _trailSl;
       _paperTrade = d['paper_trade']   as bool?   ?? _paperTrade;
       _timeExit   = d['time_exit']     as String? ?? _timeExit;
+      _deployDuration = d['deploy_duration'] as String? ?? _deployDuration;
+      final vt = d['valid_till'];
+      if (vt is Timestamp) _deployCustomDate = vt.toDate();
       _slMode         = d['sl_mode']          as String? ?? _slMode;
       _tgtMode        = d['tgt_mode']         as String? ?? _tgtMode;
       _sqOffBehaviour = d['sqoff_behaviour']  as String? ?? _sqOffBehaviour;
@@ -1028,6 +1040,20 @@ class _CSS extends State<CreateStrategyScreen> {
       if (isOpt)  'legs':  _legs.map((l) => l.toMap()).toList(),
       if (!isOpt) 'stock_side': _stockStyle == 'Long' ? 'Buy' : 'Sell',
 
+      // ── deployment duration → valid_till ─────────────────────────────────
+      // Only written when deploying (status == 'watching') and duration is set.
+      // Engine reads valid_till to auto-expire the strategy if the entry
+      // condition was never met before this timestamp.
+      if (status == 'watching' && _deployDuration != 'forever') ...{
+        'valid_till': Timestamp.fromDate(_resolveValidTill()),
+        'deployed_at': FieldValue.serverTimestamp(),
+        'deploy_duration': _deployDuration,
+      },
+      if (status == 'watching' && _deployDuration == 'forever') ...{
+        'deployed_at': FieldValue.serverTimestamp(),
+        'deploy_duration': 'forever',
+      },
+
       // ── metadata ──────────────────────────────────────────────────────────
       'created_at': FieldValue.serverTimestamp(),
       'user_id':    uid,
@@ -1038,8 +1064,27 @@ class _CSS extends State<CreateStrategyScreen> {
     };
   }
 
-  void _snack(String msg, {bool err = false}) {
-    if (!mounted) return;
+  /// Computes the valid_till DateTime from the selected deploy duration.
+  DateTime _resolveValidTill() {
+    final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+    switch (_deployDuration) {
+      case 'today':
+        // End of today IST (11:59 PM)
+        final eod = DateTime(nowIst.year, nowIst.month, nowIst.day, 23, 59, 0);
+        return eod.subtract(const Duration(hours: 5, minutes: 30)); // back to UTC
+      case '1w':
+        return DateTime.now().toUtc().add(const Duration(days: 7));
+      case '30d':
+        return DateTime.now().toUtc().add(const Duration(days: 30));
+      case 'custom':
+        // Falls back to 7 days if user somehow skipped the date picker
+        return (_deployCustomDate ?? DateTime.now().add(const Duration(days: 7))).toUtc();
+      default:
+        return DateTime.now().toUtc().add(const Duration(days: 365));
+    }
+  }
+
+  void _snack(String msg, {bool err = false}) {    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Row(children: [
         Icon(err ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded, color: Colors.white, size: 18),
@@ -1843,6 +1888,78 @@ class _CSS extends State<CreateStrategyScreen> {
         ]),
         Switch(value: _paperTrade, onChanged: (v) => setState(() => _paperTrade = v), activeColor: const Color(0xFFD97706)),
       ]),
+
+      const SizedBox(height: 16),
+      Divider(color: _K.divider),
+      const SizedBox(height: 12),
+
+      // ── Deploy duration ───────────────────────────────────────────────────
+      // How long this strategy stays in "watching" before the engine auto-cancels
+      // it if the entry condition was never met. Writes valid_till on deploy.
+      Row(children: [
+        const Icon(Icons.timer_outlined, size: 15, color: _K.primary),
+        const SizedBox(width: 6),
+        const Text('Strategy Valid For', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _K.t1)),
+        const Spacer(),
+        if (_deployDuration == 'custom' && _deployCustomDate != null)
+          Text(
+            '${_deployCustomDate!.day}/${_deployCustomDate!.month}/${_deployCustomDate!.year}',
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _K.primary),
+          ),
+      ]),
+      const SizedBox(height: 4),
+      const Text('Engine auto-cancels watching if entry not triggered by this time', style: TextStyle(fontSize: 11, color: _K.t3)),
+      const SizedBox(height: 10),
+      Wrap(
+        spacing: 8, runSpacing: 8,
+        children: [
+          ...['today', '1w', '30d', 'forever'].map((opt) {
+            final labels = {'today': 'Today', '1w': '1 Week', '30d': '30 Days', 'forever': 'No Expiry'};
+            final sel = _deployDuration == opt;
+            return GestureDetector(
+              onTap: () => setState(() => _deployDuration = opt),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: sel ? _K.primary : _K.surfaceAlt,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: sel ? _K.primary : _K.divider),
+                ),
+                child: Text(labels[opt]!, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: sel ? Colors.white : _K.t2)),
+              ),
+            );
+          }),
+          // Custom date picker
+          GestureDetector(
+            onTap: () async {
+              final picked = await showDatePicker(
+                context: context,
+                initialDate: _deployCustomDate ?? DateTime.now().add(const Duration(days: 7)),
+                firstDate: DateTime.now().add(const Duration(days: 1)),
+                lastDate: DateTime.now().add(const Duration(days: 365)),
+                builder: (ctx, child) => Theme(
+                  data: Theme.of(ctx).copyWith(
+                    colorScheme: const ColorScheme.light(primary: _K.primary),
+                  ),
+                  child: child!,
+                ),
+              );
+              if (picked != null) setState(() { _deployDuration = 'custom'; _deployCustomDate = picked; });
+            },
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: _deployDuration == 'custom' ? _K.primary : _K.surfaceAlt,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: _deployDuration == 'custom' ? _K.primary : _K.divider),
+              ),
+              child: Text('Custom Date', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: _deployDuration == 'custom' ? Colors.white : _K.t2)),
+            ),
+          ),
+        ],
+      ),
 
       const SizedBox(height: 16),
       Divider(color: _K.divider),

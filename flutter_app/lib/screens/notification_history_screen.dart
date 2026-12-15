@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shimmer/shimmer.dart';
 
+import '../blocs/auth_bloc.dart';
 import '../cubits/cubits.dart';
 
 class NotificationHistoryScreen extends StatefulWidget {
@@ -28,6 +29,83 @@ class _NotificationHistoryScreenState
     _load();
   }
 
+  // ── Mark helpers ──────────────────────────────────────────────────────────
+
+  /// Marks a single notification read — optimistic UI update + Firestore write.
+  Future<void> _markOneRead(int index) async {
+    final item = _items[index];
+    if (item.isRead) return;
+
+    // Optimistic: flip the dot immediately in the list.
+    setState(() {
+      _items = List.of(_items)..[index] = item.copyWithRead(true);
+    });
+
+    try {
+      await _firestore
+          .collection('notifications')
+          .doc(item.id)
+          .update({'is_read': true});
+    } catch (_) {
+      // Roll back on failure.
+      setState(() {
+        _items = List.of(_items)..[index] = item.copyWithRead(false);
+      });
+    }
+  }
+
+  /// Marks ALL unread notifications read — covers both personal and
+  /// plan-broadcast docs owned by this user.
+  Future<void> _markAllRead(String uid) async {
+    // Optimistic: clear every unread dot in memory immediately.
+    if (_items.any((n) => !n.isRead)) {
+      setState(() {
+        _items = _items.map((n) => n.copyWithRead(true)).toList();
+      });
+    }
+
+    // Firestore: update personal notifications (user_id == uid).
+    try {
+      final snap = await _firestore
+          .collection('notifications')
+          .where('user_id', isEqualTo: uid)
+          .where('is_read', isEqualTo: false)
+          .limit(50)
+          .get();
+      if (snap.docs.isNotEmpty) {
+        final batch = _firestore.batch();
+        for (final doc in snap.docs) {
+          batch.update(doc.reference, {'is_read': true});
+        }
+        await batch.commit();
+      }
+    } catch (_) {}
+
+    // Firestore: update plan-broadcast notifications the user received.
+    // These have user_id==null and plan_id set, so they need a separate pass
+    // keyed by doc id (we already have the ids from _items).
+    try {
+      final broadcastIds = _items
+          .where((n) => !n.isPersonal)
+          .map((n) => n.id)
+          .toList();
+      if (broadcastIds.isNotEmpty) {
+        const chunkSize = 500; // Firestore batch limit
+        for (var i = 0; i < broadcastIds.length; i += chunkSize) {
+          final batch = _firestore.batch();
+          for (final id
+              in broadcastIds.sublist(
+                  i, (i + chunkSize).clamp(0, broadcastIds.length))) {
+            batch.update(
+                _firestore.collection('notifications').doc(id),
+                {'is_read': true});
+          }
+          await batch.commit();
+        }
+      }
+    } catch (_) {}
+  }
+
   /// Returns the list of plan IDs the current user is actively subscribed to.
   List<String> _activePlanIds() {
     final subState = context.read<SubscriptionCubit>().state;
@@ -47,55 +125,93 @@ class _NotificationHistoryScreenState
     });
 
     try {
+      final authState = context.read<AuthBloc>().state;
+      final uid = authState is AuthAuthenticated ? authState.uid : null;
       final planIds = _activePlanIds();
 
-      // No active subscription — show empty list, not all notifications
-      if (planIds.isEmpty) {
-        if (mounted) setState(() => _items = []);
-        return;
-      }
-
-      // Firestore `whereIn` supports up to 30 values; chunk if needed
       final List<_NotifItem> all = [];
 
-      for (var i = 0; i < planIds.length; i += 30) {
-        final chunk = planIds.sublist(
-          i,
-          (i + 30).clamp(0, planIds.length),
-        );
-
-        final snap = await _firestore
+      // ── 1. Personal trade alerts (user_id == current user) ───────────────
+      // These are written by _persistNotification in the Cloud Functions
+      // for order placed, target hit, SL hit, strategy expired, etc.
+      if (uid != null) {
+        final personalSnap = await _firestore
             .collection('notifications')
-            .where('plan_id', whereIn: chunk)
+            .where('user_id', isEqualTo: uid)
             .orderBy('sent_at', descending: true)
-            .limit(50)
+            .limit(60)
             .get();
 
-        all.addAll(snap.docs.map((doc) {
+        all.addAll(personalSnap.docs.map((doc) {
           final d = doc.data();
           return _NotifItem(
-            id: doc.id,
-            title: d['title'] ?? '',
-            body: d['body'] ?? '',
-            type: d['type'] ?? 'general',
-            recommendationId: d['recommendation_id'],
-            gain: d['gain'],
-            sentAt: d['sent_at'],
+            id:               doc.id,
+            title:            d['title']       as String? ?? '',
+            body:             d['body']        as String? ?? '',
+            type:             d['type']        as String? ?? 'general',
+            sentAt:           d['sent_at']     as Timestamp?,
+            isRead:           d['is_read']     as bool?   ?? false,
+            strategyId:       d['strategy_id'] as String?,
+            symbol:           d['symbol']      as String?,
+            pnl:              (d['pnl']        as num?)?.toDouble(),
+            recommendationId: d['recommendation_id'] as String?,
+            isPersonal:       true,
           );
         }));
       }
 
-      // Sort merged results by sent_at desc and cap at 50
-      all.sort((a, b) {
-        final aTs = a.sentAt;
-        final bTs = b.sentAt;
-        if (aTs == null && bTs == null) return 0;
-        if (aTs == null) return 1;
-        if (bTs == null) return -1;
-        return bTs.compareTo(aTs);
-      });
+      // ── 2. Plan-broadcast notifications (plan_id in user's active plans) ─
+      // These are written by sendToTopic for admin algo signals.
+      if (planIds.isNotEmpty) {
+        for (var i = 0; i < planIds.length; i += 30) {
+          final chunk = planIds.sublist(i, (i + 30).clamp(0, planIds.length));
+          final snap = await _firestore
+              .collection('notifications')
+              .where('plan_id', whereIn: chunk)
+              .orderBy('sent_at', descending: true)
+              .limit(40)
+              .get();
 
-      if (mounted) setState(() => _items = all.take(50).toList());
+          all.addAll(snap.docs.map((doc) {
+            final d = doc.data();
+            return _NotifItem(
+              id:               doc.id,
+              title:            d['title']       as String? ?? '',
+              body:             d['body']        as String? ?? '',
+              type:             d['type']        as String? ?? 'trade',
+              sentAt:           d['sent_at']     as Timestamp?,
+              isRead:           d['is_read']     as bool?   ?? false,
+              recommendationId: d['recommendation_id'] as String?,
+              symbol:           d['symbol']      as String?,
+              isPersonal:       false,
+            );
+          }));
+        }
+      }
+
+      // If no uid and no plan → empty
+      if (uid == null && planIds.isEmpty) {
+        if (mounted) setState(() => _items = []);
+        return;
+      }
+
+      // ── 3. Deduplicate by doc id, sort newest first, cap at 80 ───────────
+      final seen = <String>{};
+      final deduped = all.where((n) => seen.add(n.id)).toList()
+        ..sort((a, b) {
+          if (a.sentAt == null && b.sentAt == null) return 0;
+          if (a.sentAt == null) return 1;
+          if (b.sentAt == null) return -1;
+          return b.sentAt!.compareTo(a.sentAt!);
+        });
+
+      if (mounted) setState(() => _items = deduped.take(80).toList());
+
+      // ── 4. Mark all personal unread notifications as read ─────────────────
+      // This clears the badge on the bell icon in the app bar.
+      if (uid != null) {
+        _markAllRead(uid);
+      }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -281,6 +397,7 @@ class _NotificationHistoryScreenState
                   ? () => context.push(
                   '/recommendation/${item.recommendationId}')
                   : null,
+              onMarkRead: () => _markOneRead(i),
             ),
           );
         },
@@ -295,24 +412,51 @@ class _NotifItem {
     required this.title,
     required this.body,
     required this.type,
-    this.recommendationId,
-    this.gain,
     this.sentAt,
-  });
+    this.isRead = false,
+    this.isPersonal = false,
+    this.recommendationId,
+    this.strategyId,
+    this.symbol,
+    this.pnl,
+    // legacy gain field kept for plan-broadcast notifications
+    this.gain,
+  }) : assert(true); // suppress unused_element_parameter warning
 
   final String id;
   final String title;
   final String body;
   final String type;
-  final String? recommendationId;
-  final String? gain;
   final Timestamp? sentAt;
+  final bool isRead;
+  final bool isPersonal;      // true = personal trade alert; false = plan broadcast
+  final String? recommendationId;
+  final String? strategyId;
+  final String? symbol;
+  final double? pnl;
+  final String? gain;         // legacy — plan broadcasts may still use this
+
+  _NotifItem copyWithRead(bool read) => _NotifItem(
+        id:               id,
+        title:            title,
+        body:             body,
+        type:             type,
+        sentAt:           sentAt,
+        isRead:           read,
+        isPersonal:       isPersonal,
+        recommendationId: recommendationId,
+        strategyId:       strategyId,
+        symbol:           symbol,
+        pnl:              pnl,
+        gain:             gain,
+      );
 }
 class _NotifCard extends StatefulWidget {
-  const _NotifCard({required this.item, this.onTap});
+  const _NotifCard({required this.item, this.onTap, this.onMarkRead});
 
   final _NotifItem item;
   final VoidCallback? onTap;
+  final VoidCallback? onMarkRead;
 
   @override
   State<_NotifCard> createState() => _NotifCardState();
@@ -325,29 +469,79 @@ class _NotifCardState extends State<_NotifCard>
 
   static const _typeConfig = {
     'trade': (
-    icon: Icons.show_chart_rounded,
-    color: Color(0xFF10B981),
-    label: 'Trade',
+      icon: Icons.show_chart_rounded,
+      color: Color(0xFF10B981),
+      label: 'Trade',
+    ),
+    'order_placed': (
+      icon: Icons.check_circle_rounded,
+      color: Color(0xFF10B981),
+      label: 'Order Placed',
+    ),
+    'paper_order_placed': (
+      icon: Icons.science_rounded,
+      color: Color(0xFF8B5CF6),
+      label: 'Paper Order',
+    ),
+    'manual_entry_required': (
+      icon: Icons.pan_tool_rounded,
+      color: Color(0xFFF59E0B),
+      label: 'Manual Entry',
     ),
     'target_hit': (
-    icon: Icons.emoji_events_rounded,
-    color: Color(0xFF22C55E),
-    label: 'Target Hit',
+      icon: Icons.emoji_events_rounded,
+      color: Color(0xFF22C55E),
+      label: 'Target Hit',
+    ),
+    'sl_hit': (
+      icon: Icons.warning_rounded,
+      color: Color(0xFFEF4444),
+      label: 'SL Hit',
     ),
     'stoploss_hit': (
-    icon: Icons.warning_rounded,
-    color: Color(0xFFEF4444),
-    label: 'Stoploss',
+      icon: Icons.warning_rounded,
+      color: Color(0xFFEF4444),
+      label: 'Stoploss',
+    ),
+    'position_closed': (
+      icon: Icons.flag_rounded,
+      color: Color(0xFF6366F1),
+      label: 'Closed',
+    ),
+    'mis_squareoff': (
+      icon: Icons.access_time_filled_rounded,
+      color: Color(0xFFF59E0B),
+      label: 'MIS Squareoff',
+    ),
+    'strategy_expired': (
+      icon: Icons.timer_off_rounded,
+      color: Color(0xFF9CA3AF),
+      label: 'Expired',
+    ),
+    'order_filled': (
+      icon: Icons.done_all_rounded,
+      color: Color(0xFF10B981),
+      label: 'Filled',
+    ),
+    'order_rejected': (
+      icon: Icons.cancel_rounded,
+      color: Color(0xFFEF4444),
+      label: 'Rejected',
     ),
     'alert': (
-    icon: Icons.notifications_active_rounded,
-    color: Color(0xFFF59E0B),
-    label: 'Alert',
+      icon: Icons.notifications_active_rounded,
+      color: Color(0xFFF59E0B),
+      label: 'Alert',
     ),
     'recommendation': (
-    icon: Icons.auto_awesome_rounded,
-    color: Color(0xFF6366F1),
-    label: 'Update',
+      icon: Icons.auto_awesome_rounded,
+      color: Color(0xFF6366F1),
+      label: 'Update',
+    ),
+    'morning_summary': (
+      icon: Icons.wb_sunny_rounded,
+      color: Color(0xFFF59E0B),
+      label: 'Morning',
     ),
   };
 
@@ -382,12 +576,17 @@ class _NotifCardState extends State<_NotifCard>
     final icon = cfg?.icon ?? Icons.notifications;
     final label = cfg?.label ?? 'Notification';
 
-    final gainVal =
-    item.gain != null ? double.tryParse(item.gain!) : null;
+    // Resolve gain/pnl for display — prefer item.pnl (personal), fall back to item.gain (broadcast)
+    final gainVal = item.pnl ?? (item.gain != null ? double.tryParse(item.gain!) : null);
     final isProfit = gainVal != null && gainVal >= 0;
 
     return GestureDetector(
-      onTap: widget.onTap,
+      onTap: () {
+        // Mark read on every tap — optimistic update clears the dot instantly.
+        widget.onMarkRead?.call();
+        // Then navigate if there's a destination.
+        widget.onTap?.call();
+      },
       onTapDown: _down,
       onTapUp: _up,
       onTapCancel: () => _controller.reverse(),
@@ -483,6 +682,37 @@ class _NotifCardState extends State<_NotifCard>
                                   letterSpacing: 0.5,
                                 ),
                               ),
+                              // "My Trade" badge for personal alerts
+                              if (item.isPersonal) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF6366F1).withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: const Text(
+                                    'MY TRADE',
+                                    style: TextStyle(
+                                      fontSize: 8,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF6366F1),
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              // Unread dot
+                              if (!item.isRead) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  width: 7, height: 7,
+                                  decoration: BoxDecoration(
+                                    color: color,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ],
                               const Spacer(),
                               Text(
                                 _time(item.sentAt),
@@ -563,7 +793,9 @@ class _NotifCardState extends State<_NotifCard>
                                 borderRadius: BorderRadius.circular(999),
                               ),
                               child: Text(
-                                '${isProfit ? '+' : ''}${gainVal.toStringAsFixed(2)}%',
+                                item.pnl != null
+                                    ? '${isProfit ? '+' : ''}₹${gainVal.toStringAsFixed(0)}'
+                                    : '${isProfit ? '+' : ''}${gainVal.toStringAsFixed(2)}%',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w800,
                                   fontSize: 12,

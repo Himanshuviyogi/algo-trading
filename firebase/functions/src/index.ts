@@ -323,17 +323,70 @@ async function sendToTopic(
 // ─────────────────────────────────────────────────────────────────────────────
 
 async function getBrokerCredentials(uid: string): Promise<BrokerCredentials | null> {
-  const snap = await getFirestore()
-    .collection("users").doc(uid)
-    .collection("broker_connections").doc("angel_one")
-    .get();
-  if (!snap.exists) return null;
-  const d = snap.data() as Partial<BrokerCredentials>;
-  if (!d.totp_secret || !d.client_id) return null;
+  // Read all broker_connections docs and pick the best connected one.
+  //
+  // Priority:
+  //   1. The user's explicit active_broker_id preference (from users/{uid})
+  //      if that broker doc is connected.
+  //   2. Connected angel_one doc  (legacy backward-compat default).
+  //   3. Any other connected broker doc (e.g. upstox).
+  //   4. Any angel_one doc (even disconnected — preserves old behaviour).
+  //   5. Any remaining doc as a last resort.
+  const db = getFirestore();
+
+  const [userSnap, colSnap] = await Promise.all([
+    db.collection("users").doc(uid).get(),
+    db.collection("users").doc(uid).collection("broker_connections").get(),
+  ]);
+
+  if (colSnap.empty) return null;
+
+  const preferredId: string | undefined =
+    (userSnap.data() as any)?.active_broker_id as string | undefined;
+
+  type BrokerDoc = { brokerId: string; data: Partial<BrokerCredentials> & { pin?: string } };
+  const docs: BrokerDoc[] = colSnap.docs.map((d) => ({
+    brokerId: d.id,
+    data:     d.data() as Partial<BrokerCredentials> & { pin?: string },
+  }));
+
+  // Pick the best available connection.
+  let pick: BrokerDoc | undefined;
+
+  // 1. Explicit preference (must be connected)
+  if (preferredId) {
+    pick = docs.find((b) => b.brokerId === preferredId && b.data.is_connected === true);
+    if (!pick) {
+      console.warn(`[getBrokerCredentials] active_broker_id="${preferredId}" for ${uid} not connected — fallback`);
+    }
+  }
+
+  // 2–5. Fallback priority chain
+  if (!pick) {
+    pick =
+      docs.find((b) => b.brokerId === "angel_one" && b.data.is_connected === true) ??
+      docs.find((b) => b.brokerId !== "angel_one" && b.data.is_connected === true) ??
+      docs.find((b) => b.brokerId === "angel_one") ??
+      docs[0];
+  }
+
+  if (!pick) return null;
+
+  const d = pick.data;
+
+  // Credential completeness check varies by broker:
+  //   Angel One : totp_secret + client_id required.
+  //   Upstox    : totp_secret + pin required (client_id is derived server-side).
+  const isUpstox   = pick.brokerId === "upstox";
+  const hasCredsAO = !!(d.totp_secret && d.client_id);
+  const hasCredsUX = !!(d.totp_secret && d.pin);
+
+  if (isUpstox ? !hasCredsUX : !hasCredsAO) return null;
+
   return {
-    broker_id:    d.broker_id    ?? "angel_one",
-    client_id:    d.client_id,
-    totp_secret:  d.totp_secret,
+    broker_id:    d.broker_id    ?? pick.brokerId,
+    client_id:    d.client_id    ?? "",
+    totp_secret:  d.totp_secret  ?? "",
     is_connected: d.is_connected ?? false,
   };
 }
@@ -349,18 +402,40 @@ async function getUserFcmToken(uid: string): Promise<string | null> {
 
 async function callPlaceOrder(payload: PlaceOrderPayload): Promise<PlaceOrderResult> {
   const serviceSecret = process.env.PRICE_SERVER_SECRET ?? "";
-  const response = await axios.post<PlaceOrderResult>(
-    `${PRICE_SERVER_URL}/place-order`,
-    payload,
-    {
-      headers: {
-        "Content-Type": "application/json",
-        ...(serviceSecret && { "x-service-secret": serviceSecret }),
-      },
-      timeout: 15_000,
-    }
-  );
-  return response.data;
+  let response;
+  try {
+    response = await axios.post<PlaceOrderResult>(
+      `${PRICE_SERVER_URL}/place-order`,
+      payload,
+      {
+        headers: {
+          "Content-Type": "application/json",
+          ...(serviceSecret && { "x-service-secret": serviceSecret }),
+        },
+        timeout: 15_000,
+        // Don't let axios throw on 4xx/5xx — we read the body ourselves
+        // so the actual broker error message is preserved.
+        validateStatus: () => true,
+      }
+    );
+  } catch (networkErr) {
+    // True network failure (timeout, DNS, etc.)
+    throw networkErr;
+  }
+
+  const data = response.data as any;
+
+  // Extract the most useful error string from whatever the server returned.
+  if (response.status >= 400 || data?.success === false) {
+    const serverMsg =
+      data?.error ??
+      data?.message ??
+      data?.reason ??
+      `HTTP ${response.status}`;
+    throw new Error(serverMsg);
+  }
+
+  return data as PlaceOrderResult;
 }
 
 async function writeOrderDoc(

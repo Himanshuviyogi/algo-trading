@@ -1004,7 +1004,6 @@ class _IpAddressCardState extends State<_IpAddressCard> {
       final reqSnap = await FirebaseFirestore.instance
           .collection('ip_requests')
           .where('user_id', isEqualTo: widget.userId)
-          .orderBy('requested_at', descending: true)
           .limit(1)
           .get();
       String? reqStatus;
@@ -1031,14 +1030,15 @@ class _IpAddressCardState extends State<_IpAddressCard> {
   Future<void> _requestIp() async {
     setState(() { _state = _IpCardState.requesting; });
     try {
-      // Prevent duplicate pending requests
+      // Prevent duplicate pending requests — fetch by user_id, check status client-side
       final existing = await FirebaseFirestore.instance
           .collection('ip_requests')
-          .where('user_id',  isEqualTo: widget.userId)
-          .where('status',   isEqualTo: 'pending')
-          .limit(1)
+          .where('user_id', isEqualTo: widget.userId)
           .get();
-      if (existing.docs.isNotEmpty) {
+      final alreadyPending = existing.docs.any(
+        (d) => d.data()['status'] == 'pending',
+      );
+      if (alreadyPending) {
         if (mounted) {
           setState(() {
             _state         = _IpCardState.loaded;

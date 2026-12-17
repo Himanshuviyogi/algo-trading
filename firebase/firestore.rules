@@ -206,10 +206,10 @@ service cloud.firestore {
 
     // IP requests — users submit one request; admin approves/rejects.
     match /ip_requests/{requestId} {
-      // User can read their own request; admin reads all
+      // User can read their own request docs; admin reads all.
+      // The rule must be evaluable for queries — check auth uid directly.
       allow read:   if isAuthenticated()
-                    && (resource == null
-                        || request.auth.uid == resource.data.user_id
+                    && (request.auth.uid == resource.data.user_id
                         || isAdmin());
       // User creates their own request (user_id must match uid)
       allow create: if isAuthenticated()

@@ -197,6 +197,28 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // IP pool — admin-managed list of static IPs available for assignment.
+    // Users have no direct access; reads/writes go through admin SDK or admin panel.
+    match /ip_pool/{ipId} {
+      allow read:   if isAdmin();
+      allow write:  if isAdmin();
+    }
+
+    // IP requests — users submit one request; admin approves/rejects.
+    match /ip_requests/{requestId} {
+      // User can read their own request; admin reads all
+      allow read:   if isAuthenticated()
+                    && (resource == null
+                        || request.auth.uid == resource.data.user_id
+                        || isAdmin());
+      // User creates their own request (user_id must match uid)
+      allow create: if isAuthenticated()
+                    && request.resource.data.user_id == request.auth.uid;
+      // Only admin can update (approve / reject)
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
     // AI chat coins — each user reads/writes only their own daily coin balance
     match /ai_coins/{userId} {
       allow read:  if isAuthenticated() && request.auth.uid == userId;

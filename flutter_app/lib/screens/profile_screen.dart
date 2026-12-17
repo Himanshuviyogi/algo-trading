@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../blocs/blocs.dart';
 import '../cubits/cubits.dart';
@@ -99,6 +100,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         _buildSectionHeader('PORTFOLIO & TRADING'),
                         const SizedBox(height: 10),
                         _buildBrokerCard(),
+                        const SizedBox(height: 8),
+                        _buildIpAddressCard(),
                         const SizedBox(height: 8),
                         // Algo configuration
                         _FintechCard(
@@ -594,16 +597,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _buildBrokerCard() {
     return BlocBuilder<BrokerCubit, BrokerState>(
       builder: (context, brokerState) {
-        // Find the first connected broker (Angel One preferred, then others).
+        // Use the user-selected active broker; falls back to the engine's
+        // priority chain (Angel One preferred, then first connected).
         BrokerConnection? connected;
+        int connectedCount = 0;
         if (brokerState is BrokerLoaded) {
-          connected = brokerState.connections
-              .where((c) => c.isConnected)
-              .fold<BrokerConnection?>(null, (prev, c) {
-            if (prev == null) return c;
-            if (c.broker == BrokerType.angelOne) return c;
-            return prev;
-          });
+          connected = brokerState.activeBroker;
+          connectedCount =
+              brokerState.connections.where((c) => c.isConnected).length;
         }
         final isConnected = connected != null;
 
@@ -632,20 +633,53 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      isConnected
-                          ? connected!.broker.displayName
-                          : 'Broker',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
-                        color: Color(0xFF14253C),
-                      ),
+                    Row(
+                      children: [
+                        Text(
+                          isConnected
+                              ? connected.broker.displayName
+                              : 'Broker',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            color: Color(0xFF14253C),
+                          ),
+                        ),
+                        // Show "ACTIVE" pill when multiple brokers are connected
+                        if (isConnected && connectedCount >= 2) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 5, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF087F83),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.bolt_rounded,
+                                    color: Colors.white, size: 9),
+                                SizedBox(width: 2),
+                                Text(
+                                  'ACTIVE',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 8,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.3,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 1),
                     Text(
                       isConnected
-                          ? 'Linked · ${connected!.clientId.isNotEmpty ? connected.clientId : connected.broker.displayName}'
+                          ? 'Linked · ${connected.clientId.isNotEmpty ? connected.clientId : connected.broker.displayName}'
                           : 'Connect broker API for trading',
                       style: TextStyle(
                         fontSize: 11,
@@ -689,6 +723,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
       },
     );
   }
+
+  // ── IP Address Card ───────────────────────────────────────────────────────
+
+  Widget _buildIpAddressCard() => _IpAddressCard(
+        userId: (context.read<AuthBloc>().state is AuthAuthenticated)
+            ? (context.read<AuthBloc>().state as AuthAuthenticated).uid
+            : '',
+      );
 
   // ── Contact Details ────────────────────────────────────────────────────────
 
@@ -924,6 +966,373 @@ class _ProfileScreenState extends State<ProfileScreen> {
 //  Card & Row Primitives
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ── IP Address Card Widget ─────────────────────────────────────────────────────
+//
+// Shows the user's assigned static IP, a copy button, and a "Request IP"
+// button when no IP has been assigned yet. Data is fetched from
+// users/{uid}.assigned_ip on demand (tap → fetch, not on screen load).
+
+enum _IpCardState { idle, loading, loaded, requesting, requested, error }
+
+class _IpAddressCard extends StatefulWidget {
+  const _IpAddressCard({required this.userId});
+  final String userId;
+
+  @override
+  State<_IpAddressCard> createState() => _IpAddressCardState();
+}
+
+class _IpAddressCardState extends State<_IpAddressCard> {
+  _IpCardState _state   = _IpCardState.idle;
+  String?      _ip;
+  String?      _error;
+  bool         _copied  = false;
+  // null = no request yet, 'pending'/'approved'/'rejected'
+  String?      _requestStatus;
+
+  Future<void> _fetchIp() async {
+    if (_state == _IpCardState.loading) return;
+    setState(() { _state = _IpCardState.loading; _error = null; });
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.userId)
+          .get();
+      final data = snap.data();
+      final ip   = data?['assigned_ip'] as String?;
+      // Also check if there's a pending request
+      final reqSnap = await FirebaseFirestore.instance
+          .collection('ip_requests')
+          .where('user_id', isEqualTo: widget.userId)
+          .orderBy('requested_at', descending: true)
+          .limit(1)
+          .get();
+      String? reqStatus;
+      if (reqSnap.docs.isNotEmpty) {
+        reqStatus = reqSnap.docs.first.data()['status'] as String?;
+      }
+      if (mounted) {
+        setState(() {
+          _ip            = ip;
+          _requestStatus = reqStatus;
+          _state         = _IpCardState.loaded;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _state = _IpCardState.error;
+          _error = e.toString();
+        });
+      }
+    }
+  }
+
+  Future<void> _requestIp() async {
+    setState(() { _state = _IpCardState.requesting; });
+    try {
+      // Prevent duplicate pending requests
+      final existing = await FirebaseFirestore.instance
+          .collection('ip_requests')
+          .where('user_id',  isEqualTo: widget.userId)
+          .where('status',   isEqualTo: 'pending')
+          .limit(1)
+          .get();
+      if (existing.docs.isNotEmpty) {
+        if (mounted) {
+          setState(() {
+            _state         = _IpCardState.loaded;
+            _requestStatus = 'pending';
+          });
+        }
+        return;
+      }
+      await FirebaseFirestore.instance.collection('ip_requests').add({
+        'user_id':      widget.userId,
+        'status':       'pending',
+        'requested_at': FieldValue.serverTimestamp(),
+        'resolved_at':  null,
+        'note':         null,
+      });
+      if (mounted) {
+        setState(() {
+          _state         = _IpCardState.requested;
+          _requestStatus = 'pending';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _state = _IpCardState.error;
+          _error = e.toString();
+        });
+      }
+    }
+  }
+
+  Future<void> _copyIp() async {
+    if (_ip == null) return;
+    await Clipboard.setData(ClipboardData(text: _ip!));
+    setState(() => _copied = true);
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (mounted) setState(() => _copied = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _FintechCard(
+      onTap: (_state == _IpCardState.idle || _state == _IpCardState.error)
+          ? _fetchIp
+          : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: _ip != null
+                      ? const Color(0xFFE0F3EB)
+                      : const Color(0xFFE8EEF7),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.dns_outlined,
+                  color: _ip != null
+                      ? const Color(0xFF087F59)
+                      : const Color(0xFF64748B),
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Static IP Address',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                        color: Color(0xFF14253C),
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      _ip != null
+                          ? 'Your dedicated trading IP'
+                          : 'Required for broker API whitelisting',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // State indicator on right
+              if (_state == _IpCardState.idle || _state == _IpCardState.error)
+                const Icon(Icons.keyboard_arrow_down_rounded,
+                    color: Color(0xFF64748B), size: 18),
+              if (_state == _IpCardState.loading || _state == _IpCardState.requesting)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Color(0xFF087F83),
+                  ),
+                ),
+            ],
+          ),
+
+          // ── Expanded content (after fetch) ───────────────────────────────
+          if (_state == _IpCardState.loaded ||
+              _state == _IpCardState.requested) ...[
+            const SizedBox(height: 14),
+            const Divider(height: 1, thickness: 1, color: Color(0xFFE8EEF7)),
+            const SizedBox(height: 14),
+
+            if (_ip != null) ...[
+              // IP display + copy row
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0FAF7),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFBBDCD8)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.circle, size: 8, color: Color(0xFF087F59)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _ip!,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF14253C),
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: _copyIp,
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 200),
+                        child: _copied
+                            ? const Icon(Icons.check_circle_rounded,
+                                key: ValueKey('check'),
+                                color: Color(0xFF087F59), size: 20)
+                            : const Icon(Icons.copy_rounded,
+                                key: ValueKey('copy'),
+                                color: Color(0xFF64748B), size: 20),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                'Whitelist this IP in your broker\'s API settings.',
+                style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+              ),
+            ] else ...[
+              // No IP assigned yet
+              _requestStatus == 'pending'
+                  ? _buildPendingChip()
+                  : _requestStatus == 'approved'
+                      ? _buildApprovedChip()
+                      : _requestStatus == 'rejected'
+                          ? _buildRejectedState()
+                          : _buildRequestButton(),
+            ],
+          ],
+
+          // ── Error state ──────────────────────────────────────────────────
+          if (_state == _IpCardState.error) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Could not load IP. Tap to retry.',
+              style: const TextStyle(fontSize: 11, color: Color(0xFFE05252)),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRequestButton() {
+    return SizedBox(
+      width: double.infinity,
+      child: GestureDetector(
+        onTap: _requestIp,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 11),
+          decoration: BoxDecoration(
+            color: const Color(0xFF087F83),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          alignment: Alignment.center,
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add_circle_outline_rounded, color: Colors.white, size: 15),
+              SizedBox(width: 6),
+              Text(
+                'Request Static IP',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPendingChip() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF8E6),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFFD580)),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.access_time_rounded, color: Color(0xFFB8860B), size: 15),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Request submitted — admin will assign your IP shortly.',
+              style: TextStyle(fontSize: 12, color: Color(0xFF7A5C00)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildApprovedChip() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE0F3EB),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFBBDCD8)),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.check_circle_rounded, color: Color(0xFF087F59), size: 15),
+          SizedBox(width: 8),
+          Text(
+            'Request approved. Tap to reload.',
+            style: TextStyle(fontSize: 12, color: Color(0xFF087F59)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRejectedState() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF0F0),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: const Color(0xFFFFCCCC)),
+          ),
+          child: const Row(
+            children: [
+              Icon(Icons.cancel_rounded, color: Color(0xFFE05252), size: 15),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Previous request was rejected. You can submit a new one.',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF7A2020)),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        _buildRequestButton(),
+      ],
+    );
+  }
+}
+
+// ── FintechCard ────────────────────────────────────────────────────────────────
 class _FintechCard extends StatelessWidget {
   const _FintechCard({required this.child, this.onTap});
   final Widget child;

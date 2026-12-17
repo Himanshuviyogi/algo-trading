@@ -9,6 +9,7 @@ import {
   Server,
   TrendingUp,
   X,
+  Network,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -30,6 +31,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Risk Controls', to: '/risk',      icon: ShieldCheck },
   { label: 'Orders',        to: '/orders',    icon: Layers },
   { label: 'Positions',     to: '/positions', icon: TrendingUp },
+  { label: 'IP Pool',       to: '/ip-pool',   icon: Network },
   // Phase 3
   { label: 'Price Server',  to: '/server',    icon: Server, phase: 2 },
 ]

@@ -7,12 +7,14 @@ import 'package:equatable/equatable.dart';
 enum BrokerAuthType {
   /// API key + Client ID + PIN + TOTP (Angel One, Upstox, Alice Blue)
   totp,
-  /// Access token or API key only — no TOTP (Dhan, MStock)
+  /// Access token or API key only — no TOTP (Dhan, MStock, Groww)
   tokenOnly,
   /// Two-step login with consumer key + TOTP (Kotak Neo)
   kotakStyle,
   /// Form-encoded login with vendor code + API secret (Shoonya)
   shoonyaStyle,
+  /// OAuth WebView flow — credentials saved first, then OAuth login (Zerodha, Fyers)
+  oauth,
 }
 
 // ── BrokerType ────────────────────────────────────────────────────────────────
@@ -25,7 +27,10 @@ enum BrokerType {
   aliceBlue,
   kotakNeo,
   mstock,
-  shoonya;
+  shoonya,
+  zerodha,
+  fyers,
+  groww;
 
   String get displayName => switch (this) {
         BrokerType.angelOne  => 'Angel One',
@@ -35,6 +40,9 @@ enum BrokerType {
         BrokerType.kotakNeo  => 'Kotak Neo',
         BrokerType.mstock    => 'MStock',
         BrokerType.shoonya   => 'Shoonya',
+        BrokerType.zerodha   => 'Zerodha',
+        BrokerType.fyers     => 'Fyers',
+        BrokerType.groww     => 'Groww',
       };
 
   String get id => switch (this) {
@@ -45,6 +53,9 @@ enum BrokerType {
         BrokerType.kotakNeo  => 'kotak_neo',
         BrokerType.mstock    => 'mstock',
         BrokerType.shoonya   => 'shoonya',
+        BrokerType.zerodha   => 'zerodha',
+        BrokerType.fyers     => 'fyers',
+        BrokerType.groww     => 'groww',
       };
 
   String get iconAsset => switch (this) {
@@ -55,6 +66,9 @@ enum BrokerType {
         BrokerType.kotakNeo  => 'assets/images/kotakneo_logo.png',
         BrokerType.mstock    => 'assets/images/mstock_logo.png',
         BrokerType.shoonya   => 'assets/images/shoonya_logo.png',
+        BrokerType.zerodha   => 'assets/images/zerodha_logo.png',
+        BrokerType.fyers     => 'assets/images/fyers_logo.png',
+        BrokerType.groww     => 'assets/images/groww_logo.png',
       };
 
   BrokerAuthType get authType => switch (this) {
@@ -63,8 +77,11 @@ enum BrokerType {
         BrokerType.aliceBlue => BrokerAuthType.totp,
         BrokerType.dhan      => BrokerAuthType.tokenOnly,
         BrokerType.mstock    => BrokerAuthType.tokenOnly,
+        BrokerType.groww     => BrokerAuthType.tokenOnly,
         BrokerType.kotakNeo  => BrokerAuthType.kotakStyle,
         BrokerType.shoonya   => BrokerAuthType.shoonyaStyle,
+        BrokerType.zerodha   => BrokerAuthType.oauth,
+        BrokerType.fyers     => BrokerAuthType.oauth,
       };
 
   /// Verify endpoint path on the price server.
@@ -76,6 +93,9 @@ enum BrokerType {
         BrokerType.kotakNeo  => '/broker/verify/kotak_neo',
         BrokerType.mstock    => '/broker/verify/mstock',
         BrokerType.shoonya   => '/broker/verify/shoonya',
+        BrokerType.zerodha   => '/broker/verify/zerodha',
+        BrokerType.fyers     => '/broker/verify/fyers',
+        BrokerType.groww     => '/broker/verify/groww',
       };
 
   static BrokerType? fromId(String id) => switch (id) {
@@ -86,6 +106,9 @@ enum BrokerType {
         'kotak_neo'  => BrokerType.kotakNeo,
         'mstock'     => BrokerType.mstock,
         'shoonya'    => BrokerType.shoonya,
+        'zerodha'    => BrokerType.zerodha,
+        'fyers'      => BrokerType.fyers,
+        'groww'      => BrokerType.groww,
         _            => null,
       };
 }
@@ -237,6 +260,20 @@ class BrokerConnectionInput {
         base['totp_secret'] = totpSecret ?? '';
         base['vendor_code'] = vendorCode ?? '';
         base['api_secret']  = apiSecret ?? '';
+
+      case BrokerType.zerodha:
+        // OAuth: user saves api_key + api_secret first; access_token set by OAuth callback
+        base['api_key']    = apiKey ?? '';
+        base['api_secret'] = apiSecret ?? '';
+
+      case BrokerType.fyers:
+        // OAuth: user saves app_id + app_secret first; access_token set by OAuth callback
+        base['app_id']     = clientId;    // Fyers uses app_id as the identifier
+        base['app_secret'] = apiSecret ?? '';
+
+      case BrokerType.groww:
+        base['client_id']    = clientId;
+        base['access_token'] = accessToken ?? '';
     }
 
     return base;

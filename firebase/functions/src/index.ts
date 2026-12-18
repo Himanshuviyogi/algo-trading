@@ -402,6 +402,7 @@ async function getUserFcmToken(uid: string): Promise<string | null> {
 
 async function callPlaceOrder(payload: PlaceOrderPayload): Promise<PlaceOrderResult> {
   const serviceSecret = process.env.PRICE_SERVER_SECRET ?? "";
+  console.log("[callPlaceOrder] Sending payload:", JSON.stringify(payload));
   let response;
   try {
     response = await axios.post<PlaceOrderResult>(
@@ -425,8 +426,12 @@ async function callPlaceOrder(payload: PlaceOrderPayload): Promise<PlaceOrderRes
 
   const data = response.data as any;
 
-  // Extract the most useful error string from whatever the server returned.
+  // Log the full response on any error for diagnostics
   if (response.status >= 400 || data?.success === false) {
+    console.error(
+      `[callPlaceOrder] HTTP ${response.status} from price server:`,
+      JSON.stringify(data).slice(0, 500)
+    );
     const serverMsg =
       data?.error ??
       data?.message ??
@@ -2967,5 +2972,81 @@ export const onMorningSummary = onSchedule(
     } catch (err) {
       console.error("[MorningSummary] Failed:", err instanceof Error ? err.message : err);
     }
+  }
+);
+
+// ── onOAuthBrokerReloginReminder ──────────────────────────────────────────────
+// Runs at 05:50 AM IST (00:20 UTC) Mon–Fri.
+// Finds users with Zerodha or Fyers connected and whose token expires before
+// 07:00 AM IST today, and sends a push notification prompting them to re-login.
+export const onOAuthBrokerReloginReminder = onSchedule(
+  {
+    schedule:       "20 0 * * 1-5",   // 00:20 UTC = 05:50 IST, Mon–Fri
+    region:         "us-central1",
+    timeoutSeconds: 120,
+  },
+  async (_context) => {
+    const db = getFirestore();
+    console.log("[OAuthRelogin] Checking for users who need to re-login...");
+
+    // token_expires_at is stored as ms epoch number.
+    // Tokens expire at 06:00 AM IST (Zerodha) or 06:30 AM IST (Fyers).
+    // We check for tokens that expire before 07:30 AM IST = 02:00 UTC.
+    const cutoffMs = Date.now() + (1.5 * 60 * 60 * 1000); // now + 1.5h
+
+    const oauthBrokers = ["zerodha", "fyers"];
+    let notifiedCount = 0;
+
+    for (const brokerId of oauthBrokers) {
+      // Query broker_connections subcollections where is_connected = true
+      // and token_expires_at <= cutoff (expires soon)
+      const snap = await db
+        .collectionGroup("broker_connections")
+        .where("broker_id",        "==", brokerId)
+        .where("is_connected",     "==", true)
+        .where("token_expires_at", "<=", cutoffMs)
+        .get();
+
+      for (const doc of snap.docs) {
+        // Extract uid from path: users/{uid}/broker_connections/{brokerId}
+        const pathParts = doc.ref.path.split("/");
+        const uid = pathParts[1];
+        if (!uid) continue;
+
+        const fcmToken = await getUserFcmToken(uid);
+        if (!fcmToken) continue;
+
+        const brokerName = brokerId === "zerodha" ? "Zerodha" : "Fyers";
+        const title = `Reconnect ${brokerName} for today's trading`;
+        const body  = `Your ${brokerName} session expires at ${brokerId === "zerodha" ? "6:00 AM" : "6:30 AM"}. Tap to re-login now.`;
+
+        try {
+          const message: Message = {
+            token: fcmToken,
+            notification: { title, body },
+            data: {
+              type:      "oauth_relogin",
+              broker_id: brokerId,
+              click_action: "FLUTTER_NOTIFICATION_CLICK",
+            },
+            android: {
+              notification: { priority: "high", channelId: "trading_alerts" },
+            },
+            apns: {
+              payload: {
+                aps: { sound: "default", badge: 1 },
+              },
+            },
+          };
+          await getMessaging().send(message);
+          notifiedCount++;
+          console.log(`[OAuthRelogin] Notified user ${uid} to re-login ${brokerName}`);
+        } catch (e) {
+          console.warn(`[OAuthRelogin] Failed to notify ${uid}:`, e);
+        }
+      }
+    }
+
+    console.log(`[OAuthRelogin] Sent ${notifiedCount} re-login reminder(s).`);
   }
 );

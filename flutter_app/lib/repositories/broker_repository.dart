@@ -137,11 +137,13 @@ class BrokerRepositoryImpl implements BrokerRepository {
     required String uid,
     required String brokerId,
   }) async {
+    final brokerType = BrokerType.fromId(brokerId);
+    final verifyPath = brokerType?.verifyPath ?? '/broker/verify';
     final token = await _getIdToken();
 
     final res = await http
         .post(
-          Uri.parse('$_priceServerUrl/broker/verify'),
+          Uri.parse('$_priceServerUrl$verifyPath'),
           headers: {
             'Content-Type':  'application/json',
             'Accept':        'application/json',

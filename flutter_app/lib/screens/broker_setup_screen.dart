@@ -242,8 +242,12 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
 
     // Connection (if any) for the currently selected broker
     BrokerConnection? existing;
+    String? activeBrokerId;
+    List<BrokerConnection> connected = [];
     if (state is BrokerLoaded) {
       existing = state.connectionFor(_selected);
+      activeBrokerId = state.activeBrokerId;
+      connected = state.connections.where((c) => c.isConnected).toList();
     }
 
     return SizedBox.expand(
@@ -262,7 +266,7 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
               _OnboardingStepBanner(),
               const SizedBox(height: 20),
             ],
-            _BrokerPicker(
+            _BrokerDropdown(
               selected: _selected,
               onChanged: (b) => setState(() => _selected = b),
               connectedIds: state is BrokerLoaded
@@ -272,6 +276,39 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
                       .toSet()
                   : const <BrokerType>{},
             ),
+            if (connected.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              GestureDetector(
+                onTap: () => showModalBottomSheet(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: Colors.transparent,
+                  builder: (_) => BlocProvider.value(
+                    value: context.read<BrokerCubit>(),
+                    child: _ConnectedBrokersSheet(connections: connected, activeBrokerId: activeBrokerId),
+                  ),
+                ),
+                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  const Icon(Icons.verified_rounded, size: 13, color: Color(0xFF087F83)),
+                  const SizedBox(width: 5),
+                  Text(
+                    'Manage Connections (${connected.length})',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF087F83)),
+                  ),
+                  const Icon(Icons.chevron_right_rounded, size: 14, color: Color(0xFF087F83)),
+                ]),
+              ),
+            ],
+            // ── Active broker selector ─────────────────────────────────────
+            // Only shown when the user has 2+ connected brokers so there is
+            // actually a choice to make. Single-broker users never see it.
+            if (connected.length >= 2) ...[
+              const SizedBox(height: 20),
+              _ActiveBrokerSection(
+                connectedBrokers: connected,
+                activeBrokerId: activeBrokerId,
+              ),
+            ],
             const SizedBox(height: 14),
             if (existing != null && existing.isConnected)
               _ConnectedCard(
@@ -302,74 +339,461 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
   }
 }
 
+// ── _ActiveBrokerSection ──────────────────────────────────────────────────────
+//
+// Shown only when 2+ brokers are connected. Renders a labelled card with one
+// radio row per connected broker. Tapping a row calls BrokerCubit.setActiveBroker
+// and writes active_broker_id to users/{uid} in Firestore.
+
+class _ActiveBrokerSection extends StatelessWidget {
+  const _ActiveBrokerSection({
+    required this.connectedBrokers,
+    required this.activeBrokerId,
+  });
+
+  final List<BrokerConnection> connectedBrokers;
+  final String? activeBrokerId;
+
+  /// The broker that will actually execute orders — matches activeBrokerId if
+  /// set and present, otherwise the BrokerLoaded.activeBroker fallback.
+  String _effectiveActiveId(List<BrokerConnection> connected, String? activeId) {
+    if (activeId != null && connected.any((c) => c.brokerId == activeId)) {
+      return activeId;
+    }
+    // Mirror the same fallback the engine uses: Angel One first, else first.
+    final angel = connected.cast<BrokerConnection?>().firstWhere(
+          (c) => c?.broker == BrokerType.angelOne,
+          orElse: () => null,
+        );
+    return (angel ?? connected.first).brokerId;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveId = _effectiveActiveId(connectedBrokers, activeBrokerId);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Section header
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE0F3F1),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Icon(Icons.bolt_rounded,
+                  color: Color(0xFF087F83), size: 15),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Active Broker',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                      color: Color(0xFF14253C),
+                    ),
+                  ),
+                  SizedBox(height: 1),
+                  Text(
+                    'All auto-trades execute through this account',
+                    style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        // Radio rows
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFD5E0ED)),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF14253C).withOpacity(0.03),
+                blurRadius: 8,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Column(
+            children: [
+              for (int i = 0; i < connectedBrokers.length; i++) ...[
+                if (i > 0)
+                  const Divider(
+                      height: 1, thickness: 1, color: Color(0xFFECF0F5)),
+                _ActiveBrokerRow(
+                  connection: connectedBrokers[i],
+                  isActive: connectedBrokers[i].brokerId == effectiveId,
+                  onSelect: () => context
+                      .read<BrokerCubit>()
+                      .setActiveBroker(connectedBrokers[i].brokerId),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ── _ActiveBrokerRow ──────────────────────────────────────────────────────────
+
+class _ActiveBrokerRow extends StatelessWidget {
+  const _ActiveBrokerRow({
+    required this.connection,
+    required this.isActive,
+    required this.onSelect,
+  });
+
+  final BrokerConnection connection;
+  final bool isActive;
+  final VoidCallback onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: isActive ? null : onSelect,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          children: [
+            // Broker logo / icon
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: isActive
+                    ? const Color(0xFFE0F3F1)
+                    : const Color(0xFFF4F7FC),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                Icons.account_balance_rounded,
+                size: 18,
+                color: isActive
+                    ? const Color(0xFF087F83)
+                    : const Color(0xFF64748B),
+              ),
+            ),
+            const SizedBox(width: 12),
+            // Broker name + client id
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    connection.displayName,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                      color: isActive
+                          ? const Color(0xFF087F83)
+                          : const Color(0xFF14253C),
+                    ),
+                  ),
+                  if (connection.clientId.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      connection.clientId,
+                      style: const TextStyle(
+                          fontSize: 11, color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            // Active badge OR radio indicator
+            if (isActive)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF087F83),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.bolt_rounded, color: Colors.white, size: 11),
+                    SizedBox(width: 3),
+                    Text(
+                      'ACTIVE',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                      color: const Color(0xFFD5E0ED), width: 1.5),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 // ── _BrokerPicker ─────────────────────────────────────────────────────────────
 //
 // Horizontal broker chips. Every BrokerType enum value shows up here
 // automatically; connected brokers get a small check badge.
 
-class _BrokerPicker extends StatelessWidget {
-  const _BrokerPicker({
+// ── _BrokerDropdown ──────────────────────────────────────────────────────────
+
+class _BrokerDropdown extends StatelessWidget {
+  const _BrokerDropdown({
     required this.selected,
     required this.onChanged,
     this.connectedIds = const <BrokerType>{},
   });
-
   final BrokerType selected;
   final ValueChanged<BrokerType> onChanged;
   final Set<BrokerType> connectedIds;
 
+  void _openSheet(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _BrokerPickerSheet(
+        selected: selected, connectedIds: connectedIds,
+        onChanged: (b) { onChanged(b); Navigator.of(context).pop(); },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 44,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: BrokerType.values.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 10),
-        itemBuilder: (context, i) {
-          final broker = BrokerType.values[i];
-          final isSelected = broker == selected;
-          final isConnected = connectedIds.contains(broker);
-          return GestureDetector(
-            onTap: () => onChanged(broker),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              decoration: BoxDecoration(
-                color: isSelected ? const Color(0xFF087F83) : Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: isSelected
-                      ? const Color(0xFF087F83)
-                      : const Color(0xFFD5E0ED),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    isConnected
-                        ? Icons.verified_rounded
-                        : Icons.account_balance_rounded,
-                    size: 15,
-                    color: isSelected ? Colors.white : const Color(0xFF087F83),
-                  ),
-                  const SizedBox(width: 7),
-                  Text(
-                    broker.displayName,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: isSelected ? Colors.white : const Color(0xFF14253C),
-                    ),
-                  ),
-                ],
-              ),
+    final isConn = connectedIds.contains(selected);
+    return GestureDetector(
+      onTap: () => _openSheet(context),
+      child: Container(
+        height: 50, padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF4F7FC), borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: const Color(0xFFD5E0ED)),
+        ),
+        child: Row(children: [
+          const Icon(Icons.account_balance_rounded, size: 16, color: Color(0xFF087F83)),
+          const SizedBox(width: 10),
+          Expanded(child: Text(selected.displayName, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF14253C)))),
+          if (isConn) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(color: const Color(0xFFE0F3EB), borderRadius: BorderRadius.circular(5)),
+              child: const Text('Connected', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF087F59))),
             ),
-          );
-        },
+            const SizedBox(width: 8),
+          ],
+          const Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: Color(0xFF64748B)),
+        ]),
       ),
     );
   }
 }
+
+// ── _BrokerPickerSheet ────────────────────────────────────────────────────────
+
+class _BrokerPickerSheet extends StatefulWidget {
+  const _BrokerPickerSheet({required this.selected, required this.onChanged, this.connectedIds = const <BrokerType>{}});
+  final BrokerType selected;
+  final ValueChanged<BrokerType> onChanged;
+  final Set<BrokerType> connectedIds;
+  @override
+  State<_BrokerPickerSheet> createState() => _BrokerPickerSheetState();
+}
+
+class _BrokerPickerSheetState extends State<_BrokerPickerSheet> {
+  final _searchCtrl = TextEditingController();
+  List<BrokerType> _filtered = BrokerType.values;
+  @override
+  void initState() {
+    super.initState();
+    _searchCtrl.addListener(() {
+      final q = _searchCtrl.text.toLowerCase();
+      setState(() { _filtered = BrokerType.values.where((b) => b.displayName.toLowerCase().contains(q)).toList(); });
+    });
+  }
+  @override
+  void dispose() { _searchCtrl.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const SizedBox(height: 10),
+        Container(width: 40, height: 4, decoration: BoxDecoration(color: Color(0xFFD5E0ED), borderRadius: BorderRadius.circular(2))),
+        const SizedBox(height: 16),
+        const Padding(padding: EdgeInsets.symmetric(horizontal: 20), child: Align(alignment: Alignment.centerLeft, child: Text('Select Broker', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)))),
+        const SizedBox(height: 12),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: TextField(
+            controller: _searchCtrl, autofocus: true,
+            decoration: InputDecoration(
+              hintText: 'Search broker…', hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+              prefixIcon: const Icon(Icons.search_rounded, size: 18), filled: true, fillColor: const Color(0xFFF4F7FC),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: const BorderSide(color: Color(0xFFD5E0ED))),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: const BorderSide(color: Color(0xFFD5E0ED))),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: const BorderSide(color: Color(0xFF087F83), width: 1.5)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.45),
+          child: ListView.builder(
+            shrinkWrap: true, itemCount: _filtered.length,
+            itemBuilder: (ctx, i) {
+              final b = _filtered[i];
+              final isSel  = b == widget.selected;
+              final isConn = widget.connectedIds.contains(b);
+              return ListTile(
+                onTap: () => widget.onChanged(b),
+                leading: Container(
+                  width: 36, height: 36,
+                  decoration: BoxDecoration(color: isSel ? const Color(0xFF087F83) : const Color(0xFFE8EEF7), borderRadius: BorderRadius.circular(8)),
+                  child: Icon(Icons.account_balance_rounded, size: 16, color: isSel ? Colors.white : const Color(0xFF087F83)),
+                ),
+                title: Text(b.displayName, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: isSel ? const Color(0xFF087F83) : const Color(0xFF14253C))),
+                trailing: isConn
+                    ? Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3), decoration: BoxDecoration(color: const Color(0xFFE0F3EB), borderRadius: BorderRadius.circular(5)), child: const Text('Connected', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF087F59))))
+                    : (isSel ? const Icon(Icons.check_rounded, size: 16, color: Color(0xFF087F83)) : null),
+              );
+            },
+          ),
+        ),
+        SizedBox(height: MediaQuery.of(context).padding.bottom + 16),
+      ]),
+    );
+  }
+}
+
+// ── _ConnectedBrokersSheet ────────────────────────────────────────────────────
+
+class _ConnectedBrokersSheet extends StatelessWidget {
+  const _ConnectedBrokersSheet({required this.connections, this.activeBrokerId});
+  final List<BrokerConnection> connections;
+  final String? activeBrokerId;
+
+  @override
+  Widget build(BuildContext context) {
+    final cubit = context.read<BrokerCubit>();
+    return Container(
+      decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const SizedBox(height: 10),
+        Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFD5E0ED), borderRadius: BorderRadius.circular(2))),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+          child: Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Connected Brokers', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              Text('\${connections.length} broker\${connections.length == 1 ? "" : "s"} connected', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+            ])),
+            IconButton(onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close_rounded, size: 20)),
+          ]),
+        ),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.5),
+          child: ListView.separated(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            itemCount: connections.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 8),
+            itemBuilder: (ctx, i) {
+              final c = connections[i];
+              final isActive = c.brokerId == activeBrokerId;
+              return Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF4F7FC), borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: isActive ? const Color(0xFF087F83) : const Color(0xFFD5E0ED)),
+                ),
+                child: Row(children: [
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Text(c.displayName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: Color(0xFF14253C))),
+                      if (isActive) ...[
+                        const SizedBox(width: 6),
+                        Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(color: const Color(0xFF087F83), borderRadius: BorderRadius.circular(4)),
+                          child: const Text('ACTIVE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800))),
+                      ],
+                    ]),
+                    const SizedBox(height: 2),
+                    Text(c.clientId.isNotEmpty ? c.clientId : '—', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                    if (c.lastVerifiedAt != null)
+                      Text('Verified \${c.lastVerifiedAt!.day}/\${c.lastVerifiedAt!.month}/\${c.lastVerifiedAt!.year}',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                  ])),
+                  const SizedBox(width: 8),
+                  Column(mainAxisSize: MainAxisSize.min, children: [
+                    if (!isActive)
+                      GestureDetector(
+                        onTap: () { cubit.setActiveBroker(c.brokerId); Navigator.of(context).pop(); },
+                        child: Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                          decoration: BoxDecoration(color: const Color(0xFFE0F3F1), borderRadius: BorderRadius.circular(7)),
+                          child: const Text('Set Active', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF087F83)))),
+                      ),
+                    const SizedBox(height: 6),
+                    GestureDetector(
+                      onTap: () { Navigator.of(context).pop(); cubit.delete(c.brokerId); },
+                      child: Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                        decoration: BoxDecoration(color: const Color(0xFFFFEEEE), borderRadius: BorderRadius.circular(7)),
+                        child: const Text('Remove', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFC43853)))),
+                    ),
+                  ]),
+                ]),
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(16, 8, 16, MediaQuery.of(context).padding.bottom + 16),
+          child: SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () => Navigator.of(context).pop(),
+              icon: const Icon(Icons.add_rounded, size: 16),
+              label: const Text('Add Another Broker'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF087F83), foregroundColor: Colors.white,
+                minimumSize: const Size.fromHeight(46), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
 
 // ── _ConnectedCard ────────────────────────────────────────────────────────────
 //
@@ -620,10 +1044,18 @@ class _SetupForm extends StatelessWidget {
           Container(width: 36, height: 36, decoration: BoxDecoration(color: const Color(0xFFE0F3F1), borderRadius: BorderRadius.circular(10)), child: const Icon(Icons.lock_outline_rounded, color: Color(0xFF087F83), size: 19)),
         ]),
         const SizedBox(height: 20),
-        if (broker == BrokerType.upstox)
-          _UpstoxForm(isSaving: isSaving, onSave: onSave)
-        else
-          _AngelOneForm(isSaving: isSaving, onSave: onSave),
+        switch (broker.authType) {
+          BrokerAuthType.totp => broker == BrokerType.upstox
+              ? _UpstoxForm(isSaving: isSaving, onSave: onSave)
+              : broker == BrokerType.aliceBlue
+                  ? _AliceBlueForm(isSaving: isSaving, onSave: onSave, broker: broker)
+                  : _AngelOneForm(isSaving: isSaving, onSave: onSave),
+          BrokerAuthType.tokenOnly => broker == BrokerType.dhan
+              ? _DhanForm(isSaving: isSaving, onSave: onSave)
+              : _MStockForm(isSaving: isSaving, onSave: onSave),
+          BrokerAuthType.kotakStyle  => _KotakNeoForm(isSaving: isSaving, onSave: onSave),
+          BrokerAuthType.shoonyaStyle => _ShoonyaForm(isSaving: isSaving, onSave: onSave),
+        },
       ]),
     );
   }
@@ -791,6 +1223,230 @@ class _AngelOneFormState extends State<_AngelOneForm> {
         ],
       ),
     );
+  }
+}
+
+// ── _AliceBlueForm ────────────────────────────────────────────────────────────
+class _AliceBlueForm extends StatefulWidget {
+  const _AliceBlueForm({this.isSaving = false, required this.onSave, required this.broker});
+  final bool isSaving;
+  final void Function(BrokerConnectionInput) onSave;
+  final BrokerType broker;
+  @override
+  State<_AliceBlueForm> createState() => _AliceBlueFormState();
+}
+class _AliceBlueFormState extends State<_AliceBlueForm> {
+  final _formKey = GlobalKey<FormState>();
+  final _clientIdCtrl = TextEditingController();
+  final _apiKeyCtrl   = TextEditingController();
+  final _totpCtrl     = TextEditingController();
+  bool _obscureApi  = true;
+  bool _obscureTotp = true;
+  @override
+  void dispose() { _clientIdCtrl.dispose(); _apiKeyCtrl.dispose(); _totpCtrl.dispose(); super.dispose(); }
+  void _submit() {
+    if (widget.isSaving || context.read<BrokerCubit>().state is BrokerSaving) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    widget.onSave(BrokerConnectionInput(broker: widget.broker, clientId: _clientIdCtrl.text.trim(), apiKey: _apiKeyCtrl.text.trim(), totpSecret: _totpCtrl.text.trim()));
+  }
+  @override
+  Widget build(BuildContext context) {
+    final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
+    return Form(key: _formKey, child: Column(children: [
+      _FormField(controller: _clientIdCtrl, label: 'User ID', hint: 'e.g. AB12345', icon: Icons.person_outline_rounded,
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'User ID is required' : null),
+      const SizedBox(height: 14),
+      _FormField(controller: _apiKeyCtrl, label: 'API Key', hint: 'Alice Blue ANT API key', icon: Icons.vpn_key_outlined,
+        obscureText: _obscureApi, suffixIcon: IconButton(icon: Icon(_obscureApi ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureApi = !_obscureApi)),
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'API key is required' : null),
+      const SizedBox(height: 14),
+      _FormField(controller: _totpCtrl, label: 'TOTP Secret', hint: 'Base-32 TOTP secret', icon: Icons.lock_outline_rounded,
+        obscureText: _obscureTotp, suffixIcon: IconButton(icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureTotp = !_obscureTotp)),
+        validator: (v) { if (v == null || v.trim().isEmpty) return 'TOTP secret is required'; final c = v.trim().replaceAll(' ', '').toUpperCase(); if (!RegExp(r'^[A-Z2-7=]+$').hasMatch(c)) return 'Enter a valid base-32 TOTP secret'; return null; }),
+      const Padding(padding: EdgeInsets.only(top: 8, bottom: 16), child: Align(alignment: Alignment.centerLeft, child: Text('Use the TOTP secret, not a live OTP.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
+      _ConnectButton(saving: saving, onPressed: _submit),
+    ]));
+  }
+}
+
+// ── _DhanForm ─────────────────────────────────────────────────────────────────
+class _DhanForm extends StatefulWidget {
+  const _DhanForm({this.isSaving = false, required this.onSave});
+  final bool isSaving;
+  final void Function(BrokerConnectionInput) onSave;
+  @override
+  State<_DhanForm> createState() => _DhanFormState();
+}
+class _DhanFormState extends State<_DhanForm> {
+  final _formKey       = GlobalKey<FormState>();
+  final _clientIdCtrl  = TextEditingController();
+  final _tokenCtrl     = TextEditingController();
+  bool _obscureToken = true;
+  @override
+  void dispose() { _clientIdCtrl.dispose(); _tokenCtrl.dispose(); super.dispose(); }
+  void _submit() {
+    if (widget.isSaving || context.read<BrokerCubit>().state is BrokerSaving) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    widget.onSave(BrokerConnectionInput(broker: BrokerType.dhan, clientId: _clientIdCtrl.text.trim(), accessToken: _tokenCtrl.text.trim()));
+  }
+  @override
+  Widget build(BuildContext context) {
+    final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
+    return Form(key: _formKey, child: Column(children: [
+      _FormField(controller: _clientIdCtrl, label: 'Client ID', hint: 'e.g. 1234567', icon: Icons.person_outline_rounded,
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'Client ID is required' : null),
+      const SizedBox(height: 14),
+      _FormField(controller: _tokenCtrl, label: 'Access Token', hint: 'Paste your Dhan access token', icon: Icons.key_rounded,
+        obscureText: _obscureToken, suffixIcon: IconButton(icon: Icon(_obscureToken ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureToken = !_obscureToken)),
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'Access token is required' : null),
+      const Padding(padding: EdgeInsets.only(top: 6, bottom: 16),
+        child: Align(alignment: Alignment.centerLeft,
+          child: Text('Get your access token: Dhan app → Profile → Data APIs → Access Token', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
+      _ConnectButton(saving: saving, onPressed: _submit),
+    ]));
+  }
+}
+
+// ── _MStockForm ───────────────────────────────────────────────────────────────
+class _MStockForm extends StatefulWidget {
+  const _MStockForm({this.isSaving = false, required this.onSave});
+  final bool isSaving;
+  final void Function(BrokerConnectionInput) onSave;
+  @override
+  State<_MStockForm> createState() => _MStockFormState();
+}
+class _MStockFormState extends State<_MStockForm> {
+  final _formKey      = GlobalKey<FormState>();
+  final _clientIdCtrl = TextEditingController();
+  final _apiKeyCtrl   = TextEditingController();
+  bool _obscureKey = true;
+  @override
+  void dispose() { _clientIdCtrl.dispose(); _apiKeyCtrl.dispose(); super.dispose(); }
+  void _submit() {
+    if (widget.isSaving || context.read<BrokerCubit>().state is BrokerSaving) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    widget.onSave(BrokerConnectionInput(broker: BrokerType.mstock, clientId: _clientIdCtrl.text.trim(), apiKey: _apiKeyCtrl.text.trim()));
+  }
+  @override
+  Widget build(BuildContext context) {
+    final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
+    return Form(key: _formKey, child: Column(children: [
+      _FormField(controller: _clientIdCtrl, label: 'Client ID', hint: 'Your MStock client ID', icon: Icons.person_outline_rounded,
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'Client ID is required' : null),
+      const SizedBox(height: 14),
+      _FormField(controller: _apiKeyCtrl, label: 'API Key', hint: 'MStock developer API key', icon: Icons.vpn_key_outlined,
+        obscureText: _obscureKey, suffixIcon: IconButton(icon: Icon(_obscureKey ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureKey = !_obscureKey)),
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'API key is required' : null),
+      const Padding(padding: EdgeInsets.only(top: 8, bottom: 16),
+        child: Align(alignment: Alignment.centerLeft, child: Text('Get API key from MStock developer portal.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
+      _ConnectButton(saving: saving, onPressed: _submit),
+    ]));
+  }
+}
+
+// ── _KotakNeoForm ─────────────────────────────────────────────────────────────
+class _KotakNeoForm extends StatefulWidget {
+  const _KotakNeoForm({this.isSaving = false, required this.onSave});
+  final bool isSaving;
+  final void Function(BrokerConnectionInput) onSave;
+  @override
+  State<_KotakNeoForm> createState() => _KotakNeoFormState();
+}
+class _KotakNeoFormState extends State<_KotakNeoForm> {
+  final _formKey         = GlobalKey<FormState>();
+  final _mobileCtrl      = TextEditingController();
+  final _consKeyCtrl     = TextEditingController();
+  final _consSecretCtrl  = TextEditingController();
+  final _pinCtrl         = TextEditingController();
+  final _totpCtrl        = TextEditingController();
+  bool _obscureSecret = true;
+  bool _obscurePin    = true;
+  bool _obscureTotp   = true;
+  @override
+  void dispose() { _mobileCtrl.dispose(); _consKeyCtrl.dispose(); _consSecretCtrl.dispose(); _pinCtrl.dispose(); _totpCtrl.dispose(); super.dispose(); }
+  void _submit() {
+    if (widget.isSaving || context.read<BrokerCubit>().state is BrokerSaving) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    widget.onSave(BrokerConnectionInput(broker: BrokerType.kotakNeo, mobile: _mobileCtrl.text.trim(), consumerKey: _consKeyCtrl.text.trim(), consumerSecret: _consSecretCtrl.text.trim(), pin: _pinCtrl.text.trim(), totpSecret: _totpCtrl.text.trim()));
+  }
+  @override
+  Widget build(BuildContext context) {
+    final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
+    return Form(key: _formKey, child: Column(children: [
+      _FormField(controller: _mobileCtrl, label: 'Mobile Number', hint: '10-digit registered mobile', icon: Icons.phone_android_rounded, keyboardType: TextInputType.phone,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
+        validator: (v) { if (v == null || v.trim().isEmpty) return 'Mobile number is required'; if (v.trim().length != 10) return 'Enter a valid 10-digit mobile number'; return null; }),
+      const SizedBox(height: 14),
+      _FormField(controller: _consKeyCtrl, label: 'Consumer Key', hint: 'From Kotak Neo developer portal', icon: Icons.vpn_key_outlined,
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'Consumer key is required' : null),
+      const SizedBox(height: 14),
+      _FormField(controller: _consSecretCtrl, label: 'Consumer Secret', hint: 'From Kotak Neo developer portal', icon: Icons.lock_outline_rounded,
+        obscureText: _obscureSecret, suffixIcon: IconButton(icon: Icon(_obscureSecret ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureSecret = !_obscureSecret)),
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'Consumer secret is required' : null),
+      const SizedBox(height: 14),
+      _FormField(controller: _pinCtrl, label: 'PIN', hint: '4-digit Kotak Neo PIN', icon: Icons.pin_outlined, keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(4)],
+        obscureText: _obscurePin, suffixIcon: IconButton(icon: Icon(_obscurePin ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscurePin = !_obscurePin)),
+        validator: (v) { if (v == null || v.trim().isEmpty) return 'PIN is required'; if (v.trim().length != 4) return 'PIN must be 4 digits'; return null; }),
+      const SizedBox(height: 14),
+      _FormField(controller: _totpCtrl, label: 'TOTP Secret', hint: 'Base-32 TOTP secret', icon: Icons.security_rounded,
+        obscureText: _obscureTotp, suffixIcon: IconButton(icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureTotp = !_obscureTotp)),
+        validator: (v) { if (v == null || v.trim().isEmpty) return 'TOTP secret is required'; return null; }),
+      const Padding(padding: EdgeInsets.only(top: 8, bottom: 16), child: Align(alignment: Alignment.centerLeft, child: Text('Get Consumer Key/Secret from neo.kotaksecurities.com → Developer APIs.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
+      _ConnectButton(saving: saving, onPressed: _submit),
+    ]));
+  }
+}
+
+// ── _ShoonyaForm ──────────────────────────────────────────────────────────────
+class _ShoonyaForm extends StatefulWidget {
+  const _ShoonyaForm({this.isSaving = false, required this.onSave});
+  final bool isSaving;
+  final void Function(BrokerConnectionInput) onSave;
+  @override
+  State<_ShoonyaForm> createState() => _ShoonyaFormState();
+}
+class _ShoonyaFormState extends State<_ShoonyaForm> {
+  final _formKey       = GlobalKey<FormState>();
+  final _userIdCtrl    = TextEditingController();
+  final _pinCtrl       = TextEditingController();
+  final _totpCtrl      = TextEditingController();
+  final _vendorCtrl    = TextEditingController();
+  final _apiSecretCtrl = TextEditingController();
+  bool _obscurePin    = true;
+  bool _obscureTotp   = true;
+  bool _obscureSecret = true;
+  @override
+  void dispose() { _userIdCtrl.dispose(); _pinCtrl.dispose(); _totpCtrl.dispose(); _vendorCtrl.dispose(); _apiSecretCtrl.dispose(); super.dispose(); }
+  void _submit() {
+    if (widget.isSaving || context.read<BrokerCubit>().state is BrokerSaving) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    widget.onSave(BrokerConnectionInput(broker: BrokerType.shoonya, clientId: _userIdCtrl.text.trim(), pin: _pinCtrl.text.trim(), totpSecret: _totpCtrl.text.trim(), vendorCode: _vendorCtrl.text.trim(), apiSecret: _apiSecretCtrl.text.trim()));
+  }
+  @override
+  Widget build(BuildContext context) {
+    final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
+    return Form(key: _formKey, child: Column(children: [
+      _FormField(controller: _userIdCtrl, label: 'User ID', hint: 'Your Shoonya user ID', icon: Icons.person_outline_rounded,
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'User ID is required' : null),
+      const SizedBox(height: 14),
+      _FormField(controller: _pinCtrl, label: 'Password', hint: 'Shoonya login password', icon: Icons.lock_outline_rounded,
+        obscureText: _obscurePin, suffixIcon: IconButton(icon: Icon(_obscurePin ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscurePin = !_obscurePin)),
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'Password is required' : null),
+      const SizedBox(height: 14),
+      _FormField(controller: _totpCtrl, label: 'TOTP Secret', hint: 'Base-32 TOTP secret', icon: Icons.security_rounded,
+        obscureText: _obscureTotp, suffixIcon: IconButton(icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureTotp = !_obscureTotp)),
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'TOTP secret is required' : null),
+      const SizedBox(height: 14),
+      _FormField(controller: _vendorCtrl, label: 'Vendor Code', hint: 'Provided by Shoonya/Finvasia', icon: Icons.business_rounded,
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'Vendor code is required' : null),
+      const SizedBox(height: 14),
+      _FormField(controller: _apiSecretCtrl, label: 'API Secret', hint: 'Provided by Shoonya/Finvasia', icon: Icons.shield_outlined,
+        obscureText: _obscureSecret, suffixIcon: IconButton(icon: Icon(_obscureSecret ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureSecret = !_obscureSecret)),
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'API secret is required' : null),
+      const Padding(padding: EdgeInsets.only(top: 8, bottom: 16), child: Align(alignment: Alignment.centerLeft, child: Text('Vendor code and API secret are provided when you register as a Shoonya API user.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
+      _ConnectButton(saving: saving, onPressed: _submit),
+    ]));
   }
 }
 
@@ -1054,10 +1710,18 @@ class _AngelOneFormSheetBodyState extends State<_AngelOneFormSheetBody> {
         final isSaving = state is BrokerSaving || _showOverlay;
         return Stack(
           children: [
-            if (widget.broker == BrokerType.upstox)
-              _UpstoxForm(isSaving: isSaving, onSave: _beginSave)
-            else
-              _AngelOneForm(isSaving: isSaving, onSave: _beginSave),
+            switch (widget.broker.authType) {
+              BrokerAuthType.totp => widget.broker == BrokerType.upstox
+                  ? _UpstoxForm(isSaving: isSaving, onSave: _beginSave)
+                  : widget.broker == BrokerType.aliceBlue
+                      ? _AliceBlueForm(isSaving: isSaving, onSave: _beginSave, broker: widget.broker)
+                      : _AngelOneForm(isSaving: isSaving, onSave: _beginSave),
+              BrokerAuthType.tokenOnly => widget.broker == BrokerType.dhan
+                  ? _DhanForm(isSaving: isSaving, onSave: _beginSave)
+                  : _MStockForm(isSaving: isSaving, onSave: _beginSave),
+              BrokerAuthType.kotakStyle   => _KotakNeoForm(isSaving: isSaving, onSave: _beginSave),
+              BrokerAuthType.shoonyaStyle => _ShoonyaForm(isSaving: isSaving, onSave: _beginSave),
+            },
             // Always in tree — AnimatedOpacity handles visibility.
             Positioned.fill(
               child: IgnorePointer(
@@ -1191,9 +1855,15 @@ class _HelpCardState extends State<_HelpCard> {
             const Divider(height: 1, indent: 16, endIndent: 16),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-              child: widget.broker == BrokerType.upstox
-                  ? _buildUpstoxSteps()
-                  : _buildAngelOneSteps(),
+              child: switch (widget.broker) {
+                BrokerType.upstox    => _buildUpstoxSteps(),
+                BrokerType.dhan      => _buildDhanSteps(),
+                BrokerType.aliceBlue => _buildAliceBlueSteps(),
+                BrokerType.kotakNeo  => _buildKotakNeoSteps(),
+                BrokerType.mstock    => _buildMStockSteps(),
+                BrokerType.shoonya   => _buildShoonyaSteps(),
+                _                    => _buildAngelOneSteps(),
+              },
             ),
           ],
         ],
@@ -1250,6 +1920,57 @@ class _HelpCardState extends State<_HelpCard> {
       ],
     );
   }
+
+  Widget _buildDhanSteps() {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _step('1', 'Open Dhan app', 'Go to Profile → Data APIs → Access Token'),
+      _step('2', 'Generate Access Token', 'Tap "Generate Token" — it creates a daily token valid until market close.', highlight: true),
+      _step('3', 'Copy and paste', 'Copy the full token and paste it into the Access Token field above.'),
+      _step('4', 'Whitelist our server IP', 'In Dhan API settings add 31.172.87.141 as the allowed IP.', highlight: true),
+      _securityNote(),
+    ]);
+  }
+
+  Widget _buildAliceBlueSteps() {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _step('1', 'Create API app', 'Log in at ant.aliceblueonline.com → Apps → Create App. Set any redirect URL.'),
+      _step('2', 'Copy API Key', 'From the app details page, copy your API Key.'),
+      _step('3', 'Get TOTP Secret', 'Alice Blue app → Security → Enable TOTP → save the base-32 secret shown.', highlight: true),
+      _step('4', 'Whitelist our server IP', 'In ANT platform → Apps → Edit → IP Whitelist → add 31.172.87.141.', highlight: true),
+      _securityNote(),
+    ]);
+  }
+
+  Widget _buildKotakNeoSteps() {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _step('1', 'Register as developer', 'Visit neo.kotaksecurities.com → Developer APIs → Register. You will receive a Consumer Key and Consumer Secret.'),
+      _step('2', 'Enable TOTP', 'Kotak Neo app → Settings → Security → Enable TOTP. Save the secret key.', highlight: true),
+      _step('3', 'Whitelist our server IP', 'In developer portal add 31.172.87.141 as allowed IP.', highlight: true),
+      _step('4', 'Enter your mobile and PIN', 'Use the mobile number registered with Kotak Neo and your login PIN.'),
+      _securityNote(),
+    ]);
+  }
+
+  Widget _buildMStockSteps() {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _step('1', 'Visit MStock developer portal', 'Go to mstock.trade → API → Developer Portal → Create App.'),
+      _step('2', 'Copy API Key', 'From the app details copy the API Key.'),
+      _step('3', 'Whitelist our server IP', 'In developer settings add 31.172.87.141 as allowed IP.', highlight: true),
+      _step('4', 'Find your Client ID', 'Your Client ID is shown in MStock app → Profile.'),
+      _securityNote(),
+    ]);
+  }
+
+  Widget _buildShoonyaSteps() {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _step('1', 'Register for API access', 'Contact Shoonya/Finvasia at shoonya.com to register as an API user. You will receive a Vendor Code and API Secret.'),
+      _step('2', 'Enable TOTP', 'Shoonya app → Profile → Security → Enable TOTP. Save the base-32 secret.', highlight: true),
+      _step('3', 'Note your User ID', 'Your User ID is the same as your Shoonya login ID.'),
+      _step('4', 'Whitelist our server IP', 'Ask Shoonya support to whitelist 31.172.87.141 for your account.', highlight: true),
+      _securityNote(),
+    ]);
+  }
+
 
   Widget _securityNote() {
     return Container(

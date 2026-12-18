@@ -1,47 +1,97 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:equatable/equatable.dart';
 
+// ── BrokerAuthType ────────────────────────────────────────────────────────────
+
+/// How a broker authenticates — drives which form fields are shown.
+enum BrokerAuthType {
+  /// API key + Client ID + PIN + TOTP (Angel One, Upstox, Alice Blue)
+  totp,
+  /// Access token or API key only — no TOTP (Dhan, MStock)
+  tokenOnly,
+  /// Two-step login with consumer key + TOTP (Kotak Neo)
+  kotakStyle,
+  /// Form-encoded login with vendor code + API secret (Shoonya)
+  shoonyaStyle,
+}
+
 // ── BrokerType ────────────────────────────────────────────────────────────────
 
-/// Supported brokers. Add a new value here when expanding to more brokers.
+/// All supported brokers. Add a new value + metadata here to add a broker.
 enum BrokerType {
   angelOne,
-  upstox;
+  upstox,
+  dhan,
+  aliceBlue,
+  kotakNeo,
+  mstock,
+  shoonya;
 
-  /// Human-readable display name.
   String get displayName => switch (this) {
-        BrokerType.angelOne => 'Angel One',
-        BrokerType.upstox => 'Upstox',
+        BrokerType.angelOne  => 'Angel One',
+        BrokerType.upstox    => 'Upstox',
+        BrokerType.dhan      => 'Dhan',
+        BrokerType.aliceBlue => 'Alice Blue',
+        BrokerType.kotakNeo  => 'Kotak Neo',
+        BrokerType.mstock    => 'MStock',
+        BrokerType.shoonya   => 'Shoonya',
       };
 
-  /// Firestore document ID for this broker.
   String get id => switch (this) {
-        BrokerType.angelOne => 'angel_one',
-        BrokerType.upstox => 'upstox',
+        BrokerType.angelOne  => 'angel_one',
+        BrokerType.upstox    => 'upstox',
+        BrokerType.dhan      => 'dhan',
+        BrokerType.aliceBlue => 'alice_blue',
+        BrokerType.kotakNeo  => 'kotak_neo',
+        BrokerType.mstock    => 'mstock',
+        BrokerType.shoonya   => 'shoonya',
       };
 
-  /// Icon asset path for this broker.
   String get iconAsset => switch (this) {
-        BrokerType.angelOne => 'assets/images/angel_one_logo.png',
-        BrokerType.upstox => 'assets/images/upstox_logo.png',
+        BrokerType.angelOne  => 'assets/images/angel_one_logo.png',
+        BrokerType.upstox    => 'assets/images/upstox_logo.png',
+        BrokerType.dhan      => 'assets/images/dhan_logo.png',
+        BrokerType.aliceBlue => 'assets/images/aliceblue_logo.png',
+        BrokerType.kotakNeo  => 'assets/images/kotakneo_logo.png',
+        BrokerType.mstock    => 'assets/images/mstock_logo.png',
+        BrokerType.shoonya   => 'assets/images/shoonya_logo.png',
+      };
+
+  BrokerAuthType get authType => switch (this) {
+        BrokerType.angelOne  => BrokerAuthType.totp,
+        BrokerType.upstox    => BrokerAuthType.totp,
+        BrokerType.aliceBlue => BrokerAuthType.totp,
+        BrokerType.dhan      => BrokerAuthType.tokenOnly,
+        BrokerType.mstock    => BrokerAuthType.tokenOnly,
+        BrokerType.kotakNeo  => BrokerAuthType.kotakStyle,
+        BrokerType.shoonya   => BrokerAuthType.shoonyaStyle,
+      };
+
+  /// Verify endpoint path on the price server.
+  String get verifyPath => switch (this) {
+        BrokerType.angelOne  => '/broker/verify',
+        BrokerType.upstox    => '/broker/verify',
+        BrokerType.dhan      => '/broker/verify/dhan',
+        BrokerType.aliceBlue => '/broker/verify/alice_blue',
+        BrokerType.kotakNeo  => '/broker/verify/kotak_neo',
+        BrokerType.mstock    => '/broker/verify/mstock',
+        BrokerType.shoonya   => '/broker/verify/shoonya',
       };
 
   static BrokerType? fromId(String id) => switch (id) {
-        'angel_one' => BrokerType.angelOne,
-        'upstox' => BrokerType.upstox,
-        _ => null,
+        'angel_one'  => BrokerType.angelOne,
+        'upstox'     => BrokerType.upstox,
+        'dhan'       => BrokerType.dhan,
+        'alice_blue' => BrokerType.aliceBlue,
+        'kotak_neo'  => BrokerType.kotakNeo,
+        'mstock'     => BrokerType.mstock,
+        'shoonya'    => BrokerType.shoonya,
+        _            => null,
       };
 }
 
 // ── BrokerConnection ──────────────────────────────────────────────────────────
 
-/// Represents a saved broker connection for a user.
-///
-/// Stored at: `users/{uid}/broker_connections/{broker_id}`
-///
-/// Sensitive fields (totpSecret, pin) are write-only — they are never
-/// read back into this model. The model only tracks connection status and
-/// the non-sensitive client ID so the UI can show who is connected.
 class BrokerConnection extends Equatable {
   const BrokerConnection({
     required this.brokerId,
@@ -52,39 +102,24 @@ class BrokerConnection extends Equatable {
     required this.createdAt,
   });
 
-  /// Firestore document ID — same as [broker.id] (e.g. "angel_one").
   final String brokerId;
-
   final BrokerType broker;
-
-  /// The broker's client/user ID (e.g. Angel One client code like "A123456").
-  /// Not sensitive — safe to display in the UI.
   final String clientId;
-
-  /// True when the price server has successfully verified the credentials.
   final bool isConnected;
-
-  /// Timestamp of last successful credential verification by the price server.
   final DateTime? lastVerifiedAt;
-
   final DateTime createdAt;
 
-  // ── Derived ────────────────────────────────────────────────────────────────
-
   String get displayName => broker.displayName;
-
   String get statusLabel => isConnected ? 'Connected' : 'Not connected';
-
-  // ── fromFirestore ──────────────────────────────────────────────────────────
 
   factory BrokerConnection.fromFirestore(DocumentSnapshot doc) {
     final d = doc.data() as Map<String, dynamic>;
     final brokerType = BrokerType.fromId(d['broker_id'] as String? ?? '');
     return BrokerConnection(
-      brokerId:       d['broker_id']  as String? ?? doc.id,
-      broker:         brokerType      ?? BrokerType.angelOne,
-      clientId:       d['client_id']  as String? ?? '',
-      isConnected:    d['is_connected'] as bool? ?? false,
+      brokerId:       d['broker_id']    as String? ?? doc.id,
+      broker:         brokerType        ?? BrokerType.angelOne,
+      clientId:       d['client_id']    as String? ?? '',
+      isConnected:    d['is_connected'] as bool?   ?? false,
       lastVerifiedAt: d['last_verified_at'] is Timestamp
           ? (d['last_verified_at'] as Timestamp).toDate()
           : null,
@@ -94,9 +129,6 @@ class BrokerConnection extends Equatable {
     );
   }
 
-  // ── toFirestore ────────────────────────────────────────────────────────────
-
-  /// Safe fields only — never includes totpSecret or pin.
   Map<String, dynamic> toFirestore() => {
         'broker_id':        brokerId,
         'client_id':        clientId,
@@ -107,83 +139,106 @@ class BrokerConnection extends Equatable {
         'created_at': Timestamp.fromDate(createdAt),
       };
 
-  // ── copyWith ───────────────────────────────────────────────────────────────
-
-  BrokerConnection copyWith({
-    bool? isConnected,
-    DateTime? lastVerifiedAt,
-  }) =>
+  BrokerConnection copyWith({bool? isConnected, DateTime? lastVerifiedAt}) =>
       BrokerConnection(
         brokerId:       brokerId,
         broker:         broker,
         clientId:       clientId,
-        isConnected:    isConnected     ?? this.isConnected,
-        lastVerifiedAt: lastVerifiedAt  ?? this.lastVerifiedAt,
+        isConnected:    isConnected    ?? this.isConnected,
+        lastVerifiedAt: lastVerifiedAt ?? this.lastVerifiedAt,
         createdAt:      createdAt,
       );
 
   @override
-  List<Object?> get props => [
-        brokerId,
-        broker,
-        clientId,
-        isConnected,
-        lastVerifiedAt,
-        createdAt,
-      ];
+  List<Object?> get props =>
+      [brokerId, broker, clientId, isConnected, lastVerifiedAt, createdAt];
 }
 
 // ── BrokerConnectionInput ─────────────────────────────────────────────────────
 
-/// Input DTO used when saving a new or updated broker connection.
-///
-/// Angel One fields:
-///   - clientId   : Angel One client code (e.g. "A123456")
-///   - pin        : 4-digit MPIN
-///   - totpSecret : base-32 TOTP secret from Angel One security settings
-///   - apiKey     : the user's own SmartAPI app key (required for real orders)
-///
-/// Upstox fields:
-///   - apiKey     : the user's Upstox app API key (required)
-///   - pin        : the user's 6-digit Upstox PIN
-///   - totpSecret : base-32 TOTP secret from Upstox security settings
-///   - clientId   : not needed — the price server derives user_id after verify
+/// Input DTO for saving a new or updated broker connection.
+/// Each broker stores only the fields it needs in Firestore.
 class BrokerConnectionInput {
   const BrokerConnectionInput({
     required this.broker,
-    required this.clientId,
-    required this.totpSecret,
-    required this.pin,
+    // Shared / common
+    this.clientId = '',
     this.apiKey,
+    this.pin,
+    this.totpSecret,
+    // Dhan
+    this.accessToken,
+    // Kotak Neo
+    this.consumerKey,
+    this.consumerSecret,
+    this.mobile,
+    // Shoonya
+    this.vendorCode,
+    this.apiSecret,
   });
 
   final BrokerType broker;
   final String clientId;
-
-  /// Optional Angel One SmartAPI app key belonging to THIS user's account.
-  /// Required for real order execution in the user's own broker account:
-  /// Angel One authorizes order placement only for the client that owns the
-  /// API key, so per-user keys are the multi-account execution path. When
-  /// empty, the platform key is used (works only for the platform owner's
-  /// account — suitable for demos/paper flows).
   final String? apiKey;
+  final String? pin;
+  final String? totpSecret;
+  final String? accessToken;
+  final String? consumerKey;
+  final String? consumerSecret;
+  final String? mobile;
+  final String? vendorCode;
+  final String? apiSecret;
 
-  /// TOTP secret key (base-32 encoded) used by the price server to generate
-  /// time-based OTPs for Angel One programmatic login.
-  final String totpSecret;
+  Map<String, dynamic> toFirestore() {
+    final base = <String, dynamic>{
+      'broker_id':    broker.id,
+      'is_connected': false,
+      'created_at':   Timestamp.fromDate(DateTime.now()),
+      'updated_at':   FieldValue.serverTimestamp(),
+    };
 
-  /// Angel One 4-digit MPIN.
-  final String pin;
+    switch (broker) {
+      case BrokerType.angelOne:
+        base['client_id']   = clientId;
+        base['totp_secret'] = totpSecret ?? '';
+        base['pin']         = pin ?? '';
+        if (apiKey != null && apiKey!.trim().isNotEmpty) {
+          base['api_key'] = apiKey!.trim();
+        }
 
-  Map<String, dynamic> toFirestore() => {
-        'broker_id':    broker.id,
-        'client_id':    clientId,
-        if (apiKey != null && apiKey!.trim().isNotEmpty)
-          'api_key':    apiKey!.trim(),
-        'totp_secret':  totpSecret,
-        'pin':          pin,
-        'is_connected': false, // set to true by price server after verification
-        'created_at':   Timestamp.fromDate(DateTime.now()),
-        'updated_at':   FieldValue.serverTimestamp(),
-      };
+      case BrokerType.upstox:
+        base['api_key']     = apiKey ?? '';
+        base['pin']         = pin ?? '';
+        base['totp_secret'] = totpSecret ?? '';
+
+      case BrokerType.dhan:
+        base['client_id']    = clientId;
+        base['access_token'] = accessToken ?? '';
+
+      case BrokerType.aliceBlue:
+        base['client_id']   = clientId;
+        base['api_key']     = apiKey ?? '';
+        base['totp_secret'] = totpSecret ?? '';
+
+      case BrokerType.kotakNeo:
+        base['consumer_key']    = consumerKey ?? '';
+        base['consumer_secret'] = consumerSecret ?? '';
+        base['mobile']          = mobile ?? '';
+        base['pin']             = pin ?? '';
+        base['totp_secret']     = totpSecret ?? '';
+
+      case BrokerType.mstock:
+        base['client_id'] = clientId;
+        base['api_key']   = apiKey ?? '';
+
+      case BrokerType.shoonya:
+        base['client_id']   = clientId;
+        base['pin']         = pin ?? '';
+        base['totp_secret'] = totpSecret ?? '';
+        base['vendor_code'] = vendorCode ?? '';
+        base['api_secret']  = apiSecret ?? '';
+    }
+
+    return base;
+  }
 }

@@ -131,11 +131,12 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
           final connected =
               state.connections.where((c) => c.isConnected).toList();
           if (connected.isNotEmpty) {
+            // Preselect the user's active broker, not always Angel One.
+            final activeBrokerId = state.activeBrokerId;
             final preferred = connected.firstWhere(
-              (c) => c.broker == BrokerType.angelOne,
+              (c) => c.brokerId == activeBrokerId,
               orElse: () => connected.first,
             );
-            // Defer so we don't call setState inside build.
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) {
                 setState(() {
@@ -145,8 +146,25 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
               }
             });
           } else {
-            // No connected broker — still mark done so we don't loop.
             _initialPreselect = true;
+          }
+
+        // After initial preselect, keep _selected in sync when the user
+        // changes their active broker from the connected-brokers sheet or
+        // the active-broker section — the activeBrokerId stream fires a new
+        // BrokerLoaded and we follow it automatically.
+        } else if (state is BrokerLoaded && _initialPreselect) {
+          final activeBrokerId = state.activeBrokerId;
+          if (activeBrokerId != null) {
+            final match = state.connections.firstWhere(
+              (c) => c.brokerId == activeBrokerId && c.isConnected,
+              orElse: () => state.connections.first,
+            );
+            if (match.broker != _selected) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) setState(() => _selected = match.broker);
+              });
+            }
           }
         }
 

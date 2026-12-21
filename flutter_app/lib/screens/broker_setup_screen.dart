@@ -1994,10 +1994,12 @@ class _HelpCardState extends State<_HelpCard> {
 
   Widget _buildDhanSteps() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Open Dhan app', 'Go to Profile → Data APIs → Access Token'),
+      _step('1', 'Open Dhan web', 'Go to web.dhan.co → Profile → DhanHQ APIs → Access Token'),
       _step('2', 'Generate Access Token', 'Tap "Generate Token" — it creates a daily token valid until market close.', highlight: true),
       _step('3', 'Copy and paste', 'Copy the full token and paste it into the Access Token field above.'),
-      _step('4', 'Whitelist our server IP', 'In Dhan API settings add 103.147.160.74 as the allowed IP.', highlight: true),
+      _step('4', 'Whitelist trading server IP',
+          'In Dhan API settings → Static IP Setting → add the IP shown in your profile under "Trading Server IP". Check the profile screen for the current IP before whitelisting.',
+          highlight: true),
       _securityNote(),
     ]);
   }

@@ -10,9 +10,203 @@ import '../repositories/broker_repository.dart';
 import 'dart:convert';
 import 'dart:ui' show ImageFilter;
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:shimmer/shimmer.dart';
+
+// ── Callback URL helpers ───────────────────────────────────────────────────────
+//
+// The OAuth brokers (Zerodha, Fyers) require the user to register a redirect /
+// callback URL in their developer portals. That URL is:
+//
+//   {server_base}/oauth/callback/{broker_slug}
+//
+// where {server_base} is built from the user's assigned_ip stored in Firestore.
+// When no IP has been assigned we fall back to the hard-coded default so the
+// screen still works during development.
+//
+// Set [bypassIpCheck] = true to skip the "no IP assigned" warning, which is
+// useful for testing without a real assigned IP.
+
+const bool kBypassIpCheck = true; // ← flip to false to enforce IP assignment
+
+const String _kDefaultServerBase = 'http://31.172.87.141:3002';
+const int    _kDefaultServerPort = 3002;
+
+/// Returns the OAuth callback URL for a given broker slug, using
+/// the supplied [assignedIp].  Falls back to [_kDefaultServerBase] when
+/// [assignedIp] is null or empty.
+String callbackUrlFor(String brokerSlug, String? assignedIp) {
+  final base = (assignedIp != null && assignedIp.isNotEmpty)
+      ? 'http://$assignedIp:$_kDefaultServerPort'
+      : _kDefaultServerBase;
+  return '$base/oauth/callback/$brokerSlug';
+}
+
+/// Slug used in callback URL paths.
+extension BrokerCallbackSlug on BrokerType {
+  String? get callbackSlug {
+    switch (this) {
+      case BrokerType.zerodha:
+        return 'zerodha';
+      case BrokerType.fyers:
+        return 'fyers';
+      default:
+        return null; // non-OAuth brokers have no callback URL
+    }
+  }
+}
+
+// ── _CallbackUrlChip ──────────────────────────────────────────────────────────
+//
+// Fetches the user's assigned_ip from Firestore, builds the callback URL and
+// shows a compact copyable chip. Used in the _HelpCard guide and inside the
+// _OAuthForm so the user has the URL handy when registering the app.
+class _CallbackUrlChip extends StatefulWidget {
+  const _CallbackUrlChip({super.key, required this.broker});
+  final BrokerType broker;
+
+  @override
+  State<_CallbackUrlChip> createState() => _CallbackUrlChipState();
+}
+
+class _CallbackUrlChipState extends State<_CallbackUrlChip> {
+  String? _assignedIp;
+  bool    _loading  = true;
+  bool    _copied   = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchIp();
+  }
+
+  Future<void> _fetchIp() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .get();
+      final ip = snap.data()?['assigned_ip'] as String?;
+      if (mounted) setState(() { _assignedIp = ip; _loading = false; });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _copy(String url) async {
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!mounted) return;
+    setState(() => _copied = true);
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (mounted) setState(() => _copied = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final slug = widget.broker.callbackSlug;
+    if (slug == null) return const SizedBox.shrink();
+
+    final hasIp    = _assignedIp != null && _assignedIp!.isNotEmpty;
+    final url      = callbackUrlFor(slug, _assignedIp);
+    final showWarn = !kBypassIpCheck && !hasIp;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Label row
+        Row(children: [
+          const Icon(Icons.link_rounded, size: 14, color: Color(0xFF087F83)),
+          const SizedBox(width: 5),
+          const Text(
+            'Your callback URL',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF14253C)),
+          ),
+          if (!kBypassIpCheck && !hasIp && !_loading) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF3CD),
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(color: const Color(0xFFFFD97D)),
+              ),
+              child: const Text('no IP assigned', style: TextStyle(fontSize: 10, color: Color(0xFF856404), fontWeight: FontWeight.w600)),
+            ),
+          ],
+        ]),
+        const SizedBox(height: 6),
+        // URL chip
+        if (_loading)
+          Shimmer.fromColors(
+            baseColor: const Color(0xFFD5E0ED),
+            highlightColor: const Color(0xFFF8FAFC),
+            child: Container(height: 38, decoration: BoxDecoration(
+              color: Colors.white, borderRadius: BorderRadius.circular(9),
+            )),
+          )
+        else
+          GestureDetector(
+            onTap: () => _copy(url),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0FAF9),
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: showWarn ? const Color(0xFFFFD97D) : const Color(0xFFB2D8D3)),
+              ),
+              child: Row(children: [
+                Expanded(
+                  child: Text(
+                    url,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                      color: Color(0xFF087F83),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  child: _copied
+                      ? const Icon(Icons.check_circle_rounded, size: 18, color: Color(0xFF087F59), key: ValueKey('check'))
+                      : const Icon(Icons.copy_rounded, size: 16, color: Color(0xFF087F83), key: ValueKey('copy')),
+                ),
+              ]),
+            ),
+          ),
+        // Warning when no IP and bypass is off
+        if (showWarn) ...[
+          const SizedBox(height: 6),
+          const Text(
+            'No server IP has been assigned to your account. The default server IP will be used. Go to Profile → Server IP to request one.',
+            style: TextStyle(fontSize: 11, color: Color(0xFF856404), height: 1.4),
+          ),
+        ] else if (hasIp) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Uses your assigned server: $_assignedIp',
+            style: const TextStyle(fontSize: 10, color: Color(0xFF52647B)),
+          ),
+        ] else ...[
+          const SizedBox(height: 4),
+          const Text(
+            'Uses default server (IP not yet assigned to your account).',
+            style: TextStyle(fontSize: 10, color: Color(0xFF52647B)),
+          ),
+        ],
+      ],
+    );
+  }
+}
 
 // ── BrokerSetupScreen ─────────────────────────────────────────────────────────
 //
@@ -40,34 +234,79 @@ class BrokerSetupScreen extends StatefulWidget {
 }
 
 class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
-  // ── selected broker (picker) ───────────────────────────────────────────────
-  //
-  // Tracks which broker chip is active. Starts at Angel One.
-  // ONLY auto-preselects on the FIRST load (when _initialPreselect is false)
-  // so that the user can freely switch chips afterwards without getting
-  // snapped back to the connected broker on every BrokerLoaded rebuild.
   BrokerType _selected = BrokerType.angelOne;
-  bool _initialPreselect = false; // flips to true once we've auto-preselected
-
-  // ── overlay latch ──────────────────────────────────────────────────────────
-  //
-  // Keeps the overlay visible from the moment the user taps "Connect" until
-  // either navigation fires (onboarding) or the connected-card is fully
-  // rendered (standalone). Set eagerly in _submit() — not in the listener —
-  // so there is zero frame gap between the tap and the overlay appearing.
+  BrokerLoaded? _lastLoaded;
+  bool _editing = false;
+  bool _reconfiguring = false;
   bool _showOverlay = false;
+  bool _oauthPending = false;
+  final ScrollController _scroll = ScrollController();
 
-  /// Called by the form's submit button directly, before cubit.save().
-  /// Setting _showOverlay here (synchronously, in the same frame as the tap)
-  /// guarantees the overlay is visible on the very first build after the tap.
-  void _beginSave(BrokerConnectionInput input) {
-    setState(() => _showOverlay = true);
-    // Dismiss keyboard after the overlay is on screen, not before —
-    // avoids the keyboard-dismiss layout animation fighting the overlay.
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _top() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) FocusScope.of(context).unfocus();
+      if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
+    });
+  }
+
+  void _openEditor(BrokerType broker, {bool reconfigure = false}) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _selected = broker;
+      _editing = true;
+      _reconfiguring = reconfigure;
+      _oauthPending = false;
+    });
+    _top();
+  }
+
+  void _closeEditor() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _editing = false;
+      _reconfiguring = false;
+      _oauthPending = false;
+    });
+    _top();
+  }
+
+  void _beginSave(BrokerConnectionInput input) {
+    if (_showOverlay || context.read<BrokerCubit>().state is BrokerSaving) return;
+    setState(() {
+      _showOverlay = true;
+      _oauthPending = _selected.authType == BrokerAuthType.oauth;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) FocusManager.instance.primaryFocus?.unfocus();
     });
     context.read<BrokerCubit>().save(input);
+  }
+
+  Future<void> _completeConnection() async {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: const Text('Broker connected successfully'),
+      backgroundColor: const Color(0xFF087F59),
+      behavior: SnackBarBehavior.floating,
+      margin: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ));
+    if (widget.isOnboarding) {
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if (!mounted) return;
+      await widget.onDone?.call();
+      if (mounted) context.go('/home/dashboard');
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    if (!mounted) return;
+    _closeEditor();
+    setState(() => _showOverlay = false);
   }
 
   @override
@@ -75,283 +314,270 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
     return BlocConsumer<BrokerCubit, BrokerState>(
       listener: (context, state) async {
         if (state is BrokerSaveSuccess) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Row(
-                children: [
-                  Icon(Icons.check_circle_rounded,
-                      color: Colors.white, size: 18),
-                  SizedBox(width: 10),
-                  Text('Broker connected successfully'),
-                ],
-              ),
-              backgroundColor: const Color(0xFF087F59),
-              behavior: SnackBarBehavior.floating,
-              margin: const EdgeInsets.all(16),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-            ),
-          );
-          if (widget.isOnboarding) {
-            await Future<void>.delayed(const Duration(milliseconds: 350));
-            if (!mounted) return;
-            await widget.onDone?.call();
-            if (context.mounted) context.go('/home/dashboard');
+          if (_oauthPending) {
+            // Saving OAuth keys isn't a finished connection. Keep the form
+            // mounted for the broker's authorization step.
+            setState(() => _showOverlay = false);
           } else {
-            // Wait for Firestore stream to push BrokerLoaded (connected-card)
-            // before dropping the overlay so there is no form flash.
-            await Future<void>.delayed(const Duration(milliseconds: 350));
-            if (mounted) setState(() => _showOverlay = false);
+            await _completeConnection();
           }
-        }
-
-        if (state is BrokerSaveFailed) {
-          if (mounted) setState(() => _showOverlay = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Row(
-                children: [
-                  const Icon(Icons.error_outline_rounded,
-                      color: Colors.white, size: 18),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(state.message)),
-                ],
-              ),
-              backgroundColor: const Color(0xFFC43853),
-              behavior: SnackBarBehavior.floating,
-              margin: const EdgeInsets.all(16),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-            ),
-          );
+        } else if (state is BrokerSaveFailed) {
+          if (!mounted) return;
+          setState(() {
+            _showOverlay = false;
+            _oauthPending = false;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(state.message),
+            backgroundColor: const Color(0xFFC43853),
+            behavior: SnackBarBehavior.floating,
+            margin: const EdgeInsets.all(16),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ));
         }
       },
       builder: (context, state) {
+        if (state is BrokerLoaded) _lastLoaded = state;
         final isSaving = state is BrokerSaving || _showOverlay;
-
-        // Auto-preselect: runs exactly ONCE when the first BrokerLoaded
-        // arrives. After that the user owns _selected freely.
-        if (state is BrokerLoaded && !_initialPreselect) {
-          final connected =
-              state.connections.where((c) => c.isConnected).toList();
-          if (connected.isNotEmpty) {
-            // Preselect the user's active broker, not always Angel One.
-            final activeBrokerId = state.activeBrokerId;
-            final preferred = connected.firstWhere(
-              (c) => c.brokerId == activeBrokerId,
-              orElse: () => connected.first,
-            );
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) {
-                setState(() {
-                  _selected = preferred.broker;
-                  _initialPreselect = true;
-                });
-              }
-            });
-          } else {
-            _initialPreselect = true;
-          }
-
-        // After initial preselect, keep _selected in sync when the user
-        // changes their active broker from the connected-brokers sheet or
-        // the active-broker section — the activeBrokerId stream fires a new
-        // BrokerLoaded and we follow it automatically.
-        } else if (state is BrokerLoaded && _initialPreselect) {
-          final activeBrokerId = state.activeBrokerId;
-          if (activeBrokerId != null) {
-            final match = state.connections.firstWhere(
-              (c) => c.brokerId == activeBrokerId && c.isConnected,
-              orElse: () => state.connections.first,
-            );
-            if (match.broker != _selected) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) setState(() => _selected = match.broker);
-              });
-            }
-          }
-        }
-
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            const Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [Color(0xFFF4F7FC), Color(0xFFE0F3F1), Color(0xFFDCE8FC)],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                  ),
-                ),
+        return PopScope(
+          canPop: !_editing && !isSaving,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _editing && !isSaving) _closeEditor();
+          },
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const Positioned.fill(child: DecoratedBox(
+                decoration: BoxDecoration(gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFFF3F9FC), Color(0xFFDDF2EB), Color(0xFFDCE7FB)],
+                )),
+              )),
+              Scaffold(
+                backgroundColor: Colors.transparent,
+                resizeToAvoidBottomInset: true,
+                appBar: _appBar(context, isSaving),
+                body: _buildBody(context, state, isSaving),
+                bottomNavigationBar: _buildFloatingAddButton(isSaving),
               ),
-            ),
-            Scaffold(
-              backgroundColor: Colors.transparent,
-              appBar: _buildAppBar(context),
-              body: SizedBox.expand(
-                child: _buildBody(context, state, isSaving),
-              ),
-            ),
-            // Overlay is always in the tree — AnimatedOpacity drives
-            // visibility so it fades in/out instead of popping.
-            Positioned.fill(
-              child: IgnorePointer(
+              Positioned.fill(child: IgnorePointer(
                 ignoring: !isSaving,
                 child: AnimatedOpacity(
-                  opacity: isSaving ? 1.0 : 0.0,
+                  opacity: isSaving ? 1 : 0,
                   duration: const Duration(milliseconds: 160),
-                  curve: Curves.easeOut,
                   child: const _BrokerSavingOverlay(),
                 ),
-              ),
-            ),
-          ],
+              )),
+            ],
+          ),
         );
       },
     );
   }
 
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    return AppBar(
-      backgroundColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      titleSpacing: widget.isOnboarding ? 20 : 0,
-      automaticallyImplyLeading: !widget.isOnboarding,
-      leading: widget.isOnboarding
-          ? null // no back button during onboarding
-          : IconButton(
-        icon: const Icon(Icons.arrow_back_ios_new_rounded,
-            color: Color(0xFF14253C), size: 20),
-        onPressed: () => Navigator.of(context).pop(),
-      ),
-      title: Text(
-        widget.isOnboarding ? 'Connect Your Broker' : 'Broker Setup',
-        style: const TextStyle(
-          fontWeight: FontWeight.w800,
-          fontSize: 20,
-          color: Color(0xFF14253C),
-        ),
-      ),
-      actions: widget.isOnboarding
-          ? [
+  PreferredSizeWidget _appBar(BuildContext context, bool saving) => AppBar(
+    backgroundColor: Colors.transparent,
+    surfaceTintColor: Colors.transparent,
+    elevation: 0,
+    scrolledUnderElevation: 0,
+    automaticallyImplyLeading: false,
+    titleSpacing: widget.isOnboarding && !_editing ? 18 : 0,
+    leading: (!widget.isOnboarding || _editing) ? IconButton(
+      tooltip: 'Back',
+      onPressed: saving ? null : () {
+        if (_editing) {
+          _closeEditor();
+        } else {
+          Navigator.of(context).maybePop();
+        }
+      },
+      icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19, color: Color(0xFF14253C)),
+    ) : null,
+    title: Text(
+      _editing ? (_reconfiguring ? 'Reconfigure broker' : 'Add broker')
+          : widget.isOnboarding ? 'Connect Your Broker' : 'Broker Setup',
+      style: const TextStyle(color: Color(0xFF14253C), fontSize: 20, fontWeight: FontWeight.w800),
+    ),
+    actions: [
+      if (widget.isOnboarding && !_editing)
         TextButton(
-          onPressed: () async {
+          onPressed: saving ? null : () async {
             await widget.onDone?.call();
-            if (context.mounted) context.go('/home/dashboard');
+            if (mounted) context.go('/home/dashboard');
           },
-          child: const Text(
-            'Skip',
-            style: TextStyle(
-              color: Color(0xFF52647B),
-              fontWeight: FontWeight.w600,
-              fontSize: 14,
+          child: const Text('Skip'),
+        )
+      else
+        const Padding(
+          padding: EdgeInsets.only(right: 18),
+          child: Icon(Icons.shield_outlined, color: Color(0xFF087F83), size: 22),
+        ),
+    ],
+  );
+
+  // Scaffold reserves the footer's height, so the last list item is
+  // never obscured by the floating CTA. No footer while editing credentials.
+  Widget? _buildFloatingAddButton(bool saving) {
+    final linked = _lastLoaded?.connections.where((c) => c.isConnected)
+        .map((c) => c.broker).toSet() ?? <BrokerType>{};
+    if (_editing || _oauthPending || linked.isEmpty) return null;
+    final available = BrokerType.values.where((b) => !linked.contains(b)).toList();
+    if (available.isEmpty) return null;
+
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: Container(
+        height: 54,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(17),
+          gradient: const LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [Color(0xFF087B83), Color(0xFF129889)],
+          ),
+          boxShadow: const [
+            BoxShadow(color: Color(0x33117F83), blurRadius: 16, offset: Offset(0, 6)),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(17),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: saving ? null : () => _openEditor(available.first),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 17),
+              child: Row(children: [
+                Icon(Icons.add_circle_outline_rounded, color: Colors.white, size: 22),
+                SizedBox(width: 9),
+                Expanded(child: Text('Add another broker', textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Colors.white))),
+                SizedBox(width: 9),
+                Icon(Icons.arrow_forward_rounded, color: Colors.white, size: 19),
+              ]),
             ),
           ),
         ),
-      ]
-          : null,
+      ),
     );
   }
 
-  Widget _buildBody(BuildContext context, BrokerState state, bool isSaving) {
-    // Show layout-matched shimmer on initial load (no data yet)
-    if (state is BrokerLoading) {
+  Widget _buildBody(BuildContext context, BrokerState state, bool saving) {
+    if (state is BrokerLoading && _lastLoaded == null && !_editing) {
       return const _BrokerSkeleton();
     }
-
-    // Connection (if any) for the currently selected broker
-    BrokerConnection? existing;
-    String? activeBrokerId;
-    List<BrokerConnection> connected = [];
-    if (state is BrokerLoaded) {
-      existing = state.connectionFor(_selected);
-      activeBrokerId = state.activeBrokerId;
-      connected = state.connections.where((c) => c.isConnected).toList();
+    final loaded = _lastLoaded;
+    final connected = loaded?.connections.where((c) => c.isConnected).toList()
+        ?? <BrokerConnection>[];
+    final linkedTypes = connected.map((c) => c.broker).toSet();
+    final available = BrokerType.values.where((b) => !linkedTypes.contains(b)).toList();
+    BrokerConnection? active;
+    // Same fallback as the original ActiveBrokerSection.
+    for (final c in connected) {
+      if (c.brokerId == loaded?.activeBrokerId) { active = c; break; }
     }
+    if (active == null) {
+      for (final c in connected) {
+        if (c.broker == BrokerType.angelOne) { active = c; break; }
+      }
+    }
+    if (active == null && connected.isNotEmpty) active = connected.first;
+    final currentActive = active;
+    final showEditor = _editing || currentActive == null || _oauthPending;
+    final formOptions = _reconfiguring
+        ? <BrokerType>[_selected]
+        : <BrokerType>{_selected, ...available}.toList();
+    final displayBroker = showEditor ? _selected : currentActive!.broker;
 
-    return SizedBox.expand(
+    return SafeArea(
+      top: false,
       child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(
-          20,
-          12,
-          20,
-          MediaQuery.of(context).padding.bottom + 24,
-        ),
+        controller: _scroll,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Onboarding progress hint
-            if (widget.isOnboarding) ...[
+            if (widget.isOnboarding && !_editing) ...[
               _OnboardingStepBanner(),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
             ],
-            _BrokerDropdown(
-              selected: _selected,
-              onChanged: (b) => setState(() => _selected = b),
-              connectedIds: state is BrokerLoaded
-                  ? state.connections
-                      .where((c) => c.isConnected)
-                      .map((c) => c.broker)
-                      .toSet()
-                  : const <BrokerType>{},
-            ),
-            if (connected.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              GestureDetector(
-                onTap: () => showModalBottomSheet(
-                  context: context,
-                  isScrollControlled: true,
-                  backgroundColor: Colors.transparent,
-                  builder: (_) => BlocProvider.value(
-                    value: context.read<BrokerCubit>(),
-                    child: _ConnectedBrokersSheet(connections: connected, activeBrokerId: activeBrokerId),
+            if (showEditor) ...[
+              if (!_reconfiguring) ...[
+                _BrokerGlassCard(
+                  padding: const EdgeInsets.all(12),
+                  child: DropdownButton<BrokerType>(
+                    value: _selected,
+                    isExpanded: true,
+                    underline: const SizedBox.shrink(),
+                    borderRadius: BorderRadius.circular(14),
+                    dropdownColor: const Color(0xFFF1FAFA),
+                    icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                    items: formOptions.map((b) => DropdownMenuItem<BrokerType>(
+                      value: b,
+                      child: Row(children: [
+                        _FrostBrokerIcon(broker: b, size: 32),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(b.displayName, overflow: TextOverflow.ellipsis)),
+                      ]),
+                    )).toList(),
+                    onChanged: saving || _oauthPending ? null : (b) {
+                      if (b == null) return;
+                      FocusManager.instance.primaryFocus?.unfocus();
+                      setState(() => _selected = b);
+                    },
                   ),
                 ),
-                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  const Icon(Icons.verified_rounded, size: 13, color: Color(0xFF087F83)),
-                  const SizedBox(width: 5),
-                  Text(
-                    'Manage Connections (${connected.length})',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF087F83)),
-                  ),
-                  const Icon(Icons.chevron_right_rounded, size: 14, color: Color(0xFF087F83)),
-                ]),
-              ),
-            ],
-            // ── Active broker selector ─────────────────────────────────────
-            // Only shown when the user has 2+ connected brokers so there is
-            // actually a choice to make. Single-broker users never see it.
-            if (connected.length >= 2) ...[
-              const SizedBox(height: 20),
-              _ActiveBrokerSection(
-                connectedBrokers: connected,
-                activeBrokerId: activeBrokerId,
-              ),
-            ],
-            const SizedBox(height: 14),
-            if (existing != null && existing.isConnected)
-              _ConnectedCard(
-                connection: existing,
-                isSaving: isSaving,
-              )
-            else
+                const SizedBox(height: 12),
+              ],
               _SetupForm(
+                key: ValueKey(_selected),
                 broker: _selected,
-                isSaving: isSaving,
+                isSaving: saving,
                 isOnboarding: widget.isOnboarding,
                 onSave: _beginSave,
+                onOAuthComplete: () {
+                  if (!mounted) return;
+                  // Clear pending before completing; OAuth form reloads cubit.
+                  setState(() {
+                    _oauthPending = false;
+                    _showOverlay = true;
+                  });
+                  _completeConnection();
+                },
               ),
+              if (_editing) ...[
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: saving ? null : _closeEditor,
+                  child: const Text('Cancel', style: TextStyle(color: Color(0xFF52647B))),
+                ),
+              ],
+            ] else ...[
+              _FrostSectionTitle(title: 'Broker connections', trailing: '${connected.length} connected'),
+              const SizedBox(height: 12),
+              _FrostRail(
+                activeBroker: currentActive!,
+                connectedBrokers: connected,
+                saving: saving,
+                onSelect: (connection) {
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  context.read<BrokerCubit>().setActiveBroker(connection.brokerId);
+                },
+                onConfigure: (connection) => _openEditor(connection.broker, reconfigure: true),
+                onRemove: (connection) => _confirmBrokerDisconnect(context, connection),
+              ),
+            ],
             const SizedBox(height: 14),
-            _HelpCard(broker: _selected),
-            // Onboarding skip nudge at bottom
-            if (widget.isOnboarding) ...[
+            _HelpCard(key: ValueKey(displayBroker), broker: displayBroker),
+            if (widget.isOnboarding && !_editing) ...[
               const SizedBox(height: 8),
               _SkipNudge(onSkip: () async {
+                if (saving) return;
                 await widget.onDone?.call();
-                if (context.mounted) context.go('/home/dashboard');
+                if (mounted) context.go('/home/dashboard');
               }),
             ],
           ],
@@ -361,697 +587,351 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
   }
 }
 
-// ── _ActiveBrokerSection ──────────────────────────────────────────────────────
-//
-// Shown only when 2+ brokers are connected. Renders a labelled card with one
-// radio row per connected broker. Tapping a row calls BrokerCubit.setActiveBroker
-// and writes active_broker_id to users/{uid} in Firestore.
+class _FrostSectionTitle extends StatelessWidget {
+  const _FrostSectionTitle({required this.title, required this.trailing});
+  final String title, trailing;
+  @override
+  Widget build(BuildContext context) => Row(children: [
+    Expanded(child: Text(title, style: const TextStyle(fontSize: 14,
+        fontWeight: FontWeight.w800, color: Color(0xFF14253C)))),
+    Text(trailing, style: const TextStyle(fontSize: 11, color: Color(0xFF52647B))),
+  ]);
+}
 
-class _ActiveBrokerSection extends StatelessWidget {
-  const _ActiveBrokerSection({
-    required this.connectedBrokers,
-    required this.activeBrokerId,
-  });
+// Only fixed public broker domains are sent to the icon service.
+// No account identifiers, credentials, or tokens are used in image URLs.
+class _FrostBrokerIcon extends StatelessWidget {
+  const _FrostBrokerIcon({required this.broker, this.size = 42});
+  final BrokerType broker;
+  final double size;
 
-  final List<BrokerConnection> connectedBrokers;
-  final String? activeBrokerId;
-
-  /// The broker that will actually execute orders — matches activeBrokerId if
-  /// set and present, otherwise the BrokerLoaded.activeBroker fallback.
-  String _effectiveActiveId(List<BrokerConnection> connected, String? activeId) {
-    if (activeId != null && connected.any((c) => c.brokerId == activeId)) {
-      return activeId;
-    }
-    // Mirror the same fallback the engine uses: Angel One first, else first.
-    final angel = connected.cast<BrokerConnection?>().firstWhere(
-          (c) => c?.broker == BrokerType.angelOne,
-          orElse: () => null,
-        );
-    return (angel ?? connected.first).brokerId;
-  }
+  static const Map<BrokerType, String> _domains = {
+    BrokerType.angelOne: 'angelone.in',
+    BrokerType.upstox: 'upstox.com',
+    BrokerType.dhan: 'dhan.co',
+    BrokerType.aliceBlue: 'aliceblueonline.com',
+    BrokerType.mstock: 'mstock.com',
+    BrokerType.kotakNeo: 'kotakneo.com',
+    BrokerType.shoonya: 'shoonya.com',
+    BrokerType.groww: 'groww.in',
+    BrokerType.zerodha: 'zerodha.com',
+    BrokerType.fyers: 'fyers.in',
+  };
 
   @override
   Widget build(BuildContext context) {
-    final effectiveId = _effectiveActiveId(connectedBrokers, activeBrokerId);
+    final name = broker.displayName.trim();
+    final fallback = Text(
+      name.isEmpty ? 'B' : name[0].toUpperCase(),
+      style: TextStyle(fontWeight: FontWeight.w800, fontSize: size * .43, color: const Color(0xFF087F83)),
+    );
+    final domain = _domains[broker];
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Section header
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(7),
-              decoration: BoxDecoration(
-                color: const Color(0xFFE0F3F1),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Icon(Icons.bolt_rounded,
-                  color: Color(0xFF087F83), size: 15),
-            ),
-            const SizedBox(width: 10),
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Active Broker',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13,
-                      color: Color(0xFF14253C),
-                    ),
-                  ),
-                  SizedBox(height: 1),
-                  Text(
-                    'All auto-trades execute through this account',
-                    style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                  ),
-                ],
-              ),
-            ),
-          ],
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [Colors.white, Color(0xFFE3F1F2)],
         ),
-        const SizedBox(height: 10),
-        // Radio rows
-        Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFD5E0ED)),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFF14253C).withOpacity(0.03),
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-            ],
+        border: Border.all(color: Colors.white),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: domain == null ? fallback : ClipRRect(
+        borderRadius: BorderRadius.circular(7),
+        child: Image.network(
+          Uri.https('www.google.com', '/s2/favicons', {'domain': domain, 'sz': '128'}).toString(),
+          width: size - 12,
+          height: size - 12,
+          fit: BoxFit.contain,
+          excludeFromSemantics: true,
+          frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+            if (wasSynchronouslyLoaded || frame != null) return child;
+            return fallback;
+          },
+          errorBuilder: (context, error, stackTrace) => fallback,
+        ),
+      ),
+    );
+  }
+}
+
+// One unified rail. Active account appears first and isn't repeated.
+class _FrostRail extends StatelessWidget {
+  const _FrostRail({
+    required this.activeBroker,
+    required this.connectedBrokers,
+    required this.saving,
+    required this.onSelect,
+    required this.onConfigure,
+    required this.onRemove,
+  });
+
+  final BrokerConnection activeBroker;
+  final List<BrokerConnection> connectedBrokers;
+  final bool saving;
+  final ValueChanged<BrokerConnection> onSelect, onConfigure, onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final ordered = [
+      activeBroker,
+      ...connectedBrokers.where((c) => c.brokerId != activeBroker.brokerId),
+    ];
+
+    return Stack(
+      children: [
+        if (ordered.length > 1)
+          Positioned(
+            left: 5,
+            top: 25,
+            bottom: 34,
+            width: 1.5,
+            child: DecoratedBox(decoration: BoxDecoration(
+              color: const Color(0xFF9DBFBC),
+              borderRadius: BorderRadius.circular(2),
+            )),
           ),
-          child: Column(
-            children: [
-              for (int i = 0; i < connectedBrokers.length; i++) ...[
-                if (i > 0)
-                  const Divider(
-                      height: 1, thickness: 1, color: Color(0xFFECF0F5)),
-                _ActiveBrokerRow(
-                  connection: connectedBrokers[i],
-                  isActive: connectedBrokers[i].brokerId == effectiveId,
-                  onSelect: () => context
-                      .read<BrokerCubit>()
-                      .setActiveBroker(connectedBrokers[i].brokerId),
+        Column(
+          children: [
+            for (var i = 0; i < ordered.length; i++)
+              Padding(
+                key: ValueKey(ordered[i].brokerId),
+                padding: EdgeInsets.only(bottom: i == ordered.length - 1 ? 0 : 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 21),
+                      child: Container(
+                        width: 12, height: 12,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: i == 0 ? const Color(0xFF0D8B7B) : const Color(0xFF9CBDB9),
+                          border: Border.all(color: const Color(0xFFE8F5F0), width: 2),
+                          boxShadow: i == 0 ? const [
+                            BoxShadow(color: Color(0x440D8B7B), blurRadius: 7, spreadRadius: 2),
+                          ] : null,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: i == 0
+                          ? _ConnectedCard(
+                        connection: ordered[i],
+                        isSaving: saving,
+                        onConfigure: () => onConfigure(ordered[i]),
+                        onRemove: () => onRemove(ordered[i]),
+                      )
+                          : _FrostBrokerRow(
+                        connection: ordered[i],
+                        onSelect: saving ? null : () => onSelect(ordered[i]),
+                        onConfigure: saving ? null : () => onConfigure(ordered[i]),
+                        onRemove: saving ? null : () => onRemove(ordered[i]),
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ],
-          ),
+              ),
+          ],
         ),
       ],
     );
   }
 }
 
-// ── _ActiveBrokerRow ──────────────────────────────────────────────────────────
-
-class _ActiveBrokerRow extends StatelessWidget {
-  const _ActiveBrokerRow({
-    required this.connection,
-    required this.isActive,
-    required this.onSelect,
-  });
-
+class _FrostBrokerMenu extends StatelessWidget {
+  const _FrostBrokerMenu({required this.connection, this.onConfigure, this.onRemove});
   final BrokerConnection connection;
-  final bool isActive;
-  final VoidCallback onSelect;
+  final VoidCallback? onConfigure, onRemove;
 
   @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: isActive ? null : onSelect,
-      borderRadius: BorderRadius.circular(14),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          children: [
-            // Broker logo / icon
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: isActive
-                    ? const Color(0xFFE0F3F1)
-                    : const Color(0xFFF4F7FC),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(
-                Icons.account_balance_rounded,
-                size: 18,
-                color: isActive
-                    ? const Color(0xFF087F83)
-                    : const Color(0xFF64748B),
-              ),
-            ),
-            const SizedBox(width: 12),
-            // Broker name + client id
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    connection.displayName,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13,
-                      color: isActive
-                          ? const Color(0xFF087F83)
-                          : const Color(0xFF14253C),
-                    ),
-                  ),
-                  if (connection.clientId.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      connection.clientId,
-                      style: const TextStyle(
-                          fontSize: 11, color: Color(0xFF64748B)),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            // Active badge OR radio indicator
-            if (isActive)
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF087F83),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.bolt_rounded, color: Colors.white, size: 11),
-                    SizedBox(width: 3),
-                    Text(
-                      'ACTIVE',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.4,
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else
-              Container(
-                width: 20,
-                height: 20,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                      color: const Color(0xFFD5E0ED), width: 1.5),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => PopupMenuButton<String>(
+    enabled: onConfigure != null || onRemove != null,
+    tooltip: 'Manage ${connection.displayName}',
+    icon: const Icon(Icons.more_vert_rounded, size: 19, color: Color(0xFF52647B)),
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints(minWidth: 148),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+    color: const Color(0xFFF4FCFA),
+    onSelected: (value) {
+      if (value == 'configure') onConfigure?.call();
+      if (value == 'remove') onRemove?.call();
+    },
+    itemBuilder: (_) => [
+      if (onConfigure != null)
+        const PopupMenuItem(value: 'configure', child: Text('Reconfigure')),
+      if (onRemove != null)
+        const PopupMenuItem(value: 'remove', child: Text('Disconnect',
+            style: TextStyle(color: Color(0xFFC43853)))),
+    ],
+  );
 }
 
-// ── _BrokerPicker ─────────────────────────────────────────────────────────────
-//
-// Horizontal broker chips. Every BrokerType enum value shows up here
-// automatically; connected brokers get a small check badge.
-
-// ── _BrokerDropdown ──────────────────────────────────────────────────────────
-
-class _BrokerDropdown extends StatelessWidget {
-  const _BrokerDropdown({
-    required this.selected,
-    required this.onChanged,
-    this.connectedIds = const <BrokerType>{},
-  });
-  final BrokerType selected;
-  final ValueChanged<BrokerType> onChanged;
-  final Set<BrokerType> connectedIds;
-
-  void _openSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _BrokerPickerSheet(
-        selected: selected, connectedIds: connectedIds,
-        onChanged: (b) { onChanged(b); Navigator.of(context).pop(); },
-      ),
-    );
-  }
-
+class _FrostBrokerRow extends StatelessWidget {
+  const _FrostBrokerRow({required this.connection,
+    required this.onSelect, required this.onConfigure, required this.onRemove});
+  final BrokerConnection connection;
+  final VoidCallback? onSelect, onConfigure, onRemove;
   @override
-  Widget build(BuildContext context) {
-    final isConn = connectedIds.contains(selected);
-    return GestureDetector(
-      onTap: () => _openSheet(context),
-      child: Container(
-        height: 50, padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF4F7FC), borderRadius: BorderRadius.circular(9),
-          border: Border.all(color: const Color(0xFFD5E0ED)),
-        ),
-        child: Row(children: [
-          const Icon(Icons.account_balance_rounded, size: 16, color: Color(0xFF087F83)),
-          const SizedBox(width: 10),
-          Expanded(child: Text(selected.displayName, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF14253C)))),
-          if (isConn) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(color: const Color(0xFFE0F3EB), borderRadius: BorderRadius.circular(5)),
-              child: const Text('Connected', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF087F59))),
-            ),
-            const SizedBox(width: 8),
-          ],
-          const Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: Color(0xFF64748B)),
-        ]),
-      ),
-    );
-  }
-}
-
-// ── _BrokerPickerSheet ────────────────────────────────────────────────────────
-
-class _BrokerPickerSheet extends StatefulWidget {
-  const _BrokerPickerSheet({required this.selected, required this.onChanged, this.connectedIds = const <BrokerType>{}});
-  final BrokerType selected;
-  final ValueChanged<BrokerType> onChanged;
-  final Set<BrokerType> connectedIds;
-  @override
-  State<_BrokerPickerSheet> createState() => _BrokerPickerSheetState();
-}
-
-class _BrokerPickerSheetState extends State<_BrokerPickerSheet> {
-  final _searchCtrl = TextEditingController();
-  List<BrokerType> _filtered = BrokerType.values;
-  @override
-  void initState() {
-    super.initState();
-    _searchCtrl.addListener(() {
-      final q = _searchCtrl.text.toLowerCase();
-      setState(() { _filtered = BrokerType.values.where((b) => b.displayName.toLowerCase().contains(q)).toList(); });
-    });
-  }
-  @override
-  void dispose() { _searchCtrl.dispose(); super.dispose(); }
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const SizedBox(height: 10),
-        Container(width: 40, height: 4, decoration: BoxDecoration(color: Color(0xFFD5E0ED), borderRadius: BorderRadius.circular(2))),
-        const SizedBox(height: 16),
-        const Padding(padding: EdgeInsets.symmetric(horizontal: 20), child: Align(alignment: Alignment.centerLeft, child: Text('Select Broker', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)))),
-        const SizedBox(height: 12),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: TextField(
-            controller: _searchCtrl, autofocus: true,
-            decoration: InputDecoration(
-              hintText: 'Search broker…', hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
-              prefixIcon: const Icon(Icons.search_rounded, size: 18), filled: true, fillColor: const Color(0xFFF4F7FC),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: const BorderSide(color: Color(0xFFD5E0ED))),
-              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: const BorderSide(color: Color(0xFFD5E0ED))),
-              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: const BorderSide(color: Color(0xFF087F83), width: 1.5)),
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.45),
-          child: ListView.builder(
-            shrinkWrap: true, itemCount: _filtered.length,
-            itemBuilder: (ctx, i) {
-              final b = _filtered[i];
-              final isSel  = b == widget.selected;
-              final isConn = widget.connectedIds.contains(b);
-              return ListTile(
-                onTap: () => widget.onChanged(b),
-                leading: Container(
-                  width: 36, height: 36,
-                  decoration: BoxDecoration(color: isSel ? const Color(0xFF087F83) : const Color(0xFFE8EEF7), borderRadius: BorderRadius.circular(8)),
-                  child: Icon(Icons.account_balance_rounded, size: 16, color: isSel ? Colors.white : const Color(0xFF087F83)),
-                ),
-                title: Text(b.displayName, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: isSel ? const Color(0xFF087F83) : const Color(0xFF14253C))),
-                trailing: isConn
-                    ? Container(padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3), decoration: BoxDecoration(color: const Color(0xFFE0F3EB), borderRadius: BorderRadius.circular(5)), child: const Text('Connected', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF087F59))))
-                    : (isSel ? const Icon(Icons.check_rounded, size: 16, color: Color(0xFF087F83)) : null),
-              );
-            },
-          ),
-        ),
-        SizedBox(height: MediaQuery.of(context).padding.bottom + 16),
-      ]),
-    );
-  }
-}
-
-// ── _ConnectedBrokersSheet ────────────────────────────────────────────────────
-
-class _ConnectedBrokersSheet extends StatelessWidget {
-  const _ConnectedBrokersSheet({required this.connections, this.activeBrokerId});
-  final List<BrokerConnection> connections;
-  final String? activeBrokerId;
-
-  @override
-  Widget build(BuildContext context) {
-    final cubit = context.read<BrokerCubit>();
-    return Container(
-      decoration: const BoxDecoration(color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const SizedBox(height: 10),
-        Container(width: 40, height: 4, decoration: BoxDecoration(color: const Color(0xFFD5E0ED), borderRadius: BorderRadius.circular(2))),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+  Widget build(BuildContext context) => _BrokerGlassCard(
+    padding: const EdgeInsets.fromLTRB(10, 5, 3, 5),
+    child: Row(children: [
+      Expanded(child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onSelect,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
           child: Row(children: [
+            _FrostBrokerIcon(broker: connection.broker, size: 37),
+            const SizedBox(width: 8),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('Connected Brokers', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              Text('\${connections.length} broker\${connections.length == 1 ? "" : "s"} connected', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+              Text(connection.displayName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF14253C))),
+              const SizedBox(height: 3),
+              Text(connection.clientId.isEmpty ? 'Connected' : connection.clientId,
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF52647B))),
             ])),
-            IconButton(onPressed: () => Navigator.of(context).pop(), icon: const Icon(Icons.close_rounded, size: 20)),
+            Semantics(label: 'Set active', child: const Icon(Icons.radio_button_unchecked_rounded,
+                size: 20, color: Color(0xFF94A8B3))),
           ]),
         ),
-        ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.5),
-          child: ListView.separated(
-            shrinkWrap: true,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            itemCount: connections.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 8),
-            itemBuilder: (ctx, i) {
-              final c = connections[i];
-              final isActive = c.brokerId == activeBrokerId;
-              return Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF4F7FC), borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: isActive ? const Color(0xFF087F83) : const Color(0xFFD5E0ED)),
-                ),
-                child: Row(children: [
-                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(children: [
-                      Text(c.displayName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14, color: Color(0xFF14253C))),
-                      if (isActive) ...[
-                        const SizedBox(width: 6),
-                        Container(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(color: const Color(0xFF087F83), borderRadius: BorderRadius.circular(4)),
-                          child: const Text('ACTIVE', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800))),
-                      ],
-                    ]),
-                    const SizedBox(height: 2),
-                    Text(c.clientId.isNotEmpty ? c.clientId : '—', style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
-                    if (c.lastVerifiedAt != null)
-                      Text('Verified \${c.lastVerifiedAt!.day}/\${c.lastVerifiedAt!.month}/\${c.lastVerifiedAt!.year}',
-                        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                  ])),
-                  const SizedBox(width: 8),
-                  Column(mainAxisSize: MainAxisSize.min, children: [
-                    if (!isActive)
-                      GestureDetector(
-                        onTap: () { cubit.setActiveBroker(c.brokerId); Navigator.of(context).pop(); },
-                        child: Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                          decoration: BoxDecoration(color: const Color(0xFFE0F3F1), borderRadius: BorderRadius.circular(7)),
-                          child: const Text('Set Active', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF087F83)))),
-                      ),
-                    const SizedBox(height: 6),
-                    GestureDetector(
-                      onTap: () { Navigator.of(context).pop(); cubit.delete(c.brokerId); },
-                      child: Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                        decoration: BoxDecoration(color: const Color(0xFFFFEEEE), borderRadius: BorderRadius.circular(7)),
-                        child: const Text('Remove', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFC43853)))),
-                    ),
-                  ]),
-                ]),
-              );
-            },
-          ),
-        ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(16, 8, 16, MediaQuery.of(context).padding.bottom + 16),
-          child: SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: () => Navigator.of(context).pop(),
-              icon: const Icon(Icons.add_rounded, size: 16),
-              label: const Text('Add Another Broker'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF087F83), foregroundColor: Colors.white,
-                minimumSize: const Size.fromHeight(46), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-          ),
-        ),
-      ]),
-    );
-  }
+      )),
+      _FrostBrokerMenu(connection: connection, onConfigure: onConfigure, onRemove: onRemove),
+    ]),
+  );
 }
-
-
-// ── _ConnectedCard ────────────────────────────────────────────────────────────
-//
-// Shown when the user already has a verified Angel One connection.
 
 class _ConnectedCard extends StatelessWidget {
-  const _ConnectedCard({
-    required this.connection,
-    required this.isSaving,
-  });
-
+  const _ConnectedCard({required this.connection, required this.isSaving, required this.onConfigure, required this.onRemove});
   final BrokerConnection connection;
   final bool isSaving;
-
+  final VoidCallback onConfigure, onRemove;
   @override
   Widget build(BuildContext context) {
-    final lastVerified = connection.lastVerifiedAt;
-    final verifiedText = lastVerified != null
-        ? DateFormat('d MMM yyyy, h:mm a').format(lastVerified)
-        : 'Not verified';
-
-    return Column(
-      children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(colors: [Color(0xFF064C58), Color(0xFF087F83), Color(0xFF197E78)]),
-            borderRadius: BorderRadius.circular(18),
-            boxShadow: [BoxShadow(color: const Color(0xFF087F83).withOpacity(.18), blurRadius: 20, offset: const Offset(0, 8))],
-          ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              const Icon(Icons.verified_rounded, color: Colors.white, size: 27),
-              const SizedBox(width: 10),
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('BROKER ACCOUNT', style: TextStyle(color: Color(0xFFD3F3EB), fontSize: 10, letterSpacing: 1)),
-                const SizedBox(height: 4),
-                Text(connection.displayName, style: const TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.w700)),
-              ])),
-              Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5), decoration: BoxDecoration(color: const Color(0xFFD3F3EB), borderRadius: BorderRadius.circular(6)), child: const Text('Connected', style: TextStyle(color: Color(0xFF075D52), fontWeight: FontWeight.w700, fontSize: 11))),
-            ]),
-            const SizedBox(height: 18),
-            const Divider(color: Color(0x55FFFFFF), height: 1),
-            const SizedBox(height: 14),
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(child: _memberDetail('CLIENT ID', connection.clientId)),
-              const SizedBox(width: 12),
-              Expanded(child: _memberDetail('LAST VERIFIED', verifiedText)),
-            ]),
-          ]),
+    final verified = connection.lastVerifiedAt;
+    return Container(
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft, end: Alignment.bottomRight,
+          colors: [Color(0xFFF9FFFF), Color(0xFFE0F3EC), Color(0xFFDBEBF4)],
         ),
+        border: Border.all(color: const Color(0xFFA5D6CC)),
+        boxShadow: const [BoxShadow(color: Color(0x12157C73), blurRadius: 14, offset: Offset(0, 5))],
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          _FrostBrokerIcon(broker: connection.broker),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(connection.displayName, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF14253C))),
+            const SizedBox(height: 3),
+            const Row(children: [
+              Icon(Icons.circle, size: 7, color: Color(0xFF087F59)),
+              SizedBox(width: 5),
+              Flexible(child: Text('Active execution account', maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: Color(0xFF087F59), fontWeight: FontWeight.w600))),
+            ]),
+          ])),
+          _FrostBrokerMenu(
+            connection: connection,
+            onConfigure: isSaving ? null : onConfigure,
+            onRemove: isSaving ? null : onRemove,
+          ),
+        ]),
         const SizedBox(height: 14),
-        // ── Action buttons ───────────────────────────────────────────────────
-        Row(
-          children: [
-            Expanded(
-              child: _OutlineButton(
-                label: 'Re-verify',
-                icon: Icons.refresh_rounded,
-                loading: isSaving,
-                onTap: () => context
-                    .read<BrokerCubit>()
-                    .reverify(connection.brokerId),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _OutlineButton(
-                label: 'Reconfigure',
-                icon: Icons.edit_rounded,
-                loading: false,
-                onTap: () => _showReconfigureSheet(context),
-                color: Color(0xFF087F83),
-              ),
-            ),
-          ],
-        ),
-
+        const Divider(height: 1, color: Color(0xFFD6E6E7)),
         const SizedBox(height: 12),
-
-        // ── Disconnect ───────────────────────────────────────────────────────
-        _DangerButton(
-          label: 'Disconnect Broker',
-          onTap: () => _confirmDisconnect(context),
-        ),
-      ],
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: _detail('Client ID', connection.clientId.isEmpty ? '—' : connection.clientId)),
+          const SizedBox(width: 10),
+          Expanded(child: _detail('Last verified', verified == null ? 'Not verified' : DateFormat('d MMM, h:mm a').format(verified))),
+        ]),
+        const SizedBox(height: 14),
+        Row(children: [
+          Expanded(child: OutlinedButton.icon(
+            onPressed: isSaving ? null : () => context.read<BrokerCubit>().reverify(connection.brokerId),
+            icon: const Icon(Icons.refresh_rounded, size: 16),
+            label: const Text('Re-verify', style: TextStyle(fontSize: 12)),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF087F83),
+              side: const BorderSide(color: Color(0xFFBBD3D6)),
+              backgroundColor: const Color(0x99FFFFFF),
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+            ),
+          )),
+          const SizedBox(width: 9),
+          Expanded(child: FilledButton.icon(
+            onPressed: isSaving ? null : onConfigure,
+            icon: const Icon(Icons.tune_rounded, size: 16),
+            label: const Text('Configure', style: TextStyle(fontSize: 12)),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF087F83),
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+            ),
+          )),
+        ]),
+      ]),
     );
   }
 
-  Widget _memberDetail(String label, String value) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start, children: [
-    Text(label, style: const TextStyle(color: Color(0xFFD3F3EB), fontSize: 10, letterSpacing: .5)),
-    const SizedBox(height: 5),
-    Text(value, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
-  ],
+  Widget _detail(String label, String value) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: const TextStyle(fontSize: 11, color: Color(0xFF52647B))),
+      const SizedBox(height: 4),
+      Text(value, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF14253C))),
+    ],
   );
-
-  Widget _detailRow(IconData icon, String label, String value) {
-    return Row(
-      children: [
-        Container(
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: const Color(0xFFE0F3F1),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Icon(icon, size: 14, color: Color(0xFF087F83)),
-        ),
-        const SizedBox(width: 10),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: const TextStyle(fontSize: 11, color: Colors.grey),
-            ),
-            Text(
-              value,
-              style: const TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 13,
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  void _showReconfigureSheet(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => BlocProvider.value(
-        value: context.read<BrokerCubit>(),
-        child: _AngelOneFormSheet(broker: connection.broker),
-      ),
-    );
-  }
-
-  void _confirmDisconnect(BuildContext context) {
-    final cubit = context.read<BrokerCubit>();
-    showDialog(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.transparent,
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                height: 56,
-                width: 56,
-                decoration: BoxDecoration(
-                  color: Colors.red.shade50,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(Icons.link_off_rounded,
-                    color: Colors.red.shade400, size: 28),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Disconnect Broker?',
-                style: TextStyle(
-                    fontSize: 18, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Auto-trading will stop working until you reconnect.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    color: Colors.grey.shade600, fontSize: 13),
-              ),
-              const SizedBox(height: 24),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size.fromHeight(48),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14)),
-                      ),
-                      child: const Text('Cancel'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        cubit.delete(connection.brokerId);
-                      },
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFFC43853),
-                        minimumSize: const Size.fromHeight(48),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14)),
-                      ),
-                      child: const Text('Disconnect'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
 
-// ── _SetupForm ────────────────────────────────────────────────────────────────
-//
-// Inline form shown when no broker is connected yet.
-// Routes to the correct credential form based on [broker].
+void _confirmBrokerDisconnect(BuildContext context, BrokerConnection connection) {
+  final cubit = context.read<BrokerCubit>();
+  showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: Text('Disconnect ${connection.displayName}?'),
+      content: const Text('Orders routed through this broker may no longer execute until it is reconnected.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () {
+            Navigator.of(dialogContext).pop();
+            cubit.delete(connection.brokerId);
+          },
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFC43853)),
+          child: const Text('Disconnect'),
+        ),
+      ],
+    ),
+  );
+}
 
 class _SetupForm extends StatelessWidget {
   const _SetupForm({
+    super.key,
     required this.broker,
     required this.isSaving,
     this.isOnboarding = false,
     required this.onSave,
+    required this.onOAuthComplete,
   });
   final BrokerType broker;
   final bool isSaving;
   final bool isOnboarding;
   final void Function(BrokerConnectionInput) onSave;
+  final VoidCallback onOAuthComplete;
 
   @override
   Widget build(BuildContext context) {
@@ -1070,16 +950,16 @@ class _SetupForm extends StatelessWidget {
           BrokerAuthType.totp => broker == BrokerType.upstox
               ? _UpstoxForm(isSaving: isSaving, onSave: onSave)
               : broker == BrokerType.aliceBlue
-                  ? _AliceBlueForm(isSaving: isSaving, onSave: onSave, broker: broker)
-                  : _AngelOneForm(isSaving: isSaving, onSave: onSave),
+              ? _AliceBlueForm(isSaving: isSaving, onSave: onSave, broker: broker)
+              : _AngelOneForm(isSaving: isSaving, onSave: onSave),
           BrokerAuthType.tokenOnly => broker == BrokerType.dhan
               ? _DhanForm(isSaving: isSaving, onSave: onSave)
               : broker == BrokerType.groww
-                  ? _GrowwForm(isSaving: isSaving, onSave: onSave)
-                  : _MStockForm(isSaving: isSaving, onSave: onSave),
+              ? _GrowwForm(isSaving: isSaving, onSave: onSave)
+              : _MStockForm(isSaving: isSaving, onSave: onSave),
           BrokerAuthType.kotakStyle   => _KotakNeoForm(isSaving: isSaving, onSave: onSave),
           BrokerAuthType.shoonyaStyle => _ShoonyaForm(isSaving: isSaving, onSave: onSave),
-          BrokerAuthType.oauth        => _OAuthForm(isSaving: isSaving, onSave: onSave, broker: broker),
+          BrokerAuthType.oauth        => _OAuthForm(isSaving: isSaving, onSave: onSave, broker: broker, onComplete: onOAuthComplete),
         },
       ]),
     );
@@ -1279,15 +1159,15 @@ class _AliceBlueFormState extends State<_AliceBlueForm> {
     final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
     return Form(key: _formKey, child: Column(children: [
       _FormField(controller: _clientIdCtrl, label: 'User ID', hint: 'e.g. AB12345', icon: Icons.person_outline_rounded,
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'User ID is required' : null),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'User ID is required' : null),
       const SizedBox(height: 14),
       _FormField(controller: _apiKeyCtrl, label: 'API Key', hint: 'Alice Blue ANT API key', icon: Icons.vpn_key_outlined,
-        obscureText: _obscureApi, suffixIcon: IconButton(icon: Icon(_obscureApi ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureApi = !_obscureApi)),
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'API key is required' : null),
+          obscureText: _obscureApi, suffixIcon: IconButton(icon: Icon(_obscureApi ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureApi = !_obscureApi)),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'API key is required' : null),
       const SizedBox(height: 14),
       _FormField(controller: _totpCtrl, label: 'TOTP Secret', hint: 'Base-32 TOTP secret', icon: Icons.lock_outline_rounded,
-        obscureText: _obscureTotp, suffixIcon: IconButton(icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureTotp = !_obscureTotp)),
-        validator: (v) { if (v == null || v.trim().isEmpty) return 'TOTP secret is required'; final c = v.trim().replaceAll(' ', '').toUpperCase(); if (!RegExp(r'^[A-Z2-7=]+$').hasMatch(c)) return 'Enter a valid base-32 TOTP secret'; return null; }),
+          obscureText: _obscureTotp, suffixIcon: IconButton(icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureTotp = !_obscureTotp)),
+          validator: (v) { if (v == null || v.trim().isEmpty) return 'TOTP secret is required'; final c = v.trim().replaceAll(' ', '').toUpperCase(); if (!RegExp(r'^[A-Z2-7=]+$').hasMatch(c)) return 'Enter a valid base-32 TOTP secret'; return null; }),
       const Padding(padding: EdgeInsets.only(top: 8, bottom: 16), child: Align(alignment: Alignment.centerLeft, child: Text('Use the TOTP secret, not a live OTP.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
       _ConnectButton(saving: saving, onPressed: _submit),
     ]));
@@ -1319,14 +1199,14 @@ class _DhanFormState extends State<_DhanForm> {
     final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
     return Form(key: _formKey, child: Column(children: [
       _FormField(controller: _clientIdCtrl, label: 'Client ID', hint: 'e.g. 1234567', icon: Icons.person_outline_rounded,
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'Client ID is required' : null),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'Client ID is required' : null),
       const SizedBox(height: 14),
       _FormField(controller: _tokenCtrl, label: 'Access Token', hint: 'Paste your Dhan access token', icon: Icons.key_rounded,
-        obscureText: _obscureToken, suffixIcon: IconButton(icon: Icon(_obscureToken ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureToken = !_obscureToken)),
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'Access token is required' : null),
+          obscureText: _obscureToken, suffixIcon: IconButton(icon: Icon(_obscureToken ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureToken = !_obscureToken)),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'Access token is required' : null),
       const Padding(padding: EdgeInsets.only(top: 6, bottom: 16),
-        child: Align(alignment: Alignment.centerLeft,
-          child: Text('Get your access token: Dhan app → Profile → Data APIs → Access Token', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
+          child: Align(alignment: Alignment.centerLeft,
+              child: Text('Get your access token: Dhan app → Profile → Data APIs → Access Token', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
       _ConnectButton(saving: saving, onPressed: _submit),
     ]));
   }
@@ -1357,13 +1237,13 @@ class _MStockFormState extends State<_MStockForm> {
     final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
     return Form(key: _formKey, child: Column(children: [
       _FormField(controller: _clientIdCtrl, label: 'Client ID', hint: 'Your MStock client ID', icon: Icons.person_outline_rounded,
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'Client ID is required' : null),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'Client ID is required' : null),
       const SizedBox(height: 14),
       _FormField(controller: _apiKeyCtrl, label: 'API Key', hint: 'MStock developer API key', icon: Icons.vpn_key_outlined,
-        obscureText: _obscureKey, suffixIcon: IconButton(icon: Icon(_obscureKey ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureKey = !_obscureKey)),
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'API key is required' : null),
+          obscureText: _obscureKey, suffixIcon: IconButton(icon: Icon(_obscureKey ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureKey = !_obscureKey)),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'API key is required' : null),
       const Padding(padding: EdgeInsets.only(top: 8, bottom: 16),
-        child: Align(alignment: Alignment.centerLeft, child: Text('Get API key from MStock developer portal.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
+          child: Align(alignment: Alignment.centerLeft, child: Text('Get API key from MStock developer portal.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
       _ConnectButton(saving: saving, onPressed: _submit),
     ]));
   }
@@ -1399,24 +1279,24 @@ class _KotakNeoFormState extends State<_KotakNeoForm> {
     final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
     return Form(key: _formKey, child: Column(children: [
       _FormField(controller: _mobileCtrl, label: 'Mobile Number', hint: '10-digit registered mobile', icon: Icons.phone_android_rounded, keyboardType: TextInputType.phone,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
-        validator: (v) { if (v == null || v.trim().isEmpty) return 'Mobile number is required'; if (v.trim().length != 10) return 'Enter a valid 10-digit mobile number'; return null; }),
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
+          validator: (v) { if (v == null || v.trim().isEmpty) return 'Mobile number is required'; if (v.trim().length != 10) return 'Enter a valid 10-digit mobile number'; return null; }),
       const SizedBox(height: 14),
       _FormField(controller: _consKeyCtrl, label: 'Consumer Key', hint: 'From Kotak Neo developer portal', icon: Icons.vpn_key_outlined,
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'Consumer key is required' : null),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'Consumer key is required' : null),
       const SizedBox(height: 14),
       _FormField(controller: _consSecretCtrl, label: 'Consumer Secret', hint: 'From Kotak Neo developer portal', icon: Icons.lock_outline_rounded,
-        obscureText: _obscureSecret, suffixIcon: IconButton(icon: Icon(_obscureSecret ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureSecret = !_obscureSecret)),
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'Consumer secret is required' : null),
+          obscureText: _obscureSecret, suffixIcon: IconButton(icon: Icon(_obscureSecret ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureSecret = !_obscureSecret)),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'Consumer secret is required' : null),
       const SizedBox(height: 14),
       _FormField(controller: _pinCtrl, label: 'PIN', hint: '4-digit Kotak Neo PIN', icon: Icons.pin_outlined, keyboardType: TextInputType.number,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(4)],
-        obscureText: _obscurePin, suffixIcon: IconButton(icon: Icon(_obscurePin ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscurePin = !_obscurePin)),
-        validator: (v) { if (v == null || v.trim().isEmpty) return 'PIN is required'; if (v.trim().length != 4) return 'PIN must be 4 digits'; return null; }),
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(4)],
+          obscureText: _obscurePin, suffixIcon: IconButton(icon: Icon(_obscurePin ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscurePin = !_obscurePin)),
+          validator: (v) { if (v == null || v.trim().isEmpty) return 'PIN is required'; if (v.trim().length != 4) return 'PIN must be 4 digits'; return null; }),
       const SizedBox(height: 14),
       _FormField(controller: _totpCtrl, label: 'TOTP Secret', hint: 'Base-32 TOTP secret', icon: Icons.security_rounded,
-        obscureText: _obscureTotp, suffixIcon: IconButton(icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureTotp = !_obscureTotp)),
-        validator: (v) { if (v == null || v.trim().isEmpty) return 'TOTP secret is required'; return null; }),
+          obscureText: _obscureTotp, suffixIcon: IconButton(icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureTotp = !_obscureTotp)),
+          validator: (v) { if (v == null || v.trim().isEmpty) return 'TOTP secret is required'; return null; }),
       const Padding(padding: EdgeInsets.only(top: 8, bottom: 16), child: Align(alignment: Alignment.centerLeft, child: Text('Get Consumer Key/Secret from neo.kotaksecurities.com → Developer APIs.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
       _ConnectButton(saving: saving, onPressed: _submit),
     ]));
@@ -1453,22 +1333,22 @@ class _ShoonyaFormState extends State<_ShoonyaForm> {
     final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
     return Form(key: _formKey, child: Column(children: [
       _FormField(controller: _userIdCtrl, label: 'User ID', hint: 'Your Shoonya user ID', icon: Icons.person_outline_rounded,
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'User ID is required' : null),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'User ID is required' : null),
       const SizedBox(height: 14),
       _FormField(controller: _pinCtrl, label: 'Password', hint: 'Shoonya login password', icon: Icons.lock_outline_rounded,
-        obscureText: _obscurePin, suffixIcon: IconButton(icon: Icon(_obscurePin ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscurePin = !_obscurePin)),
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'Password is required' : null),
+          obscureText: _obscurePin, suffixIcon: IconButton(icon: Icon(_obscurePin ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscurePin = !_obscurePin)),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'Password is required' : null),
       const SizedBox(height: 14),
       _FormField(controller: _totpCtrl, label: 'TOTP Secret', hint: 'Base-32 TOTP secret', icon: Icons.security_rounded,
-        obscureText: _obscureTotp, suffixIcon: IconButton(icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureTotp = !_obscureTotp)),
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'TOTP secret is required' : null),
+          obscureText: _obscureTotp, suffixIcon: IconButton(icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureTotp = !_obscureTotp)),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'TOTP secret is required' : null),
       const SizedBox(height: 14),
       _FormField(controller: _vendorCtrl, label: 'Vendor Code', hint: 'Provided by Shoonya/Finvasia', icon: Icons.business_rounded,
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'Vendor code is required' : null),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'Vendor code is required' : null),
       const SizedBox(height: 14),
       _FormField(controller: _apiSecretCtrl, label: 'API Secret', hint: 'Provided by Shoonya/Finvasia', icon: Icons.shield_outlined,
-        obscureText: _obscureSecret, suffixIcon: IconButton(icon: Icon(_obscureSecret ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureSecret = !_obscureSecret)),
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'API secret is required' : null),
+          obscureText: _obscureSecret, suffixIcon: IconButton(icon: Icon(_obscureSecret ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureSecret = !_obscureSecret)),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'API secret is required' : null),
       const Padding(padding: EdgeInsets.only(top: 8, bottom: 16), child: Align(alignment: Alignment.centerLeft, child: Text('Vendor code and API secret are provided when you register as a Shoonya API user.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
       _ConnectButton(saving: saving, onPressed: _submit),
     ]));
@@ -1500,14 +1380,14 @@ class _GrowwFormState extends State<_GrowwForm> {
     final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
     return Form(key: _formKey, child: Column(children: [
       _FormField(controller: _clientIdCtrl, label: 'Client ID', hint: 'Your Groww client ID', icon: Icons.person_outline_rounded,
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'Client ID is required' : null),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'Client ID is required' : null),
       const SizedBox(height: 14),
       _FormField(controller: _tokenCtrl, label: 'Access Token', hint: 'Paste your Groww access token', icon: Icons.key_rounded,
-        obscureText: _obscureToken, suffixIcon: IconButton(icon: Icon(_obscureToken ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureToken = !_obscureToken)),
-        validator: (v) => (v == null || v.trim().isEmpty) ? 'Access token is required' : null),
+          obscureText: _obscureToken, suffixIcon: IconButton(icon: Icon(_obscureToken ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureToken = !_obscureToken)),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'Access token is required' : null),
       const Padding(padding: EdgeInsets.only(top: 6, bottom: 16),
-        child: Align(alignment: Alignment.centerLeft,
-          child: Text('Get token: Groww app → Profile → Trade API → Generate Token', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
+          child: Align(alignment: Alignment.centerLeft,
+              child: Text('Get token: Groww app → Profile → Trade API → Generate Token', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
       _ConnectButton(saving: saving, onPressed: _submit),
     ]));
   }
@@ -1519,10 +1399,11 @@ class _GrowwFormState extends State<_GrowwForm> {
 //   Step 2 — user taps "Login via Browser" → WebView opens OAuth URL
 //             → WebView detects success redirect → updates Firestore
 class _OAuthForm extends StatefulWidget {
-  const _OAuthForm({this.isSaving = false, required this.onSave, required this.broker});
+  const _OAuthForm({this.isSaving = false, required this.onSave, required this.broker, required this.onComplete});
   final bool isSaving;
   final void Function(BrokerConnectionInput) onSave;
   final BrokerType broker;
+  final VoidCallback onComplete;
   @override
   State<_OAuthForm> createState() => _OAuthFormState();
 }
@@ -1551,7 +1432,6 @@ class _OAuthFormState extends State<_OAuthForm> {
       apiKey:    widget.broker == BrokerType.zerodha ? _keyCtrl.text.trim() : null,
       apiSecret: _secretCtrl.text.trim(),
     ));
-    setState(() => _credsSaved = true);
   }
 
   // Step 2: open WebView OAuth login
@@ -1587,25 +1467,16 @@ class _OAuthFormState extends State<_OAuthForm> {
         ),
       );
 
+      if (!mounted) return;
       if (result == true) {
-        // OAuth done — reload broker state
-        ctx.read<BrokerCubit>().load();
-        ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
-          content: Row(children: [
-            const Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
-            const SizedBox(width: 10),
-            Text('${widget.broker.displayName} connected successfully'),
-          ]),
-          backgroundColor: const Color(0xFF087F59),
-          behavior: SnackBarBehavior.floating,
-          margin: const EdgeInsets.all(16),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ));
+        // Complete the existing two-step flow only after broker authorization.
+        widget.onComplete();
+        if (mounted) ctx.read<BrokerCubit>().load();
       } else {
         setState(() => _oauthError = 'Login was cancelled or failed. Please try again.');
       }
     } catch (e) {
-      setState(() => _oauthError = e.toString());
+      if (mounted) setState(() => _oauthError = e.toString());
     } finally {
       if (mounted) setState(() => _oauthLoading = false);
     }
@@ -1614,60 +1485,75 @@ class _OAuthFormState extends State<_OAuthForm> {
   @override
   Widget build(BuildContext context) {
     final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
-    return Column(children: [
-      // Step 1 — API key/secret
-      Form(key: _formKey, child: Column(children: [
-        _FormField(controller: _keyCtrl, label: _keyLabel, hint: _keyHint, icon: Icons.vpn_key_outlined,
-          validator: (v) => (v == null || v.trim().isEmpty) ? '$_keyLabel is required' : null),
-        const SizedBox(height: 14),
-        _FormField(controller: _secretCtrl, label: _secretLabel, hint: 'Keep this private', icon: Icons.lock_outline_rounded,
-          obscureText: _obscureSecret, suffixIcon: IconButton(icon: Icon(_obscureSecret ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureSecret = !_obscureSecret)),
-          validator: (v) => (v == null || v.trim().isEmpty) ? '$_secretLabel is required' : null),
-        const SizedBox(height: 16),
-        // Step 1 button — save credentials
-        if (!_credsSaved)
-          _ConnectButton(saving: saving, onPressed: _saveCredentials),
-      ])),
+    return BlocListener<BrokerCubit, BrokerState>(
+        listener: (context, state) {
+          if (state is BrokerSaveSuccess && !_credsSaved) {
+            setState(() => _credsSaved = true);
+          }
+          if (state is BrokerSaveFailed && _credsSaved) {
+            setState(() => _credsSaved = false);
+          }
+        },
+        child: Column(children: [
+          // Callback URL — shown before credentials so users know what to
+          // register in the broker's developer portal before filling the form.
+          _CallbackUrlChip(broker: widget.broker),
+          const SizedBox(height: 18),
 
-      // Step 2 — OAuth login (shown after credentials saved)
-      if (_credsSaved) ...[
-        const SizedBox(height: 20),
-        const Divider(color: Color(0xFFE8EEF7)),
-        const SizedBox(height: 16),
-        Row(children: [
-          Container(width: 24, height: 24,
-            decoration: const BoxDecoration(color: Color(0xFF087F83), shape: BoxShape.circle),
-            child: const Center(child: Text('2', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)))),
-          const SizedBox(width: 10),
-          Expanded(child: Text('Now log in to ${widget.broker.displayName} to authorize access',
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF14253C)))),
-        ]),
-        const SizedBox(height: 12),
-        if (_oauthError != null)
-          Padding(padding: const EdgeInsets.only(bottom: 10),
-            child: Container(padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(color: const Color(0xFFFFF0F0), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFFFCCCC))),
-              child: Text(_oauthError!, style: const TextStyle(fontSize: 12, color: Color(0xFFE05252))))),
-        SizedBox(width: double.infinity,
-          child: ElevatedButton.icon(
-            onPressed: _oauthLoading ? null : () => _startOAuth(context),
-            icon: _oauthLoading
-                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Icon(Icons.open_in_browser_rounded, size: 18),
-            label: Text(_oauthLoading ? 'Opening login…' : 'Login via ${widget.broker.displayName}'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF087F83), foregroundColor: Colors.white,
-              minimumSize: const Size.fromHeight(48),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            ),
-          )),
-        const Padding(
-          padding: EdgeInsets.only(top: 8),
-          child: Text(
-            "You'll log in securely on the broker's page. We never see your password.",
-            style: TextStyle(fontSize: 11, color: Color(0xFF64748B)))),
-      ],
-    ]);
+          // Step 1 — API key/secret
+          Form(key: _formKey, child: Column(children: [
+            _FormField(controller: _keyCtrl, label: _keyLabel, hint: _keyHint, icon: Icons.vpn_key_outlined,
+                validator: (v) => (v == null || v.trim().isEmpty) ? '$_keyLabel is required' : null),
+            const SizedBox(height: 14),
+            _FormField(controller: _secretCtrl, label: _secretLabel, hint: 'Keep this private', icon: Icons.lock_outline_rounded,
+                obscureText: _obscureSecret, suffixIcon: IconButton(icon: Icon(_obscureSecret ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureSecret = !_obscureSecret)),
+                validator: (v) => (v == null || v.trim().isEmpty) ? '$_secretLabel is required' : null),
+            const SizedBox(height: 16),
+            // Step 1 button — save credentials
+            if (!_credsSaved)
+              _ConnectButton(saving: saving, onPressed: _saveCredentials),
+          ])),
+
+          // Step 2 — OAuth login (shown after credentials saved)
+          if (_credsSaved) ...[
+            const SizedBox(height: 20),
+            const Divider(color: Color(0xFFE8EEF7)),
+            const SizedBox(height: 16),
+            Row(children: [
+              Container(width: 24, height: 24,
+                  decoration: const BoxDecoration(color: Color(0xFF087F83), shape: BoxShape.circle),
+                  child: const Center(child: Text('2', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)))),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Now log in to ${widget.broker.displayName} to authorize access',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF14253C)))),
+            ]),
+            const SizedBox(height: 12),
+            if (_oauthError != null)
+              Padding(padding: const EdgeInsets.only(bottom: 10),
+                  child: Container(padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(color: const Color(0xFFFFF0F0), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFFFCCCC))),
+                      child: Text(_oauthError!, style: const TextStyle(fontSize: 12, color: Color(0xFFE05252))))),
+            SizedBox(width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: (_oauthLoading || saving) ? null : () => _startOAuth(context),
+                  icon: _oauthLoading
+                      ? Shimmer.fromColors(baseColor: const Color(0xFFBBDCD8), highlightColor: Colors.white,
+                      child: const Icon(Icons.open_in_browser_rounded, size: 18))
+                      : const Icon(Icons.open_in_browser_rounded, size: 18),
+                  label: Text(_oauthLoading ? 'Opening login…' : 'Login via ${widget.broker.displayName}'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF087F83), foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(48),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                )),
+            const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text(
+                    "You'll log in securely on the broker's page. We never see your password.",
+                    style: TextStyle(fontSize: 11, color: Color(0xFF64748B)))),
+          ],
+        ]));
   }
 }
 
@@ -1722,7 +1608,7 @@ class _OAuthWebViewState extends State<_OAuthWebView> {
     return Scaffold(
       appBar: AppBar(
         title: Text('Connect ${widget.brokerName}',
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
         leading: IconButton(
           icon: const Icon(Icons.close_rounded),
           onPressed: () => Navigator.of(context).pop(false),
@@ -1738,7 +1624,12 @@ class _OAuthWebViewState extends State<_OAuthWebView> {
       body: Stack(children: [
         WebViewWidget(controller: _controller),
         if (_loading)
-          const Center(child: CircularProgressIndicator(color: Color(0xFF087F83))),
+          Center(child: Shimmer.fromColors(
+            baseColor: const Color(0xFFB9DCD9),
+            highlightColor: const Color(0xFFF1FBFA),
+            child: Container(width: 144, height: 12, decoration: BoxDecoration(
+                color: Colors.white, borderRadius: BorderRadius.circular(6))),
+          )),
       ]),
     );
   }
@@ -1777,14 +1668,14 @@ class _ConnectButton extends StatelessWidget {
         ),
         child: saving
             ? Shimmer.fromColors(
-                baseColor: const Color(0xFFBBDCD8),
-                highlightColor: Colors.white,
-                child: const Text('Connecting & verifying…'))
+            baseColor: const Color(0xFFBBDCD8),
+            highlightColor: Colors.white,
+            child: const Text('Connecting & verifying…'))
             : const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                Text('Connect & Verify', style: TextStyle(fontWeight: FontWeight.w700)),
-                SizedBox(width: 12),
-                Icon(Icons.arrow_forward_rounded, size: 17),
-              ]),
+          Text('Connect & Verify', style: TextStyle(fontWeight: FontWeight.w700)),
+          SizedBox(width: 12),
+          Icon(Icons.arrow_forward_rounded, size: 17),
+        ]),
       ),
     );
   }
@@ -1917,129 +1808,9 @@ class _UpstoxFormState extends State<_UpstoxForm> {
   }
 }
 
-// ── _AngelOneFormSheet ────────────────────────────────────────────────────────
+// ── Onboarding ──────────────────────────────────────────────────────────────
 //
 // Reconfigure bottom sheet — wraps the correct form for [broker].
-
-class _AngelOneFormSheet extends StatelessWidget {
-  const _AngelOneFormSheet({required this.broker});
-  final BrokerType broker;
-
-  @override
-  Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    return SingleChildScrollView(
-      child: Container(
-        padding: EdgeInsets.fromLTRB(20, 24, 20, 24 + bottomInset),
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(colors: [Color(0xFFF4F7FC), Color(0xFFE0F3F1)]),
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 40, height: 4,
-                decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(2)),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Text(
-              'Reconfigure ${broker.displayName}',
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Enter new credentials to replace the existing ones.',
-              style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
-            ),
-            const SizedBox(height: 20),
-            _AngelOneFormSheetBody(broker: broker),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ── _AngelOneFormSheetBody ────────────────────────────────────────────────────
-//
-// Stateful inner body for the reconfigure sheet. Latches the overlay through
-// BrokerSaveSuccess so the sheet doesn't flash the form before popping.
-
-class _AngelOneFormSheetBody extends StatefulWidget {
-  const _AngelOneFormSheetBody({required this.broker});
-  final BrokerType broker;
-
-  @override
-  State<_AngelOneFormSheetBody> createState() => _AngelOneFormSheetBodyState();
-}
-
-class _AngelOneFormSheetBodyState extends State<_AngelOneFormSheetBody> {
-  bool _showOverlay = false;
-
-  void _beginSave(BrokerConnectionInput input) {
-    setState(() => _showOverlay = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) FocusScope.of(context).unfocus();
-    });
-    context.read<BrokerCubit>().save(input);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return BlocConsumer<BrokerCubit, BrokerState>(
-      listener: (context, state) async {
-        if (state is BrokerSaveSuccess) {
-          await Future<void>.delayed(const Duration(milliseconds: 350));
-          if (mounted) Navigator.of(context).pop();
-        }
-        if (state is BrokerSaveFailed) {
-          if (mounted) setState(() => _showOverlay = false);
-        }
-      },
-      builder: (context, state) {
-        final isSaving = state is BrokerSaving || _showOverlay;
-        return Stack(
-          children: [
-            switch (widget.broker.authType) {
-              BrokerAuthType.totp => widget.broker == BrokerType.upstox
-                  ? _UpstoxForm(isSaving: isSaving, onSave: _beginSave)
-                  : widget.broker == BrokerType.aliceBlue
-                      ? _AliceBlueForm(isSaving: isSaving, onSave: _beginSave, broker: widget.broker)
-                      : _AngelOneForm(isSaving: isSaving, onSave: _beginSave),
-              BrokerAuthType.tokenOnly => widget.broker == BrokerType.dhan
-                  ? _DhanForm(isSaving: isSaving, onSave: _beginSave)
-                  : widget.broker == BrokerType.groww
-                      ? _GrowwForm(isSaving: isSaving, onSave: _beginSave)
-                      : _MStockForm(isSaving: isSaving, onSave: _beginSave),
-              BrokerAuthType.kotakStyle   => _KotakNeoForm(isSaving: isSaving, onSave: _beginSave),
-              BrokerAuthType.shoonyaStyle => _ShoonyaForm(isSaving: isSaving, onSave: _beginSave),
-              BrokerAuthType.oauth        => _OAuthForm(isSaving: isSaving, onSave: _beginSave, broker: widget.broker),
-            },
-            // Always in tree — AnimatedOpacity handles visibility.
-            Positioned.fill(
-              child: IgnorePointer(
-                ignoring: !isSaving,
-                child: AnimatedOpacity(
-                  opacity: isSaving ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 160),
-                  curve: Curves.easeOut,
-                  child: const _BrokerSavingOverlay(),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-// ── _OnboardingStepBanner ─────────────────────────────────────────────────────
-// Shows onboarding progress: step 3 of 3
 
 class _OnboardingStepBanner extends StatelessWidget {
   @override
@@ -2093,7 +1864,7 @@ class _SkipNudge extends StatelessWidget {
 // ── _HelpCard ─────────────────────────────────────────────────────────────────
 
 class _HelpCard extends StatefulWidget {
-  const _HelpCard({required this.broker});
+  const _HelpCard({required this.broker, required ValueKey<BrokerType> key});
   final BrokerType broker;
 
   @override
@@ -2188,7 +1959,7 @@ class _HelpCardState extends State<_HelpCard> {
             'Refer to the official Angel One security settings and TOTP setup guide. Keep your secret private.',
             highlight: true),
         _step('4', 'Add your SmartAPI API Key (for real auto-trading)',
-            'Go to smartapi.angelone.in → log in → Create App → copy the API Key.\n\nThen Edit App → Primary Static IP → enter 31.172.87.141 (our trading server) and save.',
+            'Go to smartapi.angelone.in → log in → Create App → copy the API Key.\n\nThen Edit App → Primary Static IP → enter 103.147.160.74 (our trading server) and save.',
             highlight: true),
         _securityNote(),
       ],
@@ -2214,7 +1985,7 @@ class _HelpCardState extends State<_HelpCard> {
         _step('4', 'Find your 6-digit PIN',
             'This is the same 6-digit PIN you set when creating your Upstox account.'),
         _step('5', 'Whitelist our server IP',
-            'In your Upstox app settings → API → Edit App → IP Whitelist → add 31.172.87.141 and save.',
+            'In your Upstox app settings → API → Edit App → IP Whitelist → add 103.147.160.74 and save.',
             highlight: true),
         _securityNote(),
       ],
@@ -2226,7 +1997,7 @@ class _HelpCardState extends State<_HelpCard> {
       _step('1', 'Open Dhan app', 'Go to Profile → Data APIs → Access Token'),
       _step('2', 'Generate Access Token', 'Tap "Generate Token" — it creates a daily token valid until market close.', highlight: true),
       _step('3', 'Copy and paste', 'Copy the full token and paste it into the Access Token field above.'),
-      _step('4', 'Whitelist our server IP', 'In Dhan API settings add 31.172.87.141 as the allowed IP.', highlight: true),
+      _step('4', 'Whitelist our server IP', 'In Dhan API settings add 103.147.160.74 as the allowed IP.', highlight: true),
       _securityNote(),
     ]);
   }
@@ -2236,7 +2007,7 @@ class _HelpCardState extends State<_HelpCard> {
       _step('1', 'Create API app', 'Log in at ant.aliceblueonline.com → Apps → Create App. Set any redirect URL.'),
       _step('2', 'Copy API Key', 'From the app details page, copy your API Key.'),
       _step('3', 'Get TOTP Secret', 'Alice Blue app → Security → Enable TOTP → save the base-32 secret shown.', highlight: true),
-      _step('4', 'Whitelist our server IP', 'In ANT platform → Apps → Edit → IP Whitelist → add 31.172.87.141.', highlight: true),
+      _step('4', 'Whitelist our server IP', 'In ANT platform → Apps → Edit → IP Whitelist → add 103.147.160.74.', highlight: true),
       _securityNote(),
     ]);
   }
@@ -2245,7 +2016,7 @@ class _HelpCardState extends State<_HelpCard> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _step('1', 'Register as developer', 'Visit neo.kotaksecurities.com → Developer APIs → Register. You will receive a Consumer Key and Consumer Secret.'),
       _step('2', 'Enable TOTP', 'Kotak Neo app → Settings → Security → Enable TOTP. Save the secret key.', highlight: true),
-      _step('3', 'Whitelist our server IP', 'In developer portal add 31.172.87.141 as allowed IP.', highlight: true),
+      _step('3', 'Whitelist our server IP', 'In developer portal add 103.147.160.74 as allowed IP.', highlight: true),
       _step('4', 'Enter your mobile and PIN', 'Use the mobile number registered with Kotak Neo and your login PIN.'),
       _securityNote(),
     ]);
@@ -2255,7 +2026,7 @@ class _HelpCardState extends State<_HelpCard> {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _step('1', 'Visit MStock developer portal', 'Go to mstock.trade → API → Developer Portal → Create App.'),
       _step('2', 'Copy API Key', 'From the app details copy the API Key.'),
-      _step('3', 'Whitelist our server IP', 'In developer settings add 31.172.87.141 as allowed IP.', highlight: true),
+      _step('3', 'Whitelist our server IP', 'In developer settings add 103.147.160.74 as allowed IP.', highlight: true),
       _step('4', 'Find your Client ID', 'Your Client ID is shown in MStock app → Profile.'),
       _securityNote(),
     ]);
@@ -2266,14 +2037,18 @@ class _HelpCardState extends State<_HelpCard> {
       _step('1', 'Register for API access', 'Contact Shoonya/Finvasia at shoonya.com to register as an API user. You will receive a Vendor Code and API Secret.'),
       _step('2', 'Enable TOTP', 'Shoonya app → Profile → Security → Enable TOTP. Save the base-32 secret.', highlight: true),
       _step('3', 'Note your User ID', 'Your User ID is the same as your Shoonya login ID.'),
-      _step('4', 'Whitelist our server IP', 'Ask Shoonya support to whitelist 31.172.87.141 for your account.', highlight: true),
+      _step('4', 'Whitelist our server IP', 'Ask Shoonya support to whitelist 103.147.160.74 for your account.', highlight: true),
     ]);
   }
 
   Widget _buildZerodhaSteps() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _step('1', 'Create a Kite Connect app',
-          "Go to developers.kite.trade → My Apps → Create App. Set redirect URL to your server's OAuth callback URL."),
+          'Go to developers.kite.trade → My Apps → Create App.'),
+      Padding(
+        padding: const EdgeInsets.only(left: 32, bottom: 12),
+        child: _CallbackUrlChip(broker: BrokerType.zerodha),
+      ),
       _step('2', 'Copy API Key and Secret',
           'From the app page, copy your API Key and API Secret.', highlight: true),
       _step('3', 'Whitelist your trading server IP',
@@ -2287,7 +2062,11 @@ class _HelpCardState extends State<_HelpCard> {
   Widget _buildFyersSteps() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _step('1', 'Create a Fyers API app',
-          "Go to myaccount.fyers.in → Apps → Create App. Set redirect URL to your server's OAuth callback URL."),
+          'Go to myaccount.fyers.in → Apps → Create App.'),
+      Padding(
+        padding: const EdgeInsets.only(left: 32, bottom: 12),
+        child: _CallbackUrlChip(broker: BrokerType.fyers),
+      ),
       _step('2', 'Copy App ID and Secret',
           'From the app page, copy your App ID and App Secret.', highlight: true),
       _step('3', 'Whitelist your trading server IP',
@@ -2426,6 +2205,8 @@ class _FormField extends StatelessWidget {
         const SizedBox(height: 6),
         TextFormField(
           controller: controller,
+          autofocus: false,
+          scrollPadding: const EdgeInsets.all(32),
           obscureText: obscureText,
           autocorrect: false,
           enableSuggestions: false,
@@ -2444,7 +2225,7 @@ class _FormField extends StatelessWidget {
             prefixIcon: Icon(icon, size: 18, color: Color(0xFF087F83)),
             suffixIcon: suffixIcon,
             filled: true,
-            fillColor: const Color(0xFFF4F7FC),
+            fillColor: const Color(0xCCFFFFFF),
             contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12, vertical: 13),
             border: OutlineInputBorder(
@@ -2476,94 +2257,14 @@ class _FormField extends StatelessWidget {
   }
 }
 
-class _OutlineButton extends StatelessWidget {
-  const _OutlineButton({
-    required this.label,
-    required this.icon,
-    required this.loading,
-    required this.onTap,
-    this.color,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool loading;
-  final VoidCallback onTap;
-  final Color? color;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = color ?? const Color(0xFF52647B);
-    return OutlinedButton.icon(
-      onPressed: loading ? null : onTap,
-      icon: loading
-          ? Shimmer.fromColors(
-        baseColor: c.withOpacity(0.35),
-        highlightColor: c,
-        child: Icon(icon, size: 16, color: c),
-      )
-          : Icon(icon, size: 16, color: c),
-      label: Text(
-        loading ? 'Verifying…' : label,
-        style: TextStyle(
-          color: c,
-          fontWeight: FontWeight.w600,
-          fontSize: 13,
-        ),
-      ),
-      style: OutlinedButton.styleFrom(
-        minimumSize: const Size.fromHeight(46),
-        side: BorderSide(color: c.withOpacity(0.4)),
-        shape:
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      ),
-    );
-  }
-}
-
-class _DangerButton extends StatelessWidget {
-  const _DangerButton({required this.label, required this.onTap});
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: double.infinity,
-      height: 48,
-      child: OutlinedButton.icon(
-        onPressed: context.watch<BrokerCubit>().state is BrokerSaving ? null : onTap,
-        icon: const Icon(Icons.link_off_rounded,
-            size: 16, color: Color(0xFFC43853)),
-        label: Text(
-          label,
-          style: const TextStyle(
-            color: Color(0xFFC43853),
-            fontWeight: FontWeight.w600,
-            fontSize: 13,
-          ),
-        ),
-        style: OutlinedButton.styleFrom(
-          side: BorderSide.none,
-          shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        ),
-      ),
-    );
-  }
-}
-
-// ── Shared card decoration ────────────────────────────────────────────────────
-
 BoxDecoration _cardDecoration() => BoxDecoration(
   borderRadius: BorderRadius.circular(20),
   gradient: LinearGradient(
-    colors: [
-      const Color(0xF0FFFFFF),
-      const Color(0xCFEAF4FA),
-    ],
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [const Color(0xF5FFFFFF), const Color(0xDBE5F2F4)],
   ),
-  border: Border.all(color: const Color(0xFFD5E0ED)),
+  border: Border.all(color: Colors.white),
   boxShadow: [
     BoxShadow(
       color: Colors.black.withOpacity(0.04),
@@ -2614,7 +2315,7 @@ class _BrokerSavingOverlay extends StatelessWidget {
           child: Center(
             child: Container(
               padding:
-                  const EdgeInsets.symmetric(horizontal: 32, vertical: 28),
+              const EdgeInsets.symmetric(horizontal: 32, vertical: 28),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(20),
@@ -2629,14 +2330,16 @@ class _BrokerSavingOverlay extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 3,
-                      valueColor: AlwaysStoppedAnimation<Color>(
-                          Color(0xFF087F83)),
-                    ),
+                  Shimmer.fromColors(
+                    baseColor: const Color(0xFFB9DCD9),
+                    highlightColor: const Color(0xFFF1FBFA),
+                    child: Column(children: [
+                      Container(width: 42, height: 42, decoration: BoxDecoration(
+                          color: Colors.white, borderRadius: BorderRadius.circular(12))),
+                      const SizedBox(height: 12),
+                      Container(width: 126, height: 8, decoration: BoxDecoration(
+                          color: Colors.white, borderRadius: BorderRadius.circular(5))),
+                    ]),
                   ),
                   const SizedBox(height: 20),
                   const Text(

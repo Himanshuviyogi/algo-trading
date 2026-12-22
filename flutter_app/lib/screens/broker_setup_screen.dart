@@ -1408,7 +1408,7 @@ class _OAuthFormState extends State<_OAuthForm> {
   String get _keyHint => switch (widget.broker) {
     BrokerType.zerodha   => 'Your Kite Connect API key',
     BrokerType.aliceBlue => 'App Code from Alice Blue developer portal',
-    _                    => 'Your Fyers app ID (e.g. XJ12345-100)',
+    _                    => 'Your Fyers app ID (e.g. CE37BC5HHU-200)',
   };
   String get _secretLabel => 'API Secret';
 
@@ -2218,17 +2218,19 @@ class _HelpCardState extends State<_HelpCard> {
   Widget _buildFyersSteps() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _step('1', 'Create a Fyers API app',
-          'Go to myaccount.fyers.in → Apps → Create App.'),
+          'Go to myapi.fyers.in → API Dashboard → Create App. Set Type to "Trading".'),
       Padding(
         padding: const EdgeInsets.only(left: 32, bottom: 12),
         child: _CallbackUrlChip(broker: BrokerType.fyers),
       ),
-      _step('2', 'Copy App ID and Secret',
-          'From the app page, copy your App ID and App Secret.', highlight: true),
+      _step('2', 'Register the callback URL',
+          'In the app settings, paste the callback URL above as the Redirect URL — it must match exactly.', highlight: true),
       _step('3', 'Whitelist your trading server IP',
-          "In Fyers app settings, add your server's IP as the allowed static IP.", highlight: true),
-      _step('4', 'Save and login',
-          "Enter App ID and Secret, tap Save, then tap 'Login via Fyers'. Repeat once a day before trading."),
+          'In the app settings, add your server\'s static IP (e.g. 31.172.87.141) as the Primary IP.', highlight: true),
+      _step('4', 'Copy App ID and Secret',
+          'App ID ends in -200 (e.g. CE37BC5HHU-200). Reveal the Secret ID by tapping the eye icon — copy it in full.', highlight: true),
+      _step('5', 'Save and login',
+          "Enter App ID and Secret above, tap Save, then tap 'Login via Fyers'. You must repeat the login once a day before trading (tokens expire at 6:30 AM)."),
       _securityNote(),
     ]);
   }

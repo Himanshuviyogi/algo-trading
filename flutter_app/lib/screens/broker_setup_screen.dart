@@ -10,7 +10,6 @@ import '../repositories/broker_repository.dart';
 import 'dart:convert';
 import 'dart:ui' show ImageFilter;
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:shimmer/shimmer.dart';
@@ -31,17 +30,16 @@ import 'package:shimmer/shimmer.dart';
 
 const bool kBypassIpCheck = true; // ← flip to false to enforce IP assignment
 
-const String _kDefaultServerBase = 'http://31.172.87.141:3002';
-const int    _kDefaultServerPort = 3002;
-
 /// Returns the OAuth callback URL for a given broker slug, using
 /// the supplied [assignedIp].  Falls back to [_kDefaultServerBase] when
 /// [assignedIp] is null or empty.
+///
+/// For Zerodha and Fyers the redirect URL registered in the broker's
+/// developer portal must be http://localhost/oauth/callback/{slug}.
+/// Using localhost avoids Android's cleartext HTTP block — the WebView
+/// intercepts the navigation before any real network request is made.
 String callbackUrlFor(String brokerSlug, String? assignedIp) {
-  final base = (assignedIp != null && assignedIp.isNotEmpty)
-      ? 'http://$assignedIp:$_kDefaultServerPort'
-      : _kDefaultServerBase;
-  return '$base/oauth/callback/$brokerSlug';
+  return 'http://localhost/oauth/callback/$brokerSlug';
 }
 
 /// Slug used in callback URL paths.
@@ -52,6 +50,8 @@ extension BrokerCallbackSlug on BrokerType {
         return 'zerodha';
       case BrokerType.fyers:
         return 'fyers';
+      case BrokerType.aliceBlue:
+        return 'alice_blue';
       default:
         return null; // non-OAuth brokers have no callback URL
     }
@@ -60,9 +60,9 @@ extension BrokerCallbackSlug on BrokerType {
 
 // ── _CallbackUrlChip ──────────────────────────────────────────────────────────
 //
-// Fetches the user's assigned_ip from Firestore, builds the callback URL and
-// shows a compact copyable chip. Used in the _HelpCard guide and inside the
-// _OAuthForm so the user has the URL handy when registering the app.
+// Shows the callback URL the user must register in the broker's developer
+// portal. Uses http://localhost/... so Android's WebView intercepts the
+// redirect without any network request — bypassing the HTTP cleartext block.
 class _CallbackUrlChip extends StatefulWidget {
   const _CallbackUrlChip({super.key, required this.broker});
   final BrokerType broker;
@@ -72,33 +72,7 @@ class _CallbackUrlChip extends StatefulWidget {
 }
 
 class _CallbackUrlChipState extends State<_CallbackUrlChip> {
-  String? _assignedIp;
-  bool    _loading  = true;
-  bool    _copied   = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _fetchIp();
-  }
-
-  Future<void> _fetchIp() async {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) {
-      if (mounted) setState(() => _loading = false);
-      return;
-    }
-    try {
-      final snap = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .get();
-      final ip = snap.data()?['assigned_ip'] as String?;
-      if (mounted) setState(() { _assignedIp = ip; _loading = false; });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
+  bool _copied = false;
 
   Future<void> _copy(String url) async {
     await Clipboard.setData(ClipboardData(text: url));
@@ -113,14 +87,11 @@ class _CallbackUrlChipState extends State<_CallbackUrlChip> {
     final slug = widget.broker.callbackSlug;
     if (slug == null) return const SizedBox.shrink();
 
-    final hasIp    = _assignedIp != null && _assignedIp!.isNotEmpty;
-    final url      = callbackUrlFor(slug, _assignedIp);
-    final showWarn = !kBypassIpCheck && !hasIp;
+    final url = callbackUrlFor(slug, null);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Label row
         Row(children: [
           const Icon(Icons.link_rounded, size: 14, color: Color(0xFF087F83)),
           const SizedBox(width: 5),
@@ -128,81 +99,44 @@ class _CallbackUrlChipState extends State<_CallbackUrlChip> {
             'Your callback URL',
             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF14253C)),
           ),
-          if (!kBypassIpCheck && !hasIp && !_loading) ...[
-            const SizedBox(width: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFF3CD),
-                borderRadius: BorderRadius.circular(5),
-                border: Border.all(color: const Color(0xFFFFD97D)),
-              ),
-              child: const Text('no IP assigned', style: TextStyle(fontSize: 10, color: Color(0xFF856404), fontWeight: FontWeight.w600)),
-            ),
-          ],
         ]),
         const SizedBox(height: 6),
-        // URL chip
-        if (_loading)
-          Shimmer.fromColors(
-            baseColor: const Color(0xFFD5E0ED),
-            highlightColor: const Color(0xFFF8FAFC),
-            child: Container(height: 38, decoration: BoxDecoration(
-              color: Colors.white, borderRadius: BorderRadius.circular(9),
-            )),
-          )
-        else
-          GestureDetector(
-            onTap: () => _copy(url),
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF0FAF9),
-                borderRadius: BorderRadius.circular(9),
-                border: Border.all(color: showWarn ? const Color(0xFFFFD97D) : const Color(0xFFB2D8D3)),
-              ),
-              child: Row(children: [
-                Expanded(
-                  child: Text(
-                    url,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontFamily: 'monospace',
-                      color: Color(0xFF087F83),
-                      fontWeight: FontWeight.w600,
-                    ),
+        GestureDetector(
+          onTap: () => _copy(url),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF0FAF9),
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: const Color(0xFFB2D8D3)),
+            ),
+            child: Row(children: [
+              Expanded(
+                child: Text(
+                  url,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontFamily: 'monospace',
+                    color: Color(0xFF087F83),
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(width: 8),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 180),
-                  child: _copied
-                      ? const Icon(Icons.check_circle_rounded, size: 18, color: Color(0xFF087F59), key: ValueKey('check'))
-                      : const Icon(Icons.copy_rounded, size: 16, color: Color(0xFF087F83), key: ValueKey('copy')),
-                ),
-              ]),
-            ),
+              ),
+              const SizedBox(width: 8),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                child: _copied
+                    ? const Icon(Icons.check_circle_rounded, size: 18, color: Color(0xFF087F59), key: ValueKey('check'))
+                    : const Icon(Icons.copy_rounded, size: 16, color: Color(0xFF087F83), key: ValueKey('copy')),
+              ),
+            ]),
           ),
-        // Warning when no IP and bypass is off
-        if (showWarn) ...[
-          const SizedBox(height: 6),
-          const Text(
-            'No server IP has been assigned to your account. The default server IP will be used. Go to Profile → Server IP to request one.',
-            style: TextStyle(fontSize: 11, color: Color(0xFF856404), height: 1.4),
-          ),
-        ] else if (hasIp) ...[
-          const SizedBox(height: 4),
-          Text(
-            'Uses your assigned server: $_assignedIp',
-            style: const TextStyle(fontSize: 10, color: Color(0xFF52647B)),
-          ),
-        ] else ...[
-          const SizedBox(height: 4),
-          const Text(
-            'Uses default server (IP not yet assigned to your account).',
-            style: TextStyle(fontSize: 10, color: Color(0xFF52647B)),
-          ),
-        ],
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          'Enter this exactly as the Redirect URL in your broker app settings.',
+          style: TextStyle(fontSize: 10, color: Color(0xFF52647B)),
+        ),
       ],
     );
   }
@@ -949,8 +883,6 @@ class _SetupForm extends StatelessWidget {
         switch (broker.authType) {
           BrokerAuthType.totp => broker == BrokerType.upstox
               ? _UpstoxForm(isSaving: isSaving, onSave: onSave)
-              : broker == BrokerType.aliceBlue
-              ? _AliceBlueForm(isSaving: isSaving, onSave: onSave, broker: broker)
               : _AngelOneForm(isSaving: isSaving, onSave: onSave),
           BrokerAuthType.tokenOnly => broker == BrokerType.dhan
               ? _DhanForm(isSaving: isSaving, onSave: onSave)
@@ -1131,48 +1063,7 @@ class _AngelOneFormState extends State<_AngelOneForm> {
   }
 }
 
-// ── _AliceBlueForm ────────────────────────────────────────────────────────────
-class _AliceBlueForm extends StatefulWidget {
-  const _AliceBlueForm({this.isSaving = false, required this.onSave, required this.broker});
-  final bool isSaving;
-  final void Function(BrokerConnectionInput) onSave;
-  final BrokerType broker;
-  @override
-  State<_AliceBlueForm> createState() => _AliceBlueFormState();
-}
-class _AliceBlueFormState extends State<_AliceBlueForm> {
-  final _formKey = GlobalKey<FormState>();
-  final _clientIdCtrl = TextEditingController();
-  final _apiKeyCtrl   = TextEditingController();
-  final _totpCtrl     = TextEditingController();
-  bool _obscureApi  = true;
-  bool _obscureTotp = true;
-  @override
-  void dispose() { _clientIdCtrl.dispose(); _apiKeyCtrl.dispose(); _totpCtrl.dispose(); super.dispose(); }
-  void _submit() {
-    if (widget.isSaving || context.read<BrokerCubit>().state is BrokerSaving) return;
-    if (!(_formKey.currentState?.validate() ?? false)) return;
-    widget.onSave(BrokerConnectionInput(broker: widget.broker, clientId: _clientIdCtrl.text.trim(), apiKey: _apiKeyCtrl.text.trim(), totpSecret: _totpCtrl.text.trim()));
-  }
-  @override
-  Widget build(BuildContext context) {
-    final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
-    return Form(key: _formKey, child: Column(children: [
-      _FormField(controller: _clientIdCtrl, label: 'User ID', hint: 'e.g. AB12345', icon: Icons.person_outline_rounded,
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'User ID is required' : null),
-      const SizedBox(height: 14),
-      _FormField(controller: _apiKeyCtrl, label: 'API Key', hint: 'Alice Blue ANT API key', icon: Icons.vpn_key_outlined,
-          obscureText: _obscureApi, suffixIcon: IconButton(icon: Icon(_obscureApi ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureApi = !_obscureApi)),
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'API key is required' : null),
-      const SizedBox(height: 14),
-      _FormField(controller: _totpCtrl, label: 'TOTP Secret', hint: 'Base-32 TOTP secret', icon: Icons.lock_outline_rounded,
-          obscureText: _obscureTotp, suffixIcon: IconButton(icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureTotp = !_obscureTotp)),
-          validator: (v) { if (v == null || v.trim().isEmpty) return 'TOTP secret is required'; final c = v.trim().replaceAll(' ', '').toUpperCase(); if (!RegExp(r'^[A-Z2-7=]+$').hasMatch(c)) return 'Enter a valid base-32 TOTP secret'; return null; }),
-      const Padding(padding: EdgeInsets.only(top: 8, bottom: 16), child: Align(alignment: Alignment.centerLeft, child: Text('Use the TOTP secret, not a live OTP.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
-      _ConnectButton(saving: saving, onPressed: _submit),
-    ]));
-  }
-}
+
 
 // ── _DhanForm ─────────────────────────────────────────────────────────────────
 class _DhanForm extends StatefulWidget {
@@ -1250,6 +1141,8 @@ class _MStockFormState extends State<_MStockForm> {
 }
 
 // ── _KotakNeoForm ─────────────────────────────────────────────────────────────
+// New Kotak Neo API (2025): access token from NEO app + UCC + mobile +
+// 6-digit MPIN + TOTP secret. Consumer key/secret are no longer used.
 class _KotakNeoForm extends StatefulWidget {
   const _KotakNeoForm({this.isSaving = false, required this.onSave});
   final bool isSaving;
@@ -1258,46 +1151,134 @@ class _KotakNeoForm extends StatefulWidget {
   State<_KotakNeoForm> createState() => _KotakNeoFormState();
 }
 class _KotakNeoFormState extends State<_KotakNeoForm> {
-  final _formKey         = GlobalKey<FormState>();
-  final _mobileCtrl      = TextEditingController();
-  final _consKeyCtrl     = TextEditingController();
-  final _consSecretCtrl  = TextEditingController();
-  final _pinCtrl         = TextEditingController();
-  final _totpCtrl        = TextEditingController();
-  bool _obscureSecret = true;
-  bool _obscurePin    = true;
-  bool _obscureTotp   = true;
+  final _formKey        = GlobalKey<FormState>();
+  final _accessTokenCtrl = TextEditingController();
+  final _clientIdCtrl   = TextEditingController(); // UCC / client code
+  final _mobileCtrl     = TextEditingController();
+  final _mpinCtrl       = TextEditingController();
+  final _totpCtrl       = TextEditingController();
+  bool _obscureToken = true;
+  bool _obscureMpin  = true;
+  bool _obscureTotp  = true;
   @override
-  void dispose() { _mobileCtrl.dispose(); _consKeyCtrl.dispose(); _consSecretCtrl.dispose(); _pinCtrl.dispose(); _totpCtrl.dispose(); super.dispose(); }
+  void dispose() {
+    _accessTokenCtrl.dispose();
+    _clientIdCtrl.dispose();
+    _mobileCtrl.dispose();
+    _mpinCtrl.dispose();
+    _totpCtrl.dispose();
+    super.dispose();
+  }
   void _submit() {
     if (widget.isSaving || context.read<BrokerCubit>().state is BrokerSaving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    widget.onSave(BrokerConnectionInput(broker: BrokerType.kotakNeo, mobile: _mobileCtrl.text.trim(), consumerKey: _consKeyCtrl.text.trim(), consumerSecret: _consSecretCtrl.text.trim(), pin: _pinCtrl.text.trim(), totpSecret: _totpCtrl.text.trim()));
+    widget.onSave(BrokerConnectionInput(
+      broker:      BrokerType.kotakNeo,
+      clientId:    _clientIdCtrl.text.trim().toUpperCase(),
+      accessToken: _accessTokenCtrl.text.trim(),
+      mobile:      _mobileCtrl.text.trim(),
+      pin:         _mpinCtrl.text.trim(),
+      totpSecret:  _totpCtrl.text.trim(),
+    ));
   }
   @override
   Widget build(BuildContext context) {
     final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
     return Form(key: _formKey, child: Column(children: [
-      _FormField(controller: _mobileCtrl, label: 'Mobile Number', hint: '10-digit registered mobile', icon: Icons.phone_android_rounded, keyboardType: TextInputType.phone,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(10)],
-          validator: (v) { if (v == null || v.trim().isEmpty) return 'Mobile number is required'; if (v.trim().length != 10) return 'Enter a valid 10-digit mobile number'; return null; }),
+      _FormField(
+        controller: _accessTokenCtrl,
+        label: 'Access Token',
+        hint: 'From NEO app → More → Trade API',
+        icon: Icons.vpn_key_outlined,
+        obscureText: _obscureToken,
+        suffixIcon: IconButton(
+          icon: Icon(_obscureToken ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey),
+          onPressed: () => setState(() => _obscureToken = !_obscureToken),
+        ),
+        validator: (v) => (v == null || v.trim().isEmpty) ? 'Access token is required' : null,
+      ),
       const SizedBox(height: 14),
-      _FormField(controller: _consKeyCtrl, label: 'Consumer Key', hint: 'From Kotak Neo developer portal', icon: Icons.vpn_key_outlined,
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'Consumer key is required' : null),
+      _FormField(
+        controller: _clientIdCtrl,
+        label: 'Client Code (UCC)',
+        hint: 'e.g. AB1234',
+        icon: Icons.person_outline_rounded,
+        inputFormatters: [
+          FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9]')),
+          LengthLimitingTextInputFormatter(10),
+        ],
+        validator: (v) {
+          if (v == null || v.trim().isEmpty) return 'Client code is required';
+          if (v.trim().length < 3) return 'Enter a valid client code';
+          return null;
+        },
+      ),
       const SizedBox(height: 14),
-      _FormField(controller: _consSecretCtrl, label: 'Consumer Secret', hint: 'From Kotak Neo developer portal', icon: Icons.lock_outline_rounded,
-          obscureText: _obscureSecret, suffixIcon: IconButton(icon: Icon(_obscureSecret ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureSecret = !_obscureSecret)),
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'Consumer secret is required' : null),
+      _FormField(
+        controller: _mobileCtrl,
+        label: 'Mobile Number',
+        hint: '+91XXXXXXXXXX (with country code)',
+        icon: Icons.phone_android_rounded,
+        keyboardType: TextInputType.phone,
+        validator: (v) {
+          if (v == null || v.trim().isEmpty) return 'Mobile number is required';
+          final digits = v.trim().replaceAll(RegExp(r'[^0-9]'), '');
+          if (digits.length < 10) return 'Enter a valid mobile number';
+          return null;
+        },
+      ),
       const SizedBox(height: 14),
-      _FormField(controller: _pinCtrl, label: 'PIN', hint: '4-digit Kotak Neo PIN', icon: Icons.pin_outlined, keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(4)],
-          obscureText: _obscurePin, suffixIcon: IconButton(icon: Icon(_obscurePin ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscurePin = !_obscurePin)),
-          validator: (v) { if (v == null || v.trim().isEmpty) return 'PIN is required'; if (v.trim().length != 4) return 'PIN must be 4 digits'; return null; }),
+      _FormField(
+        controller: _mpinCtrl,
+        label: 'MPIN',
+        hint: '6-digit Kotak Neo MPIN',
+        icon: Icons.pin_outlined,
+        keyboardType: TextInputType.number,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(6),
+        ],
+        obscureText: _obscureMpin,
+        suffixIcon: IconButton(
+          icon: Icon(_obscureMpin ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey),
+          onPressed: () => setState(() => _obscureMpin = !_obscureMpin),
+        ),
+        validator: (v) {
+          if (v == null || v.trim().isEmpty) return 'MPIN is required';
+          if (v.trim().length != 6) return 'MPIN must be exactly 6 digits';
+          return null;
+        },
+      ),
       const SizedBox(height: 14),
-      _FormField(controller: _totpCtrl, label: 'TOTP Secret', hint: 'Base-32 TOTP secret', icon: Icons.security_rounded,
-          obscureText: _obscureTotp, suffixIcon: IconButton(icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureTotp = !_obscureTotp)),
-          validator: (v) { if (v == null || v.trim().isEmpty) return 'TOTP secret is required'; return null; }),
-      const Padding(padding: EdgeInsets.only(top: 8, bottom: 16), child: Align(alignment: Alignment.centerLeft, child: Text('Get Consumer Key/Secret from neo.kotaksecurities.com → Developer APIs.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
+      _FormField(
+        controller: _totpCtrl,
+        label: 'TOTP Secret',
+        hint: 'Base-32 secret decoded from TOTP QR code',
+        icon: Icons.security_rounded,
+        obscureText: _obscureTotp,
+        suffixIcon: IconButton(
+          icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey),
+          onPressed: () => setState(() => _obscureTotp = !_obscureTotp),
+        ),
+        validator: (v) {
+          if (v == null || v.trim().isEmpty) return 'TOTP secret is required';
+          final clean = v.trim().replaceAll(' ', '').toUpperCase();
+          if (!RegExp(r'^[A-Z2-7=]+$').hasMatch(clean)) return 'Enter a valid base-32 TOTP secret';
+          return null;
+        },
+      ),
+      const Padding(
+        padding: EdgeInsets.only(top: 8, bottom: 16),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'Access token: NEO app → More → Trade API → Your Applications → copy token.\n'
+            'TOTP secret: scan the TOTP registration QR code with any QR decoder app → '
+            'copy the value after "secret=" in the decoded URL.',
+            style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+          ),
+        ),
+      ),
       _ConnectButton(saving: saving, onPressed: _submit),
     ]));
   }
@@ -1365,29 +1346,29 @@ class _GrowwForm extends StatefulWidget {
 }
 class _GrowwFormState extends State<_GrowwForm> {
   final _formKey      = GlobalKey<FormState>();
-  final _clientIdCtrl = TextEditingController();
-  final _tokenCtrl    = TextEditingController();
-  bool _obscureToken = true;
+  final _apiKeyCtrl   = TextEditingController();
+  final _secretCtrl   = TextEditingController();
+  bool _obscureSecret = true;
   @override
-  void dispose() { _clientIdCtrl.dispose(); _tokenCtrl.dispose(); super.dispose(); }
+  void dispose() { _apiKeyCtrl.dispose(); _secretCtrl.dispose(); super.dispose(); }
   void _submit() {
     if (widget.isSaving || context.read<BrokerCubit>().state is BrokerSaving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    widget.onSave(BrokerConnectionInput(broker: BrokerType.groww, clientId: _clientIdCtrl.text.trim(), accessToken: _tokenCtrl.text.trim()));
+    widget.onSave(BrokerConnectionInput(broker: BrokerType.groww, apiKey: _apiKeyCtrl.text.trim(), apiSecret: _secretCtrl.text.trim()));
   }
   @override
   Widget build(BuildContext context) {
     final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
     return Form(key: _formKey, child: Column(children: [
-      _FormField(controller: _clientIdCtrl, label: 'Client ID', hint: 'Your Groww client ID', icon: Icons.person_outline_rounded,
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'Client ID is required' : null),
+      _FormField(controller: _apiKeyCtrl, label: 'API Key', hint: 'Your Groww API key', icon: Icons.vpn_key_outlined,
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'API key is required' : null),
       const SizedBox(height: 14),
-      _FormField(controller: _tokenCtrl, label: 'Access Token', hint: 'Paste your Groww access token', icon: Icons.key_rounded,
-          obscureText: _obscureToken, suffixIcon: IconButton(icon: Icon(_obscureToken ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureToken = !_obscureToken)),
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'Access token is required' : null),
+      _FormField(controller: _secretCtrl, label: 'API Secret', hint: 'Your Groww API secret', icon: Icons.lock_outline_rounded,
+          obscureText: _obscureSecret, suffixIcon: IconButton(icon: Icon(_obscureSecret ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureSecret = !_obscureSecret)),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'API secret is required' : null),
       const Padding(padding: EdgeInsets.only(top: 6, bottom: 16),
           child: Align(alignment: Alignment.centerLeft,
-              child: Text('Get token: Groww app → Profile → Trade API → Generate Token', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
+              child: Text('Get your API key and secret: groww.in/trade-api → Generate API Keys', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
       _ConnectButton(saving: saving, onPressed: _submit),
     ]));
   }
@@ -1419,17 +1400,28 @@ class _OAuthFormState extends State<_OAuthForm> {
   @override
   void dispose() { _keyCtrl.dispose(); _secretCtrl.dispose(); super.dispose(); }
 
-  String get _keyLabel   => widget.broker == BrokerType.zerodha ? 'API Key'  : 'App ID';
-  String get _keyHint    => widget.broker == BrokerType.zerodha ? 'Your Kite Connect API key' : 'Your Fyers app ID (e.g. XJ12345-100)';
-  String get _secretLabel => widget.broker == BrokerType.zerodha ? 'API Secret' : 'App Secret';
+  String get _keyLabel => switch (widget.broker) {
+    BrokerType.zerodha   => 'API Key',
+    BrokerType.aliceBlue => 'App Code',
+    _                    => 'App ID',
+  };
+  String get _keyHint => switch (widget.broker) {
+    BrokerType.zerodha   => 'Your Kite Connect API key',
+    BrokerType.aliceBlue => 'App Code from Alice Blue developer portal',
+    _                    => 'Your Fyers app ID (e.g. XJ12345-100)',
+  };
+  String get _secretLabel => 'API Secret';
 
   // Step 1: save credentials to Firestore (is_connected = false until OAuth done)
   void _saveCredentials() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     widget.onSave(BrokerConnectionInput(
       broker:    widget.broker,
-      clientId:  _keyCtrl.text.trim(),   // app_id for Fyers, api_key for Zerodha
-      apiKey:    widget.broker == BrokerType.zerodha ? _keyCtrl.text.trim() : null,
+      // Alice Blue: apiKey holds app_code, apiSecret holds api_secret
+      // Zerodha:    apiKey holds api_key,  apiSecret holds api_secret
+      // Fyers:      clientId holds app_id, apiSecret holds app_secret
+      clientId:  widget.broker == BrokerType.fyers ? _keyCtrl.text.trim() : '',
+      apiKey:    widget.broker != BrokerType.fyers ? _keyCtrl.text.trim() : null,
       apiSecret: _secretCtrl.text.trim(),
     ));
   }
@@ -1443,8 +1435,12 @@ class _OAuthFormState extends State<_OAuthForm> {
       final uid = currentUser.uid;
 
       const serverUrl = String.fromEnvironment('PRICE_SERVER_URL', defaultValue: 'http://31.172.87.141:3002');
-      final broker = widget.broker == BrokerType.zerodha ? 'zerodha' : 'fyers';
-      final loginUrlEndpoint = '$serverUrl/oauth/login/$broker?uid=$uid';
+      final brokerSlug = switch (widget.broker) {
+        BrokerType.zerodha   => 'zerodha',
+        BrokerType.aliceBlue => 'alice_blue',
+        _                    => 'fyers',
+      };
+      final loginUrlEndpoint = '$serverUrl/oauth/login/$brokerSlug?uid=$uid';
 
       // Fetch login URL from price server
       final res = await http.get(Uri.parse(loginUrlEndpoint));
@@ -1455,14 +1451,21 @@ class _OAuthFormState extends State<_OAuthForm> {
 
       if (!mounted) return;
 
-      // Open WebView
-      final result = await Navigator.of(ctx).push<bool>(
+      // The callback URL is http://localhost/... — Android never makes a real
+      // network request to localhost, so onNavigationRequest intercepts it
+      // reliably without any cleartext/HTTPS issue.
+      const callbackBase = 'http://localhost/oauth/callback';
+
+      // Open WebView — pops with true on success, or an error String on failure
+      final result = await Navigator.of(ctx).push<Object>(
         MaterialPageRoute(
           builder: (_) => _OAuthWebView(
-            loginUrl:   loginUrl,
-            successUrl: '$serverUrl/oauth/success',
-            errorUrl:   '$serverUrl/oauth/error',
-            brokerName: widget.broker.displayName,
+            loginUrl:    loginUrl,
+            callbackUrl: '$callbackBase/$brokerSlug',
+            exchangeUrl: '$serverUrl/oauth/exchange/$brokerSlug',
+            errorUrl:    '$serverUrl/oauth/error',
+            brokerName:  widget.broker.displayName,
+            uid:         uid,
           ),
         ),
       );
@@ -1473,7 +1476,9 @@ class _OAuthFormState extends State<_OAuthForm> {
         widget.onComplete();
         if (mounted) ctx.read<BrokerCubit>().load();
       } else {
-        setState(() => _oauthError = 'Login was cancelled or failed. Please try again.');
+        // result is an error string from the server or exchange exception
+        final errMsg = result is String ? result : 'Login cancelled';
+        setState(() => _oauthError = errMsg);
       }
     } catch (e) {
       if (mounted) setState(() => _oauthError = e.toString());
@@ -1560,24 +1565,38 @@ class _OAuthFormState extends State<_OAuthForm> {
 
 // ── _OAuthWebView ─────────────────────────────────────────────────────────────
 // Opens the broker OAuth login URL in a WebView.
-// Returns true when success URL is detected, false on error/cancel.
+//
+// After the user logs in, the broker redirects the WebView to the callback URL
+// (e.g. http://server/oauth/callback/zerodha?request_token=...).  The mobile
+// device cannot reach that server URL as a browser target, so we intercept the
+// navigation in onNavigationRequest, extract the token from the URL, POST it to
+// the server's /oauth/exchange endpoint (phone → server, not browser redirect),
+// and pop with the result.  The server never needs to be a reachable browser
+// redirect target from the mobile network.
 class _OAuthWebView extends StatefulWidget {
   const _OAuthWebView({
     required this.loginUrl,
-    required this.successUrl,
+    required this.callbackUrl,   // base URL to intercept, e.g. http://server/oauth/callback/zerodha
+    required this.exchangeUrl,   // POST endpoint, e.g. http://server/oauth/exchange/zerodha
     required this.errorUrl,
     required this.brokerName,
+    required this.uid,
   });
   final String loginUrl;
-  final String successUrl;
+  final String callbackUrl;
+  final String exchangeUrl;
   final String errorUrl;
   final String brokerName;
+  final String uid;
   @override
   State<_OAuthWebView> createState() => _OAuthWebViewState();
 }
+
 class _OAuthWebViewState extends State<_OAuthWebView> {
   late final WebViewController _controller;
-  bool _loading = true;
+  bool _loading    = true;
+  bool _exchanging = false; // true while POSTing token to server
+  String? _lastUrl; // last URL seen in the WebView — shown in debug snackbar
 
   @override
   void initState() {
@@ -1585,22 +1604,117 @@ class _OAuthWebViewState extends State<_OAuthWebView> {
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(NavigationDelegate(
-        onPageStarted: (_) => setState(() => _loading = true),
-        onPageFinished: (_) => setState(() => _loading = false),
+        onPageStarted: (url) {
+          if (!mounted) return;
+          _lastUrl = url;
+          debugPrint('[FyersWebView] onPageStarted: $url');
+          // Intercept the callback redirect here — onPageStarted fires
+          // reliably for every URL including server-side 302 redirects,
+          // unlike onNavigationRequest which can miss them on Android.
+          if (url.startsWith(widget.callbackUrl)) {
+            // Stop the page load immediately, then handle in Flutter.
+            _controller.loadRequest(Uri.parse('about:blank'));
+            _handleCallbackUrl(url);
+            return;
+          }
+          if (url.startsWith(widget.errorUrl)) {
+            _controller.loadRequest(Uri.parse('about:blank'));
+            if (mounted) Navigator.of(context).pop(false);
+            return;
+          }
+          setState(() => _loading = true);
+        },
+        onPageFinished: (url) {
+          if (!mounted) return;
+          debugPrint('[FyersWebView] onPageFinished: $url');
+          setState(() => _loading = false);
+        },
+        onWebResourceError: (error) {
+          debugPrint('[FyersWebView] onWebResourceError: ${error.errorCode} ${error.description} url=${error.url}');
+        },
         onNavigationRequest: (request) {
           final url = request.url;
-          if (url.startsWith(widget.successUrl)) {
-            Navigator.of(context).pop(true);
+          debugPrint('[FyersWebView] onNavigationRequest: $url');
+          // Belt-and-suspenders: also intercept here for cases where the
+          // redirect is a client-side navigation that fires this callback.
+          if (url.startsWith(widget.callbackUrl)) {
+            _handleCallbackUrl(url);
             return NavigationDecision.prevent;
           }
           if (url.startsWith(widget.errorUrl)) {
-            Navigator.of(context).pop(false);
+            if (mounted) Navigator.of(context).pop(false);
             return NavigationDecision.prevent;
           }
           return NavigationDecision.navigate;
         },
       ))
       ..loadRequest(Uri.parse(widget.loginUrl));
+  }
+
+  Future<void> _handleCallbackUrl(String url) async {
+    if (!mounted || _exchanging) return; // guard against double-fire
+    _exchanging = true; // set synchronously before any await — setState is async
+    // and would allow a second onPageFinished/onNavigationRequest call to
+    // slip through the guard before the first await completes.
+    if (mounted) setState(() => _loading = false);
+
+    try {
+      final uri    = Uri.parse(url);
+      final token  = await FirebaseAuth.instance.currentUser?.getIdToken(true) ?? '';
+
+      // Extract broker-specific token params from the intercepted URL.
+      // Zerodha:    request_token
+      // Fyers:      auth_code  (s=ok on success, s=error on failure)
+      // Alice Blue: authCode + userId (both required for checksum exchange)
+      final requestToken    = uri.queryParameters['request_token'];
+      final authCode        = uri.queryParameters['auth_code']
+                           ?? uri.queryParameters['authCode'];
+      final aliceUserId     = uri.queryParameters['userId'];
+      final action          = uri.queryParameters['action'];
+      final status          = uri.queryParameters['s'];
+
+      // Zerodha signals login failure via action=login_failed.
+      // Fyers signals failure via s=error (with no auth_code present).
+      if (action == 'login_failed' || status == 'error') {
+        if (mounted) Navigator.of(context).pop(false);
+        return;
+      }
+
+      if (requestToken == null && authCode == null) {
+        if (mounted) Navigator.of(context).pop(false);
+        return;
+      }
+
+      final body = <String, String>{'uid': widget.uid};
+      if (requestToken  != null) body['request_token'] = requestToken;
+      if (authCode      != null) body['auth_code']     = authCode;
+      if (aliceUserId   != null) body['user_id']       = aliceUserId;
+
+      final res = await http.post(
+        Uri.parse(widget.exchangeUrl),
+        headers: {
+          'Content-Type':  'application/json',
+          'Accept':        'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode(body),
+      ).timeout(const Duration(seconds: 20));
+
+      if (!mounted) return;
+
+      final resBody = jsonDecode(res.body) as Map<String, dynamic>;
+      final success = resBody['success'] as bool? ?? false;
+      if (success) {
+        Navigator.of(context).pop(true);
+      } else {
+        final error = resBody['error'] as String? ?? 'Unknown server error';
+        debugPrint('[FyersWebView] Exchange failed: $error');
+        Navigator.of(context).pop(error); // pop with error string so caller can display it
+      }
+    } catch (e) {
+      debugPrint('[FyersWebView] Exchange exception: $e');
+      if (mounted) Navigator.of(context).pop(e.toString());
+    }
   }
 
   @override
@@ -1623,13 +1737,34 @@ class _OAuthWebViewState extends State<_OAuthWebView> {
       ),
       body: Stack(children: [
         WebViewWidget(controller: _controller),
-        if (_loading)
-          Center(child: Shimmer.fromColors(
-            baseColor: const Color(0xFFB9DCD9),
-            highlightColor: const Color(0xFFF1FBFA),
-            child: Container(width: 144, height: 12, decoration: BoxDecoration(
-                color: Colors.white, borderRadius: BorderRadius.circular(6))),
-          )),
+        if (_loading || _exchanging)
+          Container(
+            color: Colors.white.withValues(alpha: _exchanging ? 0.9 : 0.0),
+            child: Center(child: _exchanging
+                ? Column(mainAxisSize: MainAxisSize.min, children: [
+                    Shimmer.fromColors(
+                      baseColor: const Color(0xFFB9DCD9),
+                      highlightColor: const Color(0xFFF1FBFA),
+                      child: Container(width: 42, height: 42,
+                          decoration: BoxDecoration(color: Colors.white,
+                              borderRadius: BorderRadius.circular(12))),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('Completing login…',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
+                            color: Color(0xFF14253C))),
+                    const SizedBox(height: 6),
+                    const Text('Exchanging token with server',
+                        style: TextStyle(fontSize: 12, color: Color(0xFF52647B))),
+                  ])
+                : Shimmer.fromColors(
+                    baseColor: const Color(0xFFB9DCD9),
+                    highlightColor: const Color(0xFFF1FBFA),
+                    child: Container(width: 144, height: 12,
+                        decoration: BoxDecoration(color: Colors.white,
+                            borderRadius: BorderRadius.circular(6))),
+                  )),
+          ),
       ]),
     );
   }
@@ -2006,20 +2141,39 @@ class _HelpCardState extends State<_HelpCard> {
 
   Widget _buildAliceBlueSteps() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Create API app', 'Log in at ant.aliceblueonline.com → Apps → Create App. Set any redirect URL.'),
-      _step('2', 'Copy API Key', 'From the app details page, copy your API Key.'),
-      _step('3', 'Get TOTP Secret', 'Alice Blue app → Security → Enable TOTP → save the base-32 secret shown.', highlight: true),
-      _step('4', 'Whitelist our server IP', 'In ANT platform → Apps → Edit → IP Whitelist → add 103.147.160.74.', highlight: true),
+      _step('1', 'Register as developer', 'Log in at a3.aliceblueonline.com → Apps → Create New App. Set any Redirect URL for now.'),
+      _step('2', 'Copy App Code & API Secret', 'From the app details page, copy your App Code (appCode) and API Secret. These are different from your trading password.'),
+      _step('3', 'Set redirect URL', 'In the app settings, set the Redirect URL to: http://localhost/oauth/callback/alice_blue', highlight: true),
+      _step('4', 'Enter App Code & API Secret here', 'Paste them in the form above, tap Save, then tap "Login via Alice Blue" to authorize.'),
+      _step('5', 'Whitelist our server IP', 'In ANT platform → Apps → Edit → IP Whitelist → add 103.147.160.74.', highlight: true),
       _securityNote(),
     ]);
   }
 
   Widget _buildKotakNeoSteps() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Register as developer', 'Visit neo.kotaksecurities.com → Developer APIs → Register. You will receive a Consumer Key and Consumer Secret.'),
-      _step('2', 'Enable TOTP', 'Kotak Neo app → Settings → Security → Enable TOTP. Save the secret key.', highlight: true),
-      _step('3', 'Whitelist our server IP', 'In developer portal add 103.147.160.74 as allowed IP.', highlight: true),
-      _step('4', 'Enter your mobile and PIN', 'Use the mobile number registered with Kotak Neo and your login PIN.'),
+      const Text(
+        'Use your Kotak Neo Trade API (new 2025 API) to connect.',
+        style: TextStyle(fontSize: 12, color: Color(0xFF14253C), fontWeight: FontWeight.w600),
+      ),
+      const SizedBox(height: 14),
+      _step('1', 'Get your Access Token',
+          'Open the NEO app → More tab → Trade API → Your Applications → Create App → copy the token shown. This is your static Access Token.'),
+      _step('2', 'Find your Client Code (UCC)',
+          'Your UCC is your unique client code (e.g. AB1234). You can find it on the NEO app under your profile.'),
+      _step('3', 'Register TOTP and extract the secret (one-time)',
+          'Go to kotaksecurities.com/platform/kotak-neo-trade-api/totp-registration → verify with mobile + OTP + client code → you will see a QR code.\n\n'
+          'The page does NOT show the secret text directly. To get it:\n'
+          '• Decode the QR code with any QR scanner app or camera\n'
+          '• The decoded text looks like: otpauth://totp/...?secret=XXXXXX\n'
+          '• Copy the value after "secret=" — that is your base-32 TOTP secret\n\n'
+          'Then scan the same QR code in Google Authenticator to generate live TOTPs.',
+          highlight: true),
+      _step('4', 'Note your mobile and MPIN',
+          'Mobile: use your registered number with country code (+91XXXXXXXXXX).\nMPIN: the 6-digit PIN you use to log into the Kotak Neo app.'),
+      _step('5', 'Whitelist our server IP',
+          'In the API Dashboard, whitelist 103.147.160.74 as an allowed IP for your app.',
+          highlight: true),
       _securityNote(),
     ]);
   }
@@ -2081,13 +2235,15 @@ class _HelpCardState extends State<_HelpCard> {
 
   Widget _buildGrowwSteps() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Open Trade API section', 'Groww app → Profile → Trade API'),
-      _step('2', 'Generate Access Token',
-          'Tap "Generate Token" to create your daily access token.', highlight: true),
-      _step('3', 'Whitelist server IP',
-          "In Trade API settings, add your server's IP address.", highlight: true),
-      _step('4', 'Copy and paste',
-          "Copy the token and paste it above. Repeat once every day before trading."),
+      _step('1', 'Go to Groww Trade API portal', 'Visit groww.in/trade-api and log in with your Groww account.'),
+      _step('2', 'Generate API Keys',
+          'Click "Generate API Keys", enter a name, and click Continue.', highlight: true),
+      _step('3', 'Copy API Key and Secret',
+          'Copy both values — you will need to paste them above.', highlight: true),
+      _step('4', 'Whitelist server IP',
+          'Click "Add/Update Static IP" and add your server\'s IP address.', highlight: true),
+      _step('5', 'Save once — auto-renews daily',
+          'The server generates a fresh token automatically every day. No daily manual step needed.'),
       _securityNote(),
     ]);
   }

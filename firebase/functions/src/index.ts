@@ -148,6 +148,19 @@ interface UserStrategy {
   // Square-off behaviour when multiple legs are running.
   // Currently stored but not acted on (single-leg engine).
   sqoff_behaviour?: "complete" | "partial";
+
+  // ── SL / Target percentage fields — written by create_strategy_screen.dart ──
+  // These are the raw user inputs (% values).  The wizard also pre-computes
+  // analysis.stoploss / analysis.target in ₹ at save time, but only when
+  // a live price was available.  The engine falls back to these pct fields
+  // (using entry_ltp as the base) so positions entered when no price was
+  // prefilled still have working SL / Target exits.
+  sl_pct?:     number;   // stop-loss percentage of entry price
+  target_pct?: number;   // target profit percentage of entry price
+  // sl_mode / tgt_mode: '%' | '₹'
+  // When '₹', sl_pct/target_pct are actually raw ₹ amounts, not percentages.
+  sl_mode?:    string;
+  tgt_mode?:   string;
 }
 
 // ── Condition object shape saved by create_strategy_screen.dart ──────────────
@@ -591,6 +604,92 @@ async function countUserDeployments(db: ReturnType<typeof getFirestore>, userId:
   ]);
   return (watching.data().count ?? 0) + (inPosition.data().count ?? 0);
 }
+
+// Counts how many custom (source=='user') strategies the user has created.
+async function countUserCustomStrategies(db: ReturnType<typeof getFirestore>, userId: string): Promise<number> {
+  const snap = await db.collection("users").doc(userId).collection("strategies")
+    .where("source", "==", "user").count().get();
+  return snap.data().count ?? 0;
+}
+
+// Counts how many admin-sourced strategies the user has in their collection.
+async function countUserAdminStrategies(db: ReturnType<typeof getFirestore>, userId: string): Promise<number> {
+  const snap = await db.collection("users").doc(userId).collection("strategies")
+    .where("source", "==", "admin").count().get();
+  return snap.data().count ?? 0;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// createStrategy — callable that enforces subscription limits server-side
+// before writing a new strategy doc to users/{uid}/strategies.
+// The Flutter app should call this instead of writing directly when creating
+// (not editing) a strategy, so limits cannot be bypassed client-side.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const createStrategy = onCall(
+  { region: "us-central1" },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in required.");
+
+    const { strategyData = {}, source = "user" } = request.data ?? {};
+
+    if (typeof strategyData !== "object" || Array.isArray(strategyData)) {
+      throw new HttpsError("invalid-argument", "strategyData must be an object.");
+    }
+
+    const db     = getFirestore();
+    const limits = await getUserPlanLimits(uid);
+
+    // ── Quota enforcement ──────────────────────────────────────────────────
+    if (source === "admin") {
+      const adminCount = await countUserAdminStrategies(db, uid);
+      if (adminCount >= limits.adminStrategies) {
+        throw new HttpsError(
+          "resource-exhausted",
+          `Admin strategy limit reached (${limits.adminStrategies} on your plan). Upgrade to apply more.`
+        );
+      }
+    } else {
+      const customCount = await countUserCustomStrategies(db, uid);
+      if (customCount >= limits.customStrategies) {
+        throw new HttpsError(
+          "resource-exhausted",
+          `Strategy limit reached (${limits.customStrategies} on your plan). Upgrade to create more.`
+        );
+      }
+    }
+
+    // If being deployed immediately (status=watching), check deployment limits too.
+    const status = (strategyData as Record<string, unknown>).status as string | undefined;
+    if (status === "watching") {
+      const isPaper = (strategyData as Record<string, unknown>).paper_trade as boolean ?? false;
+      const deployCount = await countUserDeployments(db, uid);
+      const deployLimit = isPaper ? limits.paperDeployments : limits.liveDeployments;
+      if (deployCount >= deployLimit) {
+        throw new HttpsError(
+          "resource-exhausted",
+          `Deployment limit reached (${deployLimit} on your plan). Cancel a running strategy or upgrade.`
+        );
+      }
+    }
+
+    // ── Write the strategy doc ─────────────────────────────────────────────
+    const payload = {
+      ...(strategyData as Record<string, unknown>),
+      source,
+      user_id: uid,
+      created_at: FieldValue.serverTimestamp(),
+      "meta.created_at": FieldValue.serverTimestamp(),
+    };
+
+    const ref = await db
+      .collection("users").doc(uid).collection("strategies").add(payload);
+
+    console.log(`[createStrategy] uid=${uid} source=${source} docId=${ref.id}`);
+    return { success: true, docId: ref.id };
+  }
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // submitActivationRequest — callable used by the app's activation-request flow.
@@ -1339,6 +1438,32 @@ export const onStrategyEntryCheck = onSchedule(
         );
       }
 
+      // ── Subscription limit enforcement ───────────────────────────────────
+      // Double-check server-side that placing this order won't exceed the
+      // user's plan limits. This catches any client-side bypass.
+      try {
+        const planLimits = await getUserPlanLimits(w.userId);
+        const stratSource = (w.strategy as any).source as string | undefined ?? "user";
+        if (stratSource === "admin") {
+          const adminCount = await countUserAdminStrategies(db, w.userId);
+          if (adminCount > planLimits.adminStrategies) {
+            console.warn(`[EntryCheck] ${w.userId}: admin strategy limit exceeded (${adminCount}/${planLimits.adminStrategies}) — skip.`);
+            skippedCount++;
+            continue;
+          }
+        }
+        const deployCount = await countUserDeployments(db, w.userId);
+        const isPaper = (w.strategy.paper_trade === true);
+        const deployLimit = isPaper ? planLimits.paperDeployments : planLimits.liveDeployments;
+        if (deployCount > deployLimit) {
+          console.warn(`[EntryCheck] ${w.userId}: deployment limit exceeded (${deployCount}/${deployLimit}) — skip.`);
+          skippedCount++;
+          continue;
+        }
+      } catch (limitErr) {
+        console.warn(`[EntryCheck] ${w.userId}: could not verify subscription limits, proceeding:`, limitErr instanceof Error ? limitErr.message : limitErr);
+      }
+
       // ── Risk checks ──────────────────────────────────────────────────────
       try {
         // Check max open positions for this user
@@ -1752,8 +1877,6 @@ export const onPositionMonitor = onSchedule(
       const ltp    = ltpMap.get(symbol);
       if (ltp == null) { monitorCount++; continue; }
 
-      const target   = pos.data.analysis?.target   ?? 0;
-      const stoploss = pos.data.analysis?.stoploss  ?? 0;
       const isBuy    = (pos.data.trade?.action ?? "BUY").toUpperCase() === "BUY";
       // Use entry_qty (stamped by onStrategyEntryCheck) so the exit quantity
       // exactly matches what was entered — critical for % of Capital strategies
@@ -1761,6 +1884,39 @@ export const onPositionMonitor = onSchedule(
       // fixed field. Fall back to legacy quantity field for older strategies.
       const qty      = pos.data.entry_qty ?? pos.data.quantity ?? 1;
       const entryLtp = pos.data.entry_ltp ?? pos.data.trade?.entry_price ?? ltp;
+
+      // ── Resolve target / stoploss in ₹ ───────────────────────────────────
+      // Primary:  analysis.target / analysis.stoploss (pre-computed ₹ at save time).
+      // Fallback: sl_pct / target_pct + entryLtp (covers strategies saved when
+      //           no live price was available, so the ₹ values were never written).
+      //           sl_mode / tgt_mode == '₹' means the user typed a raw ₹ amount.
+      const _resolveRs = (
+        absVal: number | undefined,
+        pctField: number | undefined,
+        modeField: string | undefined,
+        isSl: boolean
+      ): number => {
+        if (absVal && absVal > 0) return absVal;
+        if (!pctField || pctField <= 0) return 0;
+        if (modeField === "₹") return pctField; // raw ₹ amount
+        // percentage of entry price
+        return isSl
+          ? entryLtp * (1 - pctField / 100)
+          : entryLtp * (1 + pctField / 100);
+      };
+
+      const target   = _resolveRs(
+        pos.data.analysis?.target,
+        pos.data.target_pct,
+        pos.data.tgt_mode,
+        false
+      );
+      const stoploss = _resolveRs(
+        pos.data.analysis?.stoploss,
+        pos.data.sl_pct,
+        pos.data.sl_mode,
+        true
+      );
 
       // ── Trailing SL: ratchet up the SL as price moves in favour ─────────
       let effectiveSL = stoploss;
@@ -2514,7 +2670,45 @@ function _indValueFromState(
       // Not available via LTP feed — return neutral value (50)
       // so these conditions never block entry unintentionally
       return 50;
+    case "Supertrend":
+      // Full Supertrend requires OHLC + ATR — not available in the LTP-only
+      // feed.  Approximate: treat as bullish (return price above a simple EMA
+      // proxy) so the toggle fires when price is above its recent average.
+      // rhsNone path will interpret any positive return as "bullish".
+      _ensureEma(state, parseInt(paramA) || 7, currentPrice);
+      return state.emas[parseInt(paramA) || 7] != null
+        ? currentPrice - state.emas[parseInt(paramA) || 7]
+        : null;
+    case "ADX":
+      // ADX requires true-range directional movement — not available in the
+      // LTP-only feed.  Return a fixed value (30) so ADX > 25 (rhsNone path)
+      // always passes, keeping strategies from being silently blocked.
+      // TODO(v2): compute ADX from OHLCV feed when available.
+      console.warn(`[Indicator] ADX evaluated from LTP-only feed — using approximation (fixed 30) for strategy.`);
+      return 30;
+    case "Stochastic": {
+      // %K = (currentClose - lowestLow) / (highestHigh - lowestLow) * 100
+      // In a close-only feed, min/max of closes approximates the range.
+      const kPeriod = parseInt(paramA) || 14;
+      if (n < kPeriod) return null;
+      const slice = closes.slice(-kPeriod);
+      const lo = Math.min(...slice);
+      const hi = Math.max(...slice);
+      if (hi === lo) return 50;
+      return ((currentPrice - lo) / (hi - lo)) * 100;
+    }
+    case "CCI": {
+      // CCI = (close - SMA) / (0.015 × MeanDeviation)
+      const cciPeriod = parseInt(paramA) || 14;
+      if (n < cciPeriod) return null;
+      const slice = closes.slice(-cciPeriod);
+      const mean  = slice.reduce((a, b) => a + b, 0) / cciPeriod;
+      const md    = slice.reduce((s, v) => s + Math.abs(v - mean), 0) / cciPeriod;
+      if (md === 0) return 0;
+      return (currentPrice - mean) / (0.015 * md);
+    }
     default:
+      console.warn(`[Indicator] Unknown indicator "${indicator}" — condition will not fire.`);
       return null;
   }
 }
@@ -2574,9 +2768,10 @@ function _evalSingleCondLive(
   // rhsNone: direction-only check
   if (cond.rhsNone) {
     switch (cond.indicator) {
-      case "MACD":  return lhs > 0;
-      case "ADX":   return lhs > 25;
-      default:      return lhs > 0;
+      case "MACD":       return lhs > 0;
+      case "ADX":        return lhs > 25;
+      case "Supertrend": return lhs > 0;  // positive = price above trend proxy = bullish
+      default:           return lhs > 0;
     }
   }
 
@@ -2977,29 +3172,39 @@ export const onMorningSummary = onSchedule(
 
 // ── onOAuthBrokerReloginReminder ──────────────────────────────────────────────
 // Runs at 05:50 AM IST (00:20 UTC) Mon–Fri.
-// Finds users with Zerodha or Fyers connected and whose token expires before
-// 07:00 AM IST today, and sends a push notification prompting them to re-login.
+// Covers all brokers whose tokens expire overnight and cannot auto-refresh:
+//   Zerodha    — expires 06:00 AM IST
+//   Fyers      — expires 06:30 AM IST
+//   Shoonya    — expires 24h after last login (usually before next morning)
+//   Dhan       — daily manual token (no login API)
+//   AliceBlue  — session expires after ~24h
+//
+// Sends a push notification to any user whose token_expires_at is within
+// the next 2 hours so they can re-login before the market opens at 09:15.
 export const onOAuthBrokerReloginReminder = onSchedule(
   {
     schedule:       "20 0 * * 1-5",   // 00:20 UTC = 05:50 IST, Mon–Fri
     region:         "us-central1",
-    timeoutSeconds: 120,
+    timeoutSeconds: 180,
   },
   async (_context) => {
     const db = getFirestore();
     console.log("[OAuthRelogin] Checking for users who need to re-login...");
 
-    // token_expires_at is stored as ms epoch number.
-    // Tokens expire at 06:00 AM IST (Zerodha) or 06:30 AM IST (Fyers).
-    // We check for tokens that expire before 07:30 AM IST = 02:00 UTC.
-    const cutoffMs = Date.now() + (1.5 * 60 * 60 * 1000); // now + 1.5h
+    // Check for tokens expiring within the next 2 hours.
+    const cutoffMs = Date.now() + 2 * 60 * 60 * 1000;
 
-    const oauthBrokers = ["zerodha", "fyers"];
+    const BROKER_LABELS: Record<string, { name: string; expiryNote: string }> = {
+      zerodha:    { name: "Zerodha",   expiryNote: "6:00 AM" },
+      fyers:      { name: "Fyers",     expiryNote: "6:30 AM" },
+      shoonya:    { name: "Shoonya",   expiryNote: "every 24h" },
+      dhan:       { name: "Dhan",      expiryNote: "daily" },
+      alice_blue: { name: "AliceBlue", expiryNote: "every 24h" },
+    };
+
     let notifiedCount = 0;
 
-    for (const brokerId of oauthBrokers) {
-      // Query broker_connections subcollections where is_connected = true
-      // and token_expires_at <= cutoff (expires soon)
+    for (const [brokerId, { name, expiryNote }] of Object.entries(BROKER_LABELS)) {
       const snap = await db
         .collectionGroup("broker_connections")
         .where("broker_id",        "==", brokerId)
@@ -3008,7 +3213,6 @@ export const onOAuthBrokerReloginReminder = onSchedule(
         .get();
 
       for (const doc of snap.docs) {
-        // Extract uid from path: users/{uid}/broker_connections/{brokerId}
         const pathParts = doc.ref.path.split("/");
         const uid = pathParts[1];
         if (!uid) continue;
@@ -3016,37 +3220,132 @@ export const onOAuthBrokerReloginReminder = onSchedule(
         const fcmToken = await getUserFcmToken(uid);
         if (!fcmToken) continue;
 
-        const brokerName = brokerId === "zerodha" ? "Zerodha" : "Fyers";
-        const title = `Reconnect ${brokerName} for today's trading`;
-        const body  = `Your ${brokerName} session expires at ${brokerId === "zerodha" ? "6:00 AM" : "6:30 AM"}. Tap to re-login now.`;
+        const title = `Reconnect ${name} for today's trading`;
+        const body  = `Your ${name} session expires at ${expiryNote}. Tap to re-login before the market opens.`;
 
         try {
           const message: Message = {
             token: fcmToken,
             notification: { title, body },
             data: {
-              type:      "oauth_relogin",
-              broker_id: brokerId,
+              type:         "oauth_relogin",
+              broker_id:    brokerId,
               click_action: "FLUTTER_NOTIFICATION_CLICK",
             },
             android: {
               notification: { priority: "high", channelId: "trading_alerts" },
             },
             apns: {
-              payload: {
-                aps: { sound: "default", badge: 1 },
-              },
+              payload: { aps: { sound: "default", badge: 1 } },
             },
           };
           await getMessaging().send(message);
           notifiedCount++;
-          console.log(`[OAuthRelogin] Notified user ${uid} to re-login ${brokerName}`);
+          console.log(`[OAuthRelogin] Notified user ${uid} to re-login ${name}`);
         } catch (e) {
-          console.warn(`[OAuthRelogin] Failed to notify ${uid}:`, e);
+          console.warn(`[OAuthRelogin] Failed to notify ${uid} for ${brokerId}:`, e);
         }
       }
     }
 
     console.log(`[OAuthRelogin] Sent ${notifiedCount} re-login reminder(s).`);
+  }
+);
+
+// ── onBrokerTokenExpiredCleanup ───────────────────────────────────────────────
+// Runs at 07:00 AM IST (01:30 UTC) Mon–Fri — after all OAuth tokens have
+// expired (Zerodha 06:00, Fyers 06:30, others within 24h window).
+//
+// For any broker_connection that is still marked is_connected=true but whose
+// token_expires_at has already passed, this function:
+//   1. Sets is_connected=false in Firestore (shows reconnect banner in app)
+//   2. Sends a second push notification for anyone who missed the 05:50 alert
+export const onBrokerTokenExpiredCleanup = onSchedule(
+  {
+    schedule:       "30 1 * * 1-5",   // 01:30 UTC = 07:00 IST, Mon–Fri
+    region:         "us-central1",
+    timeoutSeconds: 300,
+  },
+  async (_context) => {
+    const db = getFirestore();
+    console.log("[BrokerCleanup] Running post-expiry broker token cleanup...");
+
+    const EXPIRING_BROKERS = ["zerodha", "fyers", "shoonya", "dhan", "alice_blue"];
+    const BROKER_NAMES: Record<string, string> = {
+      zerodha:    "Zerodha",
+      fyers:      "Fyers",
+      shoonya:    "Shoonya",
+      dhan:       "Dhan",
+      alice_blue: "AliceBlue",
+    };
+
+    const now = Date.now();
+    let cleanedCount = 0;
+    let notifiedCount = 0;
+
+    for (const brokerId of EXPIRING_BROKERS) {
+      // Find connections that are still marked connected but whose token has expired
+      const snap = await db
+        .collectionGroup("broker_connections")
+        .where("broker_id",        "==", brokerId)
+        .where("is_connected",     "==", true)
+        .where("token_expires_at", "<=", now)
+        .get();
+
+      for (const doc of snap.docs) {
+        const pathParts = doc.ref.path.split("/");
+        const uid = pathParts[1];
+        if (!uid) continue;
+
+        // Mark as disconnected so the Flutter app shows the reconnect banner
+        try {
+          await doc.ref.update({
+            is_connected:        false,
+            disconnected_reason: "token_expired",
+            disconnected_at:     FieldValue.serverTimestamp(),
+          });
+          cleanedCount++;
+          console.log(`[BrokerCleanup] Marked ${brokerId} disconnected for user ${uid}`);
+        } catch (e) {
+          console.warn(`[BrokerCleanup] Failed to update ${brokerId} for ${uid}:`, e);
+          continue;
+        }
+
+        // Send a follow-up push notification for users who missed the 05:50 reminder
+        const fcmToken = await getUserFcmToken(uid);
+        if (!fcmToken) continue;
+
+        const name  = BROKER_NAMES[brokerId] ?? brokerId;
+        const title = `${name} session expired — reconnect now`;
+        const body  = `Your ${name} broker is disconnected. Reconnect before placing orders today.`;
+
+        try {
+          const message: Message = {
+            token: fcmToken,
+            notification: { title, body },
+            data: {
+              type:         "oauth_relogin",
+              broker_id:    brokerId,
+              click_action: "FLUTTER_NOTIFICATION_CLICK",
+            },
+            android: {
+              notification: { priority: "max", channelId: "trading_alerts" },
+            },
+            apns: {
+              payload: { aps: { sound: "default", badge: 1 } },
+            },
+          };
+          await getMessaging().send(message);
+          notifiedCount++;
+        } catch (e) {
+          console.warn(`[BrokerCleanup] FCM failed for ${uid} / ${brokerId}:`, e);
+        }
+      }
+    }
+
+    console.log(
+      `[BrokerCleanup] Done — ${cleanedCount} connection(s) marked disconnected, ` +
+      `${notifiedCount} follow-up notification(s) sent.`
+    );
   }
 );

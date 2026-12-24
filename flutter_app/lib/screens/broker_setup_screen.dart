@@ -52,6 +52,8 @@ extension BrokerCallbackSlug on BrokerType {
         return 'fyers';
       case BrokerType.aliceBlue:
         return 'alice_blue';
+      case BrokerType.shoonya:
+        return 'shoonya';
       default:
         return null; // non-OAuth brokers have no callback URL
     }
@@ -890,7 +892,6 @@ class _SetupForm extends StatelessWidget {
               ? _GrowwForm(isSaving: isSaving, onSave: onSave)
               : _MStockForm(isSaving: isSaving, onSave: onSave),
           BrokerAuthType.kotakStyle   => _KotakNeoForm(isSaving: isSaving, onSave: onSave),
-          BrokerAuthType.shoonyaStyle => _ShoonyaForm(isSaving: isSaving, onSave: onSave),
           BrokerAuthType.oauth        => _OAuthForm(isSaving: isSaving, onSave: onSave, broker: broker, onComplete: onOAuthComplete),
         },
       ]),
@@ -1104,6 +1105,9 @@ class _DhanFormState extends State<_DhanForm> {
 }
 
 // ── _MStockForm ───────────────────────────────────────────────────────────────
+// ── _MStockForm ───────────────────────────────────────────────────────────────
+// MStock Type-B auth: client ID + API key + account password + optional TOTP secret.
+// The portal only issues one key — there is no separate API secret.
 class _MStockForm extends StatefulWidget {
   const _MStockForm({this.isSaving = false, required this.onSave});
   final bool isSaving;
@@ -1112,29 +1116,51 @@ class _MStockForm extends StatefulWidget {
   State<_MStockForm> createState() => _MStockFormState();
 }
 class _MStockFormState extends State<_MStockForm> {
-  final _formKey      = GlobalKey<FormState>();
-  final _clientIdCtrl = TextEditingController();
-  final _apiKeyCtrl   = TextEditingController();
-  bool _obscureKey = true;
+  final _formKey        = GlobalKey<FormState>();
+  final _clientIdCtrl   = TextEditingController();
+  final _apiKeyCtrl     = TextEditingController();
+  final _passwordCtrl   = TextEditingController();
+  final _totpCtrl       = TextEditingController();
+  bool _obscureKey      = true;
+  bool _obscurePassword = true;
+  bool _obscureTotp     = true;
   @override
-  void dispose() { _clientIdCtrl.dispose(); _apiKeyCtrl.dispose(); super.dispose(); }
+  void dispose() {
+    _clientIdCtrl.dispose(); _apiKeyCtrl.dispose();
+    _passwordCtrl.dispose(); _totpCtrl.dispose();
+    super.dispose();
+  }
   void _submit() {
     if (widget.isSaving || context.read<BrokerCubit>().state is BrokerSaving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    widget.onSave(BrokerConnectionInput(broker: BrokerType.mstock, clientId: _clientIdCtrl.text.trim(), apiKey: _apiKeyCtrl.text.trim()));
+    widget.onSave(BrokerConnectionInput(
+      broker:     BrokerType.mstock,
+      clientId:   _clientIdCtrl.text.trim(),
+      apiKey:     _apiKeyCtrl.text.trim(),
+      password:   _passwordCtrl.text.trim(),
+      totpSecret: _totpCtrl.text.trim().isEmpty ? null : _totpCtrl.text.trim(),
+    ));
   }
   @override
   Widget build(BuildContext context) {
     final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
     return Form(key: _formKey, child: Column(children: [
-      _FormField(controller: _clientIdCtrl, label: 'Client ID', hint: 'Your MStock client ID', icon: Icons.person_outline_rounded,
+      _FormField(controller: _clientIdCtrl, label: 'Client ID', hint: 'Your MStock client ID (e.g. A123456)', icon: Icons.person_outline_rounded,
           validator: (v) => (v == null || v.trim().isEmpty) ? 'Client ID is required' : null),
       const SizedBox(height: 14),
-      _FormField(controller: _apiKeyCtrl, label: 'API Key', hint: 'MStock developer API key', icon: Icons.vpn_key_outlined,
+      _FormField(controller: _apiKeyCtrl, label: 'API Key', hint: 'From MStock developer portal', icon: Icons.vpn_key_outlined,
           obscureText: _obscureKey, suffixIcon: IconButton(icon: Icon(_obscureKey ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureKey = !_obscureKey)),
           validator: (v) => (v == null || v.trim().isEmpty) ? 'API key is required' : null),
+      const SizedBox(height: 14),
+      _FormField(controller: _passwordCtrl, label: 'Account Password', hint: 'Your MStock login password', icon: Icons.lock_outline_rounded,
+          obscureText: _obscurePassword, suffixIcon: IconButton(icon: Icon(_obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscurePassword = !_obscurePassword)),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'Password is required' : null),
+      const SizedBox(height: 14),
+      _FormField(controller: _totpCtrl, label: 'TOTP Secret', hint: 'Base32 secret from authenticator setup', icon: Icons.security_outlined,
+          obscureText: _obscureTotp, suffixIcon: IconButton(icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureTotp = !_obscureTotp)),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'TOTP secret is required' : null),
       const Padding(padding: EdgeInsets.only(top: 8, bottom: 16),
-          child: Align(alignment: Alignment.centerLeft, child: Text('Get API key from MStock developer portal.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
+          child: Align(alignment: Alignment.centerLeft, child: Text('Required for automated trading. Find it in your MStock authenticator setup (base32 string).', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
       _ConnectButton(saving: saving, onPressed: _submit),
     ]));
   }
@@ -1285,6 +1311,8 @@ class _KotakNeoFormState extends State<_KotakNeoForm> {
 }
 
 // ── _ShoonyaForm ──────────────────────────────────────────────────────────────
+// ── _ShoonyaForm ──────────────────────────────────────────────────────────────
+// Shoonya new OAuth API: app_key + secret_code saved first, then OAuth WebView login.
 class _ShoonyaForm extends StatefulWidget {
   const _ShoonyaForm({this.isSaving = false, required this.onSave});
   final bool isSaving;
@@ -1294,43 +1322,32 @@ class _ShoonyaForm extends StatefulWidget {
 }
 class _ShoonyaFormState extends State<_ShoonyaForm> {
   final _formKey       = GlobalKey<FormState>();
-  final _userIdCtrl    = TextEditingController();
-  final _pinCtrl       = TextEditingController();
-  final _totpCtrl      = TextEditingController();
-  final _vendorCtrl    = TextEditingController();
-  final _apiSecretCtrl = TextEditingController();
-  bool _obscurePin    = true;
-  bool _obscureTotp   = true;
-  bool _obscureSecret = true;
+  final _appKeyCtrl    = TextEditingController();
+  final _secretCtrl    = TextEditingController();
+  bool _obscureSecret  = true;
   @override
-  void dispose() { _userIdCtrl.dispose(); _pinCtrl.dispose(); _totpCtrl.dispose(); _vendorCtrl.dispose(); _apiSecretCtrl.dispose(); super.dispose(); }
+  void dispose() { _appKeyCtrl.dispose(); _secretCtrl.dispose(); super.dispose(); }
   void _submit() {
     if (widget.isSaving || context.read<BrokerCubit>().state is BrokerSaving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    widget.onSave(BrokerConnectionInput(broker: BrokerType.shoonya, clientId: _userIdCtrl.text.trim(), pin: _pinCtrl.text.trim(), totpSecret: _totpCtrl.text.trim(), vendorCode: _vendorCtrl.text.trim(), apiSecret: _apiSecretCtrl.text.trim()));
+    widget.onSave(BrokerConnectionInput(
+      broker:    BrokerType.shoonya,
+      apiKey:    _appKeyCtrl.text.trim(),    // app_key
+      apiSecret: _secretCtrl.text.trim(),    // secret_code
+    ));
   }
   @override
   Widget build(BuildContext context) {
     final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
     return Form(key: _formKey, child: Column(children: [
-      _FormField(controller: _userIdCtrl, label: 'User ID', hint: 'Your Shoonya user ID', icon: Icons.person_outline_rounded,
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'User ID is required' : null),
+      _FormField(controller: _appKeyCtrl, label: 'App Key', hint: 'From Shoonya developer portal', icon: Icons.vpn_key_outlined,
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'App Key is required' : null),
       const SizedBox(height: 14),
-      _FormField(controller: _pinCtrl, label: 'Password', hint: 'Shoonya login password', icon: Icons.lock_outline_rounded,
-          obscureText: _obscurePin, suffixIcon: IconButton(icon: Icon(_obscurePin ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscurePin = !_obscurePin)),
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'Password is required' : null),
-      const SizedBox(height: 14),
-      _FormField(controller: _totpCtrl, label: 'TOTP Secret', hint: 'Base-32 TOTP secret', icon: Icons.security_rounded,
-          obscureText: _obscureTotp, suffixIcon: IconButton(icon: Icon(_obscureTotp ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureTotp = !_obscureTotp)),
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'TOTP secret is required' : null),
-      const SizedBox(height: 14),
-      _FormField(controller: _vendorCtrl, label: 'Vendor Code', hint: 'Provided by Shoonya/Finvasia', icon: Icons.business_rounded,
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'Vendor code is required' : null),
-      const SizedBox(height: 14),
-      _FormField(controller: _apiSecretCtrl, label: 'API Secret', hint: 'Provided by Shoonya/Finvasia', icon: Icons.shield_outlined,
+      _FormField(controller: _secretCtrl, label: 'Secret Code', hint: 'From Shoonya developer portal', icon: Icons.shield_outlined,
           obscureText: _obscureSecret, suffixIcon: IconButton(icon: Icon(_obscureSecret ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureSecret = !_obscureSecret)),
-          validator: (v) => (v == null || v.trim().isEmpty) ? 'API secret is required' : null),
-      const Padding(padding: EdgeInsets.only(top: 8, bottom: 16), child: Align(alignment: Alignment.centerLeft, child: Text('Vendor code and API secret are provided when you register as a Shoonya API user.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'Secret code is required' : null),
+      const Padding(padding: EdgeInsets.only(top: 8, bottom: 16),
+          child: Align(alignment: Alignment.centerLeft, child: Text('After saving these, you will be redirected to Shoonya\'s login page to complete the OAuth connection.', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))))),
       _ConnectButton(saving: saving, onPressed: _submit),
     ]));
   }
@@ -1403,14 +1420,19 @@ class _OAuthFormState extends State<_OAuthForm> {
   String get _keyLabel => switch (widget.broker) {
     BrokerType.zerodha   => 'API Key',
     BrokerType.aliceBlue => 'App Code',
+    BrokerType.shoonya   => 'App Key',
     _                    => 'App ID',
   };
   String get _keyHint => switch (widget.broker) {
     BrokerType.zerodha   => 'Your Kite Connect API key',
     BrokerType.aliceBlue => 'App Code from Alice Blue developer portal',
+    BrokerType.shoonya   => 'App Key from Shoonya developer portal',
     _                    => 'Your Fyers app ID (e.g. CE37BC5HHU-200)',
   };
-  String get _secretLabel => 'API Secret';
+  String get _secretLabel => switch (widget.broker) {
+    BrokerType.shoonya => 'Secret Code',
+    _                  => 'API Secret',
+  };
 
   // Step 1: save credentials to Firestore (is_connected = false until OAuth done)
   void _saveCredentials() {
@@ -1438,6 +1460,7 @@ class _OAuthFormState extends State<_OAuthForm> {
       final brokerSlug = switch (widget.broker) {
         BrokerType.zerodha   => 'zerodha',
         BrokerType.aliceBlue => 'alice_blue',
+        BrokerType.shoonya   => 'shoonya',
         _                    => 'fyers',
       };
       final loginUrlEndpoint = '$serverUrl/oauth/login/$brokerSlug?uid=$uid';
@@ -1652,11 +1675,10 @@ class _OAuthWebViewState extends State<_OAuthWebView> {
   }
 
   Future<void> _handleCallbackUrl(String url) async {
-    if (!mounted || _exchanging) return; // guard against double-fire
-    _exchanging = true; // set synchronously before any await — setState is async
-    // and would allow a second onPageFinished/onNavigationRequest call to
-    // slip through the guard before the first await completes.
+    if (!mounted || _exchanging) return;
+    _exchanging = true;
     if (mounted) setState(() => _loading = false);
+    debugPrint('[OAuthWebView] callback URL: $url');
 
     try {
       final uri    = Uri.parse(url);
@@ -1666,9 +1688,11 @@ class _OAuthWebViewState extends State<_OAuthWebView> {
       // Zerodha:    request_token
       // Fyers:      auth_code  (s=ok on success, s=error on failure)
       // Alice Blue: authCode + userId (both required for checksum exchange)
+      // Shoonya:    code (+ state = uid)
       final requestToken    = uri.queryParameters['request_token'];
       final authCode        = uri.queryParameters['auth_code']
-                           ?? uri.queryParameters['authCode'];
+                           ?? uri.queryParameters['authCode']
+                           ?? uri.queryParameters['code'];   // Shoonya uses 'code'
       final aliceUserId     = uri.queryParameters['userId'];
       final action          = uri.queryParameters['action'];
       final status          = uri.queryParameters['s'];
@@ -1681,7 +1705,8 @@ class _OAuthWebViewState extends State<_OAuthWebView> {
       }
 
       if (requestToken == null && authCode == null) {
-        if (mounted) Navigator.of(context).pop(false);
+        debugPrint('[OAuthWebView] No token in callback — params: ${uri.queryParameters}');
+        if (mounted) Navigator.of(context).pop('No auth code in callback URL: $url');
         return;
       }
 
@@ -2094,7 +2119,7 @@ class _HelpCardState extends State<_HelpCard> {
             'Refer to the official Angel One security settings and TOTP setup guide. Keep your secret private.',
             highlight: true),
         _step('4', 'Add your SmartAPI API Key (for real auto-trading)',
-            'Go to smartapi.angelone.in → log in → Create App → copy the API Key.\n\nThen Edit App → Primary Static IP → enter 103.147.160.74 (our trading server) and save.',
+            'Go to smartapi.angelone.in → log in → Create App → copy the API Key.\n\nThen Edit App → Primary Static IP → enter 31.172.87.141 (our trading server) and save.',
             highlight: true),
         _securityNote(),
       ],
@@ -2120,7 +2145,7 @@ class _HelpCardState extends State<_HelpCard> {
         _step('4', 'Find your 6-digit PIN',
             'This is the same 6-digit PIN you set when creating your Upstox account.'),
         _step('5', 'Whitelist our server IP',
-            'In your Upstox app settings → API → Edit App → IP Whitelist → add 103.147.160.74 and save.',
+            'In your Upstox app settings → API → Edit App → IP Whitelist → add 31.172.87.141 and save.',
             highlight: true),
         _securityNote(),
       ],
@@ -2145,7 +2170,7 @@ class _HelpCardState extends State<_HelpCard> {
       _step('2', 'Copy App Code & API Secret', 'From the app details page, copy your App Code (appCode) and API Secret. These are different from your trading password.'),
       _step('3', 'Set redirect URL', 'In the app settings, set the Redirect URL to: http://localhost/oauth/callback/alice_blue', highlight: true),
       _step('4', 'Enter App Code & API Secret here', 'Paste them in the form above, tap Save, then tap "Login via Alice Blue" to authorize.'),
-      _step('5', 'Whitelist our server IP', 'In ANT platform → Apps → Edit → IP Whitelist → add 103.147.160.74.', highlight: true),
+      _step('5', 'Whitelist our server IP', 'In ANT platform → Apps → Edit → IP Whitelist → add 31.172.87.141.', highlight: true),
       _securityNote(),
     ]);
   }
@@ -2172,7 +2197,7 @@ class _HelpCardState extends State<_HelpCard> {
       _step('4', 'Note your mobile and MPIN',
           'Mobile: use your registered number with country code (+91XXXXXXXXXX).\nMPIN: the 6-digit PIN you use to log into the Kotak Neo app.'),
       _step('5', 'Whitelist our server IP',
-          'In the API Dashboard, whitelist 103.147.160.74 as an allowed IP for your app.',
+          'In the API Dashboard, whitelist 31.172.87.141 as an allowed IP for your app.',
           highlight: true),
       _securityNote(),
     ]);
@@ -2180,20 +2205,25 @@ class _HelpCardState extends State<_HelpCard> {
 
   Widget _buildMStockSteps() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Visit MStock developer portal', 'Go to mstock.trade → API → Developer Portal → Create App.'),
-      _step('2', 'Copy API Key', 'From the app details copy the API Key.'),
-      _step('3', 'Whitelist our server IP', 'In developer settings add 103.147.160.74 as allowed IP.', highlight: true),
-      _step('4', 'Find your Client ID', 'Your Client ID is shown in MStock app → Profile.'),
+      _step('1', 'Visit MStock developer portal', 'Log in at trade.mstock.com → Profile → Products → Trading APIs → Generate New API Key. Give the app a name and paste our server IP (31.172.87.141) as the whitelisted IP.', highlight: true),
+      _step('2', 'Copy API Key and API Secret', 'After creating the app, copy both the API Key and the API Secret shown on the app details page.'),
+      _step('3', 'Note your Client ID', 'Your Client ID is shown in the MStock app under your profile (e.g. A123456).'),
+      _step('4', 'Enable TOTP (recommended)', 'In MStock app → Security settings → enable TOTP authenticator. When scanning the QR code, also copy the base-32 secret text. Without TOTP, MStock may require a manual OTP each session.', highlight: true),
+      _step('5', 'Enter your login password', 'The same password you use to log in to MStock — needed for the two-step auth flow.'),
       _securityNote(),
     ]);
   }
 
   Widget _buildShoonyaSteps() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Register for API access', 'Contact Shoonya/Finvasia at shoonya.com to register as an API user. You will receive a Vendor Code and API Secret.'),
-      _step('2', 'Enable TOTP', 'Shoonya app → Profile → Security → Enable TOTP. Save the base-32 secret.', highlight: true),
-      _step('3', 'Note your User ID', 'Your User ID is the same as your Shoonya login ID.'),
-      _step('4', 'Whitelist our server IP', 'Ask Shoonya support to whitelist 103.147.160.74 for your account.', highlight: true),
+      _step('1', 'Create a Shoonya developer app', 'Go to shoonya.com → Developer → Create App. Enter your app name and set the Redirect URL to the value shown above.', highlight: true),
+      Padding(
+        padding: const EdgeInsets.only(left: 32, bottom: 12),
+        child: _CallbackUrlChip(broker: BrokerType.shoonya),
+      ),
+      _step('2', 'Copy App Key and Secret Code', 'From the app page, copy the App Key and Secret Code.'),
+      _step('3', 'Save and login', 'Enter App Key and Secret Code, tap Save, then tap "Login via Shoonya". You will need to log in once daily before trading.'),
+      _securityNote(),
     ]);
   }
 

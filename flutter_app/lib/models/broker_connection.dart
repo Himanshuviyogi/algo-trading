@@ -9,11 +9,9 @@ enum BrokerAuthType {
   totp,
   /// Access token or API key only — no TOTP (Dhan, MStock, Groww)
   tokenOnly,
-  /// Two-step login with consumer key + TOTP (Kotak Neo)
+  /// Access token + UCC + mobile + MPIN + TOTP (Kotak Neo new API)
   kotakStyle,
-  /// Form-encoded login with vendor code + API secret (Shoonya)
-  shoonyaStyle,
-  /// OAuth WebView flow — credentials saved first, then OAuth login (Zerodha, Fyers)
+  /// OAuth WebView flow — credentials saved first, then OAuth login (Zerodha, Fyers, Shoonya)
   oauth,
 }
 
@@ -74,12 +72,12 @@ enum BrokerType {
   BrokerAuthType get authType => switch (this) {
         BrokerType.angelOne  => BrokerAuthType.totp,
         BrokerType.upstox    => BrokerAuthType.totp,
-        BrokerType.aliceBlue => BrokerAuthType.totp,
+        BrokerType.aliceBlue => BrokerAuthType.oauth,
         BrokerType.dhan      => BrokerAuthType.tokenOnly,
         BrokerType.mstock    => BrokerAuthType.tokenOnly,
         BrokerType.groww     => BrokerAuthType.tokenOnly,
         BrokerType.kotakNeo  => BrokerAuthType.kotakStyle,
-        BrokerType.shoonya   => BrokerAuthType.shoonyaStyle,
+        BrokerType.shoonya   => BrokerAuthType.oauth,
         BrokerType.zerodha   => BrokerAuthType.oauth,
         BrokerType.fyers     => BrokerAuthType.oauth,
       };
@@ -189,6 +187,7 @@ class BrokerConnectionInput {
     this.apiKey,
     this.pin,
     this.totpSecret,
+    this.password,
     // Dhan
     this.accessToken,
     // Kotak Neo
@@ -205,6 +204,7 @@ class BrokerConnectionInput {
   final String? apiKey;
   final String? pin;
   final String? totpSecret;
+  final String? password;
   final String? accessToken;
   final String? consumerKey;
   final String? consumerSecret;
@@ -239,27 +239,33 @@ class BrokerConnectionInput {
         base['access_token'] = accessToken ?? '';
 
       case BrokerType.aliceBlue:
-        base['client_id']   = clientId;
-        base['api_key']     = apiKey ?? '';
-        base['totp_secret'] = totpSecret ?? '';
+        // OAuth: user saves app_code + api_secret first; user_session set by OAuth callback
+        base['app_code']   = apiKey ?? '';      // apiKey field reused for app_code
+        base['api_secret'] = apiSecret ?? '';
 
       case BrokerType.kotakNeo:
-        base['consumer_key']    = consumerKey ?? '';
-        base['consumer_secret'] = consumerSecret ?? '';
+        // New Kotak Neo API: access_token from NEO app + UCC (client ID) +
+        // mobile + MPIN (6-digit) + TOTP secret.
+        // Explicitly delete old V1 fields (consumer_key / consumer_secret) so
+        // stale data from before the API migration doesn't linger in Firestore.
+        base['client_id']       = clientId;          // UCC / client code
+        base['access_token']    = accessToken ?? ''; // static token from NEO app
         base['mobile']          = mobile ?? '';
-        base['pin']             = pin ?? '';
+        base['pin']             = pin ?? '';         // 6-digit MPIN
         base['totp_secret']     = totpSecret ?? '';
+        base['consumer_key']    = FieldValue.delete();
+        base['consumer_secret'] = FieldValue.delete();
 
       case BrokerType.mstock:
-        base['client_id'] = clientId;
-        base['api_key']   = apiKey ?? '';
+        base['client_id']   = clientId;
+        base['api_key']     = apiKey ?? '';
+        base['password']    = password ?? '';
+        base['totp_secret'] = totpSecret?.trim() ?? '';
 
       case BrokerType.shoonya:
-        base['client_id']   = clientId;
-        base['pin']         = pin ?? '';
-        base['totp_secret'] = totpSecret ?? '';
-        base['vendor_code'] = vendorCode ?? '';
-        base['api_secret']  = apiSecret ?? '';
+        // New OAuth API: app_key + secret_code saved first; susertoken set by OAuth callback
+        base['app_key']     = apiKey ?? '';      // app_key from Shoonya portal
+        base['secret_code'] = apiSecret ?? '';   // secret_code from Shoonya portal
 
       case BrokerType.zerodha:
         // OAuth: user saves api_key + api_secret first; access_token set by OAuth callback
@@ -272,8 +278,8 @@ class BrokerConnectionInput {
         base['app_secret'] = apiSecret ?? '';
 
       case BrokerType.groww:
-        base['client_id']    = clientId;
-        base['access_token'] = accessToken ?? '';
+        base['api_key']    = apiKey ?? '';
+        base['api_secret'] = apiSecret ?? '';
     }
 
     return base;

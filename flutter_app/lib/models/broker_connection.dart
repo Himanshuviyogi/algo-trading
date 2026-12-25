@@ -120,6 +120,7 @@ class BrokerConnection extends Equatable {
     required this.clientId,
     required this.isConnected,
     this.lastVerifiedAt,
+    this.tokenExpiresAt,
     required this.createdAt,
   });
 
@@ -128,19 +129,38 @@ class BrokerConnection extends Equatable {
   final String clientId;
   final bool isConnected;
   final DateTime? lastVerifiedAt;
+  /// Non-null only for OAuth/manual-token brokers (Zerodha, Fyers, Shoonya,
+  /// Dhan, AliceBlue). Null for TOTP brokers that auto-refresh.
+  final DateTime? tokenExpiresAt;
   final DateTime createdAt;
 
   String get displayName => broker.displayName;
   String get statusLabel => isConnected ? 'Connected' : 'Not connected';
 
+  /// True if this broker has a fixed-expiry token that has already passed.
+  /// TOTP brokers always return false (they auto-refresh).
+  bool get isTokenExpired {
+    if (tokenExpiresAt == null) return false;
+    return DateTime.now().isAfter(tokenExpiresAt!);
+  }
+
   factory BrokerConnection.fromFirestore(DocumentSnapshot doc) {
     final d = doc.data() as Map<String, dynamic>;
     final brokerType = BrokerType.fromId(d['broker_id'] as String? ?? '');
+
+    // token_expires_at is stored as ms epoch (int) in Firestore
+    DateTime? tokenExpiresAt;
+    final rawExpiry = d['token_expires_at'];
+    if (rawExpiry is int && rawExpiry > 0) {
+      tokenExpiresAt = DateTime.fromMillisecondsSinceEpoch(rawExpiry);
+    }
+
     return BrokerConnection(
       brokerId:       d['broker_id']    as String? ?? doc.id,
       broker:         brokerType        ?? BrokerType.angelOne,
       clientId:       d['client_id']    as String? ?? '',
       isConnected:    d['is_connected'] as bool?   ?? false,
+      tokenExpiresAt: tokenExpiresAt,
       lastVerifiedAt: d['last_verified_at'] is Timestamp
           ? (d['last_verified_at'] as Timestamp).toDate()
           : null,
@@ -167,12 +187,13 @@ class BrokerConnection extends Equatable {
         clientId:       clientId,
         isConnected:    isConnected    ?? this.isConnected,
         lastVerifiedAt: lastVerifiedAt ?? this.lastVerifiedAt,
+        tokenExpiresAt: tokenExpiresAt,
         createdAt:      createdAt,
       );
 
   @override
   List<Object?> get props =>
-      [brokerId, broker, clientId, isConnected, lastVerifiedAt, createdAt];
+      [brokerId, broker, clientId, isConnected, lastVerifiedAt, tokenExpiresAt, createdAt];
 }
 
 // ── BrokerConnectionInput ─────────────────────────────────────────────────────

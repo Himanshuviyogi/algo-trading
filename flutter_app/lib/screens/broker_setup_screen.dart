@@ -270,6 +270,21 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
             margin: const EdgeInsets.all(16),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ));
+        } else if (state is BrokerSwitchNeedsRelogin) {
+          // User tapped a broker whose token has expired.
+          // Open the reconfigure editor directly so they can re-authenticate.
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+              '${state.connection.displayName} session has expired. '
+              'Please reconnect to continue.',
+            ),
+            backgroundColor: const Color(0xFFE6A817),
+            behavior: SnackBarBehavior.floating,
+            margin: const EdgeInsets.all(16),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ));
+          _openEditor(state.connection.broker, reconfigure: true);
         }
       },
       builder: (context, state) {

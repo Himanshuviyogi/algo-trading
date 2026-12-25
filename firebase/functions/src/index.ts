@@ -3170,6 +3170,29 @@ export const onMorningSummary = onSchedule(
   }
 );
 
+// ── _getActiveBrokerId ────────────────────────────────────────────────────────
+// Returns the user's currently selected broker ID from users/{uid}.active_broker_id.
+// Falls back to scanning broker_connections for the first is_connected=true doc
+// if the field isn't set (older accounts).
+async function _getActiveBrokerId(uid: string): Promise<string | null> {
+  try {
+    const userSnap = await getFirestore().collection("users").doc(uid).get();
+    const explicit = (userSnap.data()?.active_broker_id as string | undefined) ?? null;
+    if (explicit) return explicit;
+
+    // Fallback: pick the first connected broker doc
+    const connSnap = await getFirestore()
+      .collection("users").doc(uid)
+      .collection("broker_connections")
+      .where("is_connected", "==", true)
+      .limit(1)
+      .get();
+    return connSnap.empty ? null : connSnap.docs[0].id;
+  } catch {
+    return null;
+  }
+}
+
 // ── onOAuthBrokerReloginReminder ──────────────────────────────────────────────
 // Runs at 05:50 AM IST (00:20 UTC) Mon–Fri.
 // Covers all brokers whose tokens expire overnight and cannot auto-refresh:
@@ -3179,8 +3202,10 @@ export const onMorningSummary = onSchedule(
 //   Dhan       — daily manual token (no login API)
 //   AliceBlue  — session expires after ~24h
 //
-// Sends a push notification to any user whose token_expires_at is within
-// the next 2 hours so they can re-login before the market opens at 09:15.
+// Only notifies users for whom this broker is their ACTIVE broker.
+// If a user has switched to a TOTP broker (e.g. Upstox, AngelOne), we skip
+// the notification entirely — their active broker auto-refreshes and they
+// don't need to do anything.
 export const onOAuthBrokerReloginReminder = onSchedule(
   {
     schedule:       "20 0 * * 1-5",   // 00:20 UTC = 05:50 IST, Mon–Fri
@@ -3203,6 +3228,7 @@ export const onOAuthBrokerReloginReminder = onSchedule(
     };
 
     let notifiedCount = 0;
+    let skippedCount  = 0;
 
     for (const [brokerId, { name, expiryNote }] of Object.entries(BROKER_LABELS)) {
       const snap = await db
@@ -3216,6 +3242,20 @@ export const onOAuthBrokerReloginReminder = onSchedule(
         const pathParts = doc.ref.path.split("/");
         const uid = pathParts[1];
         if (!uid) continue;
+
+        // ── Active broker check ───────────────────────────────────────────
+        // Only notify if this broker is the one the user will actually trade
+        // with today. If they've switched to a TOTP broker, skip silently.
+        const activeBrokerId = await _getActiveBrokerId(uid);
+        if (activeBrokerId && activeBrokerId !== brokerId) {
+          console.log(
+            `[OAuthRelogin] Skipping ${brokerId} for user ${uid} — ` +
+            `active broker is "${activeBrokerId}"`
+          );
+          skippedCount++;
+          continue;
+        }
+        // ─────────────────────────────────────────────────────────────────
 
         const fcmToken = await getUserFcmToken(uid);
         if (!fcmToken) continue;
@@ -3248,7 +3288,10 @@ export const onOAuthBrokerReloginReminder = onSchedule(
       }
     }
 
-    console.log(`[OAuthRelogin] Sent ${notifiedCount} re-login reminder(s).`);
+    console.log(
+      `[OAuthRelogin] Done — ${notifiedCount} notification(s) sent, ` +
+      `${skippedCount} skipped (user switched broker).`
+    );
   }
 );
 
@@ -3297,6 +3340,15 @@ export const onBrokerTokenExpiredCleanup = onSchedule(
         const uid = pathParts[1];
         if (!uid) continue;
 
+        // ── Active broker check ───────────────────────────────────────────
+        // Always mark the doc disconnected (token is expired regardless of
+        // which broker is active) but only send a push notification if this
+        // is the user's current active broker. No point waking them up about
+        // a broker they switched away from.
+        const activeBrokerId = await _getActiveBrokerId(uid);
+        const isActiveBroker = !activeBrokerId || activeBrokerId === brokerId;
+        // ─────────────────────────────────────────────────────────────────
+
         // Mark as disconnected so the Flutter app shows the reconnect banner
         try {
           await doc.ref.update({
@@ -3305,11 +3357,17 @@ export const onBrokerTokenExpiredCleanup = onSchedule(
             disconnected_at:     FieldValue.serverTimestamp(),
           });
           cleanedCount++;
-          console.log(`[BrokerCleanup] Marked ${brokerId} disconnected for user ${uid}`);
+          console.log(
+            `[BrokerCleanup] Marked ${brokerId} disconnected for user ${uid}` +
+            (!isActiveBroker ? ` (inactive — no notification sent)` : "")
+          );
         } catch (e) {
           console.warn(`[BrokerCleanup] Failed to update ${brokerId} for ${uid}:`, e);
           continue;
         }
+
+        // Only send push if this is the broker the user will trade with today
+        if (!isActiveBroker) continue;
 
         // Send a follow-up push notification for users who missed the 05:50 reminder
         const fcmToken = await getUserFcmToken(uid);

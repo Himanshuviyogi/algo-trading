@@ -121,6 +121,7 @@ class BrokerConnection extends Equatable {
     required this.isConnected,
     this.lastVerifiedAt,
     this.tokenExpiresAt,
+    this.disconnectedReason,
     required this.createdAt,
   });
 
@@ -132,10 +133,19 @@ class BrokerConnection extends Equatable {
   /// Non-null only for OAuth/manual-token brokers (Zerodha, Fyers, Shoonya,
   /// Dhan, AliceBlue). Null for TOTP brokers that auto-refresh.
   final DateTime? tokenExpiresAt;
+  /// Set by the server expiry sweep when it marks is_connected=false overnight.
+  /// Value is 'token_expired' for overnight expiry, null for user-initiated
+  /// disconnects or brokers that were never connected.
+  final String? disconnectedReason;
   final DateTime createdAt;
 
   String get displayName => broker.displayName;
   String get statusLabel => isConnected ? 'Connected' : 'Not connected';
+
+  /// True if the server marked this broker disconnected due to token expiry
+  /// (as opposed to a user-initiated disconnect or a broker never connected).
+  /// Used to show the broker in its own "needs reconnect" tier in the UI.
+  bool get wasTokenExpired => disconnectedReason == 'token_expired';
 
   /// True if this broker has a fixed-expiry token that has already passed.
   /// TOTP brokers always return false (they auto-refresh).
@@ -156,11 +166,12 @@ class BrokerConnection extends Equatable {
     }
 
     return BrokerConnection(
-      brokerId:       d['broker_id']    as String? ?? doc.id,
-      broker:         brokerType        ?? BrokerType.angelOne,
-      clientId:       d['client_id']    as String? ?? '',
-      isConnected:    d['is_connected'] as bool?   ?? false,
-      tokenExpiresAt: tokenExpiresAt,
+      brokerId:            d['broker_id']           as String? ?? doc.id,
+      broker:              brokerType               ?? BrokerType.angelOne,
+      clientId:            d['client_id']           as String? ?? '',
+      isConnected:         d['is_connected']        as bool?   ?? false,
+      tokenExpiresAt:      tokenExpiresAt,
+      disconnectedReason:  d['disconnected_reason'] as String?,
       lastVerifiedAt: d['last_verified_at'] is Timestamp
           ? (d['last_verified_at'] as Timestamp).toDate()
           : null,
@@ -182,18 +193,20 @@ class BrokerConnection extends Equatable {
 
   BrokerConnection copyWith({bool? isConnected, DateTime? lastVerifiedAt}) =>
       BrokerConnection(
-        brokerId:       brokerId,
-        broker:         broker,
-        clientId:       clientId,
-        isConnected:    isConnected    ?? this.isConnected,
-        lastVerifiedAt: lastVerifiedAt ?? this.lastVerifiedAt,
-        tokenExpiresAt: tokenExpiresAt,
-        createdAt:      createdAt,
+        brokerId:           brokerId,
+        broker:             broker,
+        clientId:           clientId,
+        isConnected:        isConnected    ?? this.isConnected,
+        lastVerifiedAt:     lastVerifiedAt ?? this.lastVerifiedAt,
+        tokenExpiresAt:     tokenExpiresAt,
+        disconnectedReason: disconnectedReason,
+        createdAt:          createdAt,
       );
 
   @override
   List<Object?> get props =>
-      [brokerId, broker, clientId, isConnected, lastVerifiedAt, tokenExpiresAt, createdAt];
+      [brokerId, broker, clientId, isConnected, lastVerifiedAt,
+       tokenExpiresAt, disconnectedReason, createdAt];
 }
 
 // ── BrokerConnectionInput ─────────────────────────────────────────────────────

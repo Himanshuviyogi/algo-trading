@@ -422,6 +422,11 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
     final loaded = _lastLoaded;
     final connected = loaded?.connections.where((c) => c.isConnected).toList()
         ?? <BrokerConnection>[];
+    // Expired: disconnected specifically because of token expiry — not brokers
+    // the user never set up or manually removed.
+    final expired = loaded?.connections
+        .where((c) => !c.isConnected && c.wasTokenExpired)
+        .toList() ?? <BrokerConnection>[];
     final linkedTypes = connected.map((c) => c.broker).toSet();
     final available = BrokerType.values.where((b) => !linkedTypes.contains(b)).toList();
     BrokerConnection? active;
@@ -520,6 +525,24 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
                 onConfigure: (connection) => _openEditor(connection.broker, reconfigure: true),
                 onRemove: (connection) => _confirmBrokerDisconnect(context, connection),
               ),
+              if (expired.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                _FrostSectionTitle(
+                  title: 'Session expired',
+                  trailing: '${expired.length} need reconnect',
+                  trailingColor: const Color(0xFFD97706),
+                ),
+                const SizedBox(height: 10),
+                for (final c in expired)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _ExpiredBrokerCard(
+                      connection: c,
+                      onReconnect: () => _openEditor(c.broker, reconfigure: true),
+                      onRemove: () => _confirmBrokerDisconnect(context, c),
+                    ),
+                  ),
+              ],
             ],
             const SizedBox(height: 14),
             _HelpCard(key: ValueKey(displayBroker), broker: displayBroker),
@@ -539,13 +562,15 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
 }
 
 class _FrostSectionTitle extends StatelessWidget {
-  const _FrostSectionTitle({required this.title, required this.trailing});
+  const _FrostSectionTitle({required this.title, required this.trailing, this.trailingColor});
   final String title, trailing;
+  final Color? trailingColor;
   @override
   Widget build(BuildContext context) => Row(children: [
     Expanded(child: Text(title, style: const TextStyle(fontSize: 14,
         fontWeight: FontWeight.w800, color: Color(0xFF14253C)))),
-    Text(trailing, style: const TextStyle(fontSize: 11, color: Color(0xFF52647B))),
+    Text(trailing, style: TextStyle(fontSize: 11,
+        color: trailingColor ?? const Color(0xFF52647B))),
   ]);
 }
 
@@ -690,6 +715,90 @@ class _FrostRail extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+// ── _ExpiredBrokerCard ────────────────────────────────────────────────────────
+// Shown for brokers whose token expired overnight (wasTokenExpired == true).
+// Visually distinct from regular disconnected brokers — amber warning style,
+// credentials still visible, "Reconnect" as the primary CTA.
+class _ExpiredBrokerCard extends StatelessWidget {
+  const _ExpiredBrokerCard({
+    required this.connection,
+    required this.onReconnect,
+    required this.onRemove,
+  });
+  final BrokerConnection connection;
+  final VoidCallback onReconnect;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        color: const Color(0xFFFFFBEB),
+        border: Border.all(color: const Color(0xFFFBBF24), width: 1.2),
+        boxShadow: const [
+          BoxShadow(color: Color(0x14D97706), blurRadius: 10, offset: Offset(0, 4)),
+        ],
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          _FrostBrokerIcon(broker: connection.broker, size: 38),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(connection.displayName,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
+                    color: Color(0xFF14253C))),
+            const SizedBox(height: 3),
+            const Row(children: [
+              Icon(Icons.warning_amber_rounded, size: 12, color: Color(0xFFD97706)),
+              SizedBox(width: 4),
+              Text('Session expired — reconnect to trade',
+                  style: TextStyle(fontSize: 11, color: Color(0xFFD97706),
+                      fontWeight: FontWeight.w600)),
+            ]),
+          ])),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert_rounded, size: 19, color: Color(0xFF52647B)),
+            padding: EdgeInsets.zero,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+            color: const Color(0xFFF4FCFA),
+            onSelected: (v) { if (v == 'remove') onRemove(); },
+            itemBuilder: (_) => [
+              const PopupMenuItem(value: 'remove',
+                  child: Text('Remove', style: TextStyle(color: Color(0xFFC43853)))),
+            ],
+          ),
+        ]),
+        if (connection.clientId.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          const Divider(height: 1, color: Color(0xFFFDE68A)),
+          const SizedBox(height: 10),
+          Text('Client ID',
+              style: const TextStyle(fontSize: 11, color: Color(0xFF92400E))),
+          const SizedBox(height: 2),
+          Text(connection.clientId,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
+                  color: Color(0xFF14253C))),
+        ],
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 42,
+          child: FilledButton.icon(
+            onPressed: onReconnect,
+            icon: const Icon(Icons.link_rounded, size: 16),
+            label: const Text('Reconnect', style: TextStyle(fontSize: 13)),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFD97706),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+            ),
+          ),
+        ),
+      ]),
     );
   }
 }

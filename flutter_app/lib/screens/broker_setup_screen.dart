@@ -370,8 +370,13 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
   // Scaffold reserves the footer's height, so the last list item is
   // never obscured by the floating CTA. No footer while editing credentials.
   Widget? _buildFloatingAddButton(bool saving) {
-    final linked = _lastLoaded?.connections.where((c) => c.isConnected)
-        .map((c) => c.broker).toSet() ?? <BrokerType>{};
+    final allConnections = _lastLoaded?.connections ?? <BrokerConnection>[];
+    // Exclude both connected and expired-but-reconnectable brokers — they
+    // already have credentials and appear in their own tiers on screen.
+    final linked = allConnections
+        .where((c) => c.isConnected || c.wasTokenExpired)
+        .map((c) => c.broker)
+        .toSet();
     if (_editing || _oauthPending || linked.isEmpty) return null;
     final available = BrokerType.values.where((b) => !linked.contains(b)).toList();
     if (available.isEmpty) return null;
@@ -427,7 +432,12 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
     final expired = loaded?.connections
         .where((c) => !c.isConnected && c.wasTokenExpired)
         .toList() ?? <BrokerConnection>[];
-    final linkedTypes = connected.map((c) => c.broker).toSet();
+    final linkedTypes = {
+      ...connected.map((c) => c.broker),
+      // Expired brokers still have credentials — exclude them from "add new"
+      // dropdown so the user is directed to the reconnect tier instead.
+      ...expired.map((c) => c.broker),
+    };
     final available = BrokerType.values.where((b) => !linkedTypes.contains(b)).toList();
     BrokerConnection? active;
     // Same fallback as the original ActiveBrokerSection.

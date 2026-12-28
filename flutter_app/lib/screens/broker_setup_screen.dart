@@ -193,21 +193,32 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
 
   void _openEditor(BrokerType broker, {bool reconfigure = false}) {
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() {
-      _selected = broker;
-      _editing = true;
-      _reconfiguring = reconfigure;
-      _oauthPending = false;
-      _existingCreds = null; // clear while loading
-    });
-    _top();
-    // Fetch saved credentials to prefill the form when reconfiguring
+
     if (reconfigure) {
-      context.read<BrokerCubit>().fetchRawCredentials(broker.id).then((data) {
-        if (mounted && _reconfiguring && _selected == broker) {
-          setState(() => _existingCreds = data);
-        }
+      // Fetch credentials first, then open the form in one setState so
+      // initState on each form widget runs with real data already present.
+      // Show a loading state while waiting (usually < 200 ms).
+      setState(() {
+        _selected      = broker;
+        _editing       = true;
+        _reconfiguring = true;
+        _oauthPending  = false;
+        _existingCreds = null; // null = still loading
       });
+      _top();
+      context.read<BrokerCubit>().fetchRawCredentials(broker.id).then((data) {
+        if (!mounted || !_reconfiguring || _selected != broker) return;
+        setState(() => _existingCreds = data ?? {}); // {} triggers form rebuild with data
+      });
+    } else {
+      setState(() {
+        _selected      = broker;
+        _editing       = true;
+        _reconfiguring = false;
+        _oauthPending  = false;
+        _existingCreds = null;
+      });
+      _top();
     }
   }
 
@@ -509,8 +520,16 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
                 ),
                 const SizedBox(height: 12),
               ],
+              // While reconfiguring, wait for credentials to load before
+              // showing the form. This ensures initState fires with real data.
+              if (_reconfiguring && _existingCreds == null) ...[
+                const _CredentialsLoadingPlaceholder(),
+              ] else
               _SetupForm(
-                key: ValueKey(_selected),
+                // Include existingCreds identity in the key so Flutter tears
+                // down and recreates the form (re-running initState) the
+                // moment real credential data arrives.
+                key: ValueKey('${_selected.id}_${_existingCreds.hashCode}'),
                 broker: _selected,
                 isSaving: saving,
                 isOnboarding: widget.isOnboarding,
@@ -518,7 +537,6 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
                 onSave: _beginSave,
                 onOAuthComplete: () {
                   if (!mounted) return;
-                  // Clear pending before completing; OAuth form reloads cubit.
                   setState(() {
                     _oauthPending = false;
                     _showOverlay = true;
@@ -2032,6 +2050,36 @@ class _OAuthWebViewState extends State<_OAuthWebView> {
 
 // ── _ConnectButton ────────────────────────────────────────────────────────────
 // Shared gradient submit button used by both broker forms.
+
+// ── _CredentialsLoadingPlaceholder ───────────────────────────────────────────
+// Shown for ~100–200 ms while fetchRawCredentials completes before the form
+// is built. Prevents initState from firing with null credentials.
+class _CredentialsLoadingPlaceholder extends StatelessWidget {
+  const _CredentialsLoadingPlaceholder();
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(24),
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(20),
+      color: Colors.white.withAlpha(200),
+    ),
+    child: const Column(
+      children: [
+        SizedBox(height: 8),
+        CircularProgressIndicator(
+          strokeWidth: 2,
+          color: Color(0xFF087F83),
+        ),
+        SizedBox(height: 16),
+        Text(
+          'Loading saved credentials…',
+          style: TextStyle(fontSize: 13, color: Color(0xFF52647B)),
+        ),
+        SizedBox(height: 8),
+      ],
+    ),
+  );
+}
 
 class _ConnectButton extends StatelessWidget {
   const _ConnectButton({required this.saving, required this.onPressed});

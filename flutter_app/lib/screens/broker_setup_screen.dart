@@ -60,20 +60,19 @@ extension BrokerCallbackSlug on BrokerType {
   }
 }
 
-// ── _CallbackUrlChip ──────────────────────────────────────────────────────────
-//
-// Shows the callback URL the user must register in the broker's developer
-// portal. Uses http://localhost/... so Android's WebView intercepts the
-// redirect without any network request — bypassing the HTTP cleartext block.
-class _CallbackUrlChip extends StatefulWidget {
-  const _CallbackUrlChip({super.key, required this.broker});
+// ── _PreflightBanner ──────────────────────────────────────────────────────────
+// Shown above the credential form for OAuth brokers. Explains the one-time
+// developer portal setup the user must do before they can fill the form.
+// Dismissible — collapses once the user confirms they've read it.
+class _PreflightBanner extends StatefulWidget {
+  const _PreflightBanner({required this.broker});
   final BrokerType broker;
-
   @override
-  State<_CallbackUrlChip> createState() => _CallbackUrlChipState();
+  State<_PreflightBanner> createState() => _PreflightBannerState();
 }
 
-class _CallbackUrlChipState extends State<_CallbackUrlChip> {
+class _PreflightBannerState extends State<_PreflightBanner> {
+  bool _dismissed = false;
   bool _copied = false;
 
   Future<void> _copy(String url) async {
@@ -84,64 +83,149 @@ class _CallbackUrlChipState extends State<_CallbackUrlChip> {
     if (mounted) setState(() => _copied = false);
   }
 
+  String get _portalUrl => switch (widget.broker) {
+    BrokerType.zerodha   => 'kite.trade/connect/apps',
+    BrokerType.fyers     => 'myapi.fyers.in',
+    BrokerType.aliceBlue => 'a3.aliceblueonline.com',
+    BrokerType.shoonya   => 'shoonya developer portal',
+    _                    => 'broker developer portal',
+  };
+
+  String get _keyName => switch (widget.broker) {
+    BrokerType.zerodha   => 'API Key & API Secret',
+    BrokerType.fyers     => 'App ID & App Secret',
+    BrokerType.aliceBlue => 'App Code & API Secret',
+    BrokerType.shoonya   => 'App Key & Secret Code',
+    _                    => 'API Key & Secret',
+  };
+
   @override
   Widget build(BuildContext context) {
     final slug = widget.broker.callbackSlug;
-    if (slug == null) return const SizedBox.shrink();
+    if (slug == null || _dismissed) return const SizedBox.shrink();
 
-    final url = callbackUrlFor(slug, null);
+    final callbackUrl = callbackUrlFor(slug, null);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(children: [
-          const Icon(Icons.link_rounded, size: 14, color: Color(0xFF087F83)),
-          const SizedBox(width: 5),
-          const Text(
-            'Your callback URL',
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF14253C)),
-          ),
-        ]),
-        const SizedBox(height: 6),
-        GestureDetector(
-          onTap: () => _copy(url),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF0FAF9),
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(color: const Color(0xFFB2D8D3)),
-            ),
-            child: Row(children: [
-              Expanded(
-                child: Text(
-                  url,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontFamily: 'monospace',
-                    color: Color(0xFF087F83),
-                    fontWeight: FontWeight.w600,
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF0FAFA),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFB2D8D3)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 10, 0),
+              child: Row(children: [
+                const Icon(Icons.info_outline_rounded, size: 16, color: Color(0xFF087F83)),
+                const SizedBox(width: 7),
+                const Expanded(
+                  child: Text(
+                    'One-time setup required',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF14253C)),
                   ),
                 ),
+                GestureDetector(
+                  onTap: () => setState(() => _dismissed = true),
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Icon(Icons.close_rounded, size: 16, color: Color(0xFF7A8FA6)),
+                  ),
+                ),
+              ]),
+            ),
+
+            // Steps
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _bannerStep('1', 'Open $_portalUrl → create a new app.'),
+                  const SizedBox(height: 6),
+                  _bannerStep('2', 'Set the Redirect URL to exactly:'),
+                  const SizedBox(height: 6),
+                  // Copyable callback URL
+                  GestureDetector(
+                    onTap: () => _copy(callbackUrl),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE3F4F3),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF9ECFCA)),
+                      ),
+                      child: Row(children: [
+                        Expanded(
+                          child: Text(
+                            callbackUrl,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontFamily: 'monospace',
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF087F83),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 180),
+                          child: _copied
+                              ? const Icon(Icons.check_circle_rounded, size: 15, color: Color(0xFF087F59), key: ValueKey('chk'))
+                              : const Icon(Icons.copy_rounded, size: 14, color: Color(0xFF087F83), key: ValueKey('cpy')),
+                        ),
+                      ]),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  _bannerStep('3', 'Copy your $_keyName and paste them below.'),
+                ],
               ),
-              const SizedBox(width: 8),
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 180),
-                child: _copied
-                    ? const Icon(Icons.check_circle_rounded, size: 18, color: Color(0xFF087F59), key: ValueKey('check'))
-                    : const Icon(Icons.copy_rounded, size: 16, color: Color(0xFF087F83), key: ValueKey('copy')),
+            ),
+
+            // Got it button
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+              child: GestureDetector(
+                onTap: () => setState(() => _dismissed = true),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF087F83),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                    Text('Got it, continue', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white)),
+                    SizedBox(width: 6),
+                    Icon(Icons.arrow_downward_rounded, size: 13, color: Colors.white),
+                  ]),
+                ),
               ),
-            ]),
-          ),
+            ),
+          ],
         ),
-        const SizedBox(height: 4),
-        const Text(
-          'Enter this exactly as the Redirect URL in your broker app settings.',
-          style: TextStyle(fontSize: 10, color: Color(0xFF52647B)),
-        ),
-      ],
+      ),
     );
   }
+
+  Widget _bannerStep(String number, String text) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Container(
+        width: 18, height: 18,
+        margin: const EdgeInsets.only(top: 1, right: 7),
+        decoration: const BoxDecoration(color: Color(0xFFCCECEA), shape: BoxShape.circle),
+        child: Center(child: Text(number, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Color(0xFF087F83)))),
+      ),
+      Expanded(child: Text(text, style: const TextStyle(fontSize: 12, color: Color(0xFF2E3D4F)))),
+    ],
+  );
 }
 
 // ── BrokerSetupScreen ─────────────────────────────────────────────────────────
@@ -175,8 +259,7 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
   bool _editing = false;
   bool _reconfiguring = false;
   bool _showOverlay = false;
-  bool _oauthPending = false;
-  Map<String, dynamic>? _existingCreds; // prefill data for reconfigure form
+  Map<String, dynamic>? _existingCreds;
   final ScrollController _scroll = ScrollController();
 
   @override
@@ -202,7 +285,6 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
         _selected      = broker;
         _editing       = true;
         _reconfiguring = true;
-        _oauthPending  = false;
         _existingCreds = null; // null = still loading
       });
       _top();
@@ -215,7 +297,6 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
         _selected      = broker;
         _editing       = true;
         _reconfiguring = false;
-        _oauthPending  = false;
         _existingCreds = null;
       });
       _top();
@@ -227,7 +308,6 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
     setState(() {
       _editing = false;
       _reconfiguring = false;
-      _oauthPending = false;
       _existingCreds = null;
     });
     _top();
@@ -235,10 +315,11 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
 
   void _beginSave(BrokerConnectionInput input) {
     if (_showOverlay || context.read<BrokerCubit>().state is BrokerSaving) return;
-    setState(() {
-      _showOverlay = true;
-      _oauthPending = _selected.authType == BrokerAuthType.oauth;
-    });
+    // OAuth brokers handle the full flow internally — no overlay needed.
+    // Non-OAuth brokers show the saving overlay while the server verifies.
+    if (input.broker.authType != BrokerAuthType.oauth) {
+      setState(() => _showOverlay = true);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) FocusManager.instance.primaryFocus?.unfocus();
     });
@@ -272,19 +353,13 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
     return BlocConsumer<BrokerCubit, BrokerState>(
       listener: (context, state) async {
         if (state is BrokerSaveSuccess) {
-          if (_oauthPending) {
-            // Saving OAuth keys isn't a finished connection. Keep the form
-            // mounted for the broker's authorization step.
-            setState(() => _showOverlay = false);
-          } else {
-            await _completeConnection();
-          }
+          // OAuth brokers complete the connection inside _OAuthForm — they
+          // call onComplete directly and never reach this listener path.
+          // Non-OAuth brokers: save+verify succeeded — connection is done.
+          await _completeConnection();
         } else if (state is BrokerSaveFailed) {
           if (!mounted) return;
-          setState(() {
-            _showOverlay = false;
-            _oauthPending = false;
-          });
+          setState(() => _showOverlay = false);
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(state.message),
             backgroundColor: const Color(0xFFC43853),
@@ -399,7 +474,7 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
         .where((c) => c.isConnected || c.wasTokenExpired)
         .map((c) => c.broker)
         .toSet();
-    if (_editing || _oauthPending || linked.isEmpty) return null;
+    if (_editing || linked.isEmpty) return null;
     final available = BrokerType.values.where((b) => !linked.contains(b)).toList();
     if (available.isEmpty) return null;
 
@@ -473,7 +548,7 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
     }
     if (active == null && connected.isNotEmpty) active = connected.first;
     final currentActive = active;
-    final showEditor = _editing || currentActive == null || _oauthPending;
+    final showEditor = _editing || currentActive == null;
     final formOptions = _reconfiguring
         ? <BrokerType>[_selected]
         : <BrokerType>{_selected, ...available}.toList();
@@ -511,7 +586,7 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
                         Expanded(child: Text(b.displayName, overflow: TextOverflow.ellipsis)),
                       ]),
                     )).toList(),
-                    onChanged: saving || _oauthPending ? null : (b) {
+                    onChanged: saving ? null : (b) {
                       if (b == null) return;
                       FocusManager.instance.primaryFocus?.unfocus();
                       setState(() => _selected = b);
@@ -537,10 +612,7 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
                 onSave: _beginSave,
                 onOAuthComplete: () {
                   if (!mounted) return;
-                  setState(() {
-                    _oauthPending = false;
-                    _showOverlay = true;
-                  });
+                  setState(() => _showOverlay = false);
                   _completeConnection();
                 },
               ),
@@ -1643,12 +1715,11 @@ class _OAuthForm extends StatefulWidget {
   State<_OAuthForm> createState() => _OAuthFormState();
 }
 class _OAuthFormState extends State<_OAuthForm> {
-  final _formKey     = GlobalKey<FormState>();
-  final _keyCtrl     = TextEditingController(); // api_key (Zerodha) / app_id (Fyers)
-  final _secretCtrl  = TextEditingController(); // api_secret
+  final _formKey    = GlobalKey<FormState>();
+  final _keyCtrl    = TextEditingController();
+  final _secretCtrl = TextEditingController();
   bool _obscureSecret = true;
-  bool _credsSaved   = false;  // true after step 1 save
-  bool _oauthLoading = false;
+  bool _oauthLoading  = false;
   String? _oauthError;
 
   @override
@@ -1656,14 +1727,8 @@ class _OAuthFormState extends State<_OAuthForm> {
     super.initState();
     final d = widget.existingCreds;
     if (d != null) {
-      // Zerodha: api_key / api_secret  |  Fyers: app_id / app_secret
-      // AliceBlue: app_code / api_secret  |  Shoonya: app_key / secret_code
       _keyCtrl.text    = (d['api_key'] ?? d['app_id'] ?? d['app_code'] ?? d['app_key'] ?? '') as String;
       _secretCtrl.text = (d['api_secret'] ?? d['app_secret'] ?? d['secret_code'] ?? '') as String;
-      // If credentials already saved, skip to step 2
-      if (_keyCtrl.text.isNotEmpty && _secretCtrl.text.isNotEmpty) {
-        _credsSaved = true;
-      }
     }
   }
 
@@ -1686,25 +1751,39 @@ class _OAuthFormState extends State<_OAuthForm> {
     BrokerType.shoonya => 'Secret Code',
     _                  => 'API Secret',
   };
+  String get _buttonLabel => _oauthLoading
+      ? 'Opening ${widget.broker.displayName}…'
+      : 'Connect to ${widget.broker.displayName}';
 
-  // Step 1: save credentials to Firestore (is_connected = false until OAuth done)
-  void _saveCredentials() {
+  // Single action: save credentials → auto-open OAuth WebView
+  Future<void> _connectNow(BuildContext ctx) async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    widget.onSave(BrokerConnectionInput(
-      broker:    widget.broker,
-      // Alice Blue: apiKey holds app_code, apiSecret holds api_secret
-      // Zerodha:    apiKey holds api_key,  apiSecret holds api_secret
-      // Fyers:      clientId holds app_id, apiSecret holds app_secret
-      clientId:  widget.broker == BrokerType.fyers ? _keyCtrl.text.trim() : '',
-      apiKey:    widget.broker != BrokerType.fyers ? _keyCtrl.text.trim() : null,
-      apiSecret: _secretCtrl.text.trim(),
-    ));
-  }
+    if (_oauthLoading || widget.isSaving ||
+        ctx.read<BrokerCubit>().state is BrokerSaving) return;
 
-  // Step 2: open WebView OAuth login
-  Future<void> _startOAuth(BuildContext ctx) async {
     setState(() { _oauthLoading = true; _oauthError = null; });
+
     try {
+      // 1 ── Save credentials to Firestore
+      widget.onSave(BrokerConnectionInput(
+        broker:    widget.broker,
+        clientId:  widget.broker == BrokerType.fyers ? _keyCtrl.text.trim() : '',
+        apiKey:    widget.broker != BrokerType.fyers ? _keyCtrl.text.trim() : null,
+        apiSecret: _secretCtrl.text.trim(),
+      ));
+
+      // Wait for the BrokerCubit save to complete (BrokerSaveSuccess or BrokerSaveFailed).
+      // We wait on the stream rather than a fixed delay so it's instant.
+      final cubit = ctx.read<BrokerCubit>();
+      await _waitForSave(cubit);
+      if (!mounted) return;
+      if (cubit.state is BrokerSaveFailed) {
+        final msg = (cubit.state as BrokerSaveFailed).message;
+        setState(() { _oauthError = msg; _oauthLoading = false; });
+        return;
+      }
+
+      // 2 ── Fetch login URL from price server
       final currentUser = FirebaseAuth.instance.currentUser;
       if (currentUser == null) throw Exception('Not authenticated');
       final uid = currentUser.uid;
@@ -1716,23 +1795,17 @@ class _OAuthFormState extends State<_OAuthForm> {
         BrokerType.shoonya   => 'shoonya',
         _                    => 'fyers',
       };
-      final loginUrlEndpoint = '$serverUrl/oauth/login/$brokerSlug?uid=$uid';
 
-      // Fetch login URL from price server
-      final res = await http.get(Uri.parse(loginUrlEndpoint));
-      if (res.statusCode != 200) throw Exception('Could not get login URL');
-      final body = jsonDecode(res.body) as Map<String, dynamic>;
-      final loginUrl = body['loginUrl'] as String?;
-      if (loginUrl == null || loginUrl.isEmpty) throw Exception('Empty login URL');
+      final loginRes = await http.get(Uri.parse('$serverUrl/oauth/login/$brokerSlug?uid=$uid'));
+      if (loginRes.statusCode != 200) throw Exception('Could not get login URL from server');
+      final loginBody = jsonDecode(loginRes.body) as Map<String, dynamic>;
+      final loginUrl  = loginBody['loginUrl'] as String?;
+      if (loginUrl == null || loginUrl.isEmpty) throw Exception('Empty login URL returned');
 
       if (!mounted) return;
 
-      // The callback URL is http://localhost/... — Android never makes a real
-      // network request to localhost, so onNavigationRequest intercepts it
-      // reliably without any cleartext/HTTPS issue.
+      // 3 ── Open WebView — pops with true on success, error String on failure
       const callbackBase = 'http://localhost/oauth/callback';
-
-      // Open WebView — pops with true on success, or an error String on failure
       final result = await Navigator.of(ctx).push<Object>(
         MaterialPageRoute(
           builder: (_) => _OAuthWebView(
@@ -1748,12 +1821,10 @@ class _OAuthFormState extends State<_OAuthForm> {
 
       if (!mounted) return;
       if (result == true) {
-        // Complete the existing two-step flow only after broker authorization.
         widget.onComplete();
-        if (mounted) ctx.read<BrokerCubit>().load();
+        ctx.read<BrokerCubit>().load();
       } else {
-        // result is an error string from the server or exchange exception
-        final errMsg = result is String ? result : 'Login cancelled';
+        final errMsg = result is String ? result : 'Login cancelled — tap Connect to try again.';
         setState(() => _oauthError = errMsg);
       }
     } catch (e) {
@@ -1763,78 +1834,86 @@ class _OAuthFormState extends State<_OAuthForm> {
     }
   }
 
+  /// Waits until the cubit leaves BrokerSaving state (max 30 s).
+  Future<void> _waitForSave(BrokerCubit cubit) async {
+    if (cubit.state is! BrokerSaving) return;
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    while (cubit.state is BrokerSaving && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final saving = widget.isSaving || context.watch<BrokerCubit>().state is BrokerSaving;
-    return BlocListener<BrokerCubit, BrokerState>(
-        listener: (context, state) {
-          if (state is BrokerSaveSuccess && !_credsSaved) {
-            setState(() => _credsSaved = true);
-          }
-          if (state is BrokerSaveFailed && _credsSaved) {
-            setState(() => _credsSaved = false);
-          }
-        },
-        child: Column(children: [
-          // Callback URL — shown before credentials so users know what to
-          // register in the broker's developer portal before filling the form.
-          _CallbackUrlChip(broker: widget.broker),
-          const SizedBox(height: 18),
+    final busy   = saving || _oauthLoading;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      // Pre-flight banner — explains the one-time portal setup
+      _PreflightBanner(broker: widget.broker),
 
-          // Step 1 — API key/secret
-          Form(key: _formKey, child: Column(children: [
-            _FormField(controller: _keyCtrl, label: _keyLabel, hint: _keyHint, icon: Icons.vpn_key_outlined,
-                validator: (v) => (v == null || v.trim().isEmpty) ? '$_keyLabel is required' : null),
-            const SizedBox(height: 14),
-            _FormField(controller: _secretCtrl, label: _secretLabel, hint: 'Keep this private', icon: Icons.lock_outline_rounded,
-                obscureText: _obscureSecret, suffixIcon: IconButton(icon: Icon(_obscureSecret ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureSecret = !_obscureSecret)),
-                validator: (v) => (v == null || v.trim().isEmpty) ? '$_secretLabel is required' : null),
-            const SizedBox(height: 16),
-            // Step 1 button — save credentials
-            if (!_credsSaved)
-              _ConnectButton(saving: saving, onPressed: _saveCredentials),
-          ])),
+      // Credential fields
+      Form(key: _formKey, child: Column(children: [
+        _FormField(
+          controller: _keyCtrl,
+          label: _keyLabel,
+          hint: _keyHint,
+          icon: Icons.vpn_key_outlined,
+          validator: (v) => (v == null || v.trim().isEmpty) ? '$_keyLabel is required' : null,
+        ),
+        const SizedBox(height: 14),
+        _FormField(
+          controller: _secretCtrl,
+          label: _secretLabel,
+          hint: 'Keep this private',
+          icon: Icons.lock_outline_rounded,
+          obscureText: _obscureSecret,
+          suffixIcon: IconButton(
+            icon: Icon(_obscureSecret ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey),
+            onPressed: () => setState(() => _obscureSecret = !_obscureSecret),
+          ),
+          validator: (v) => (v == null || v.trim().isEmpty) ? '$_secretLabel is required' : null,
+        ),
+        const SizedBox(height: 6),
+        // Privacy note
+        const Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            "You'll log in securely on the broker's page. We never see your password.",
+            style: TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+          ),
+        ),
+        const SizedBox(height: 14),
+      ])),
 
-          // Step 2 — OAuth login (shown after credentials saved)
-          if (_credsSaved) ...[
-            const SizedBox(height: 20),
-            const Divider(color: Color(0xFFE8EEF7)),
-            const SizedBox(height: 16),
-            Row(children: [
-              Container(width: 24, height: 24,
-                  decoration: const BoxDecoration(color: Color(0xFF087F83), shape: BoxShape.circle),
-                  child: const Center(child: Text('2', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800)))),
-              const SizedBox(width: 10),
-              Expanded(child: Text('Now log in to ${widget.broker.displayName} to authorize access',
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF14253C)))),
-            ]),
-            const SizedBox(height: 12),
-            if (_oauthError != null)
-              Padding(padding: const EdgeInsets.only(bottom: 10),
-                  child: Container(padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(color: const Color(0xFFFFF0F0), borderRadius: BorderRadius.circular(8), border: Border.all(color: const Color(0xFFFFCCCC))),
-                      child: Text(_oauthError!, style: const TextStyle(fontSize: 12, color: Color(0xFFE05252))))),
-            SizedBox(width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: (_oauthLoading || saving) ? null : () => _startOAuth(context),
-                  icon: _oauthLoading
-                      ? Shimmer.fromColors(baseColor: const Color(0xFFBBDCD8), highlightColor: Colors.white,
-                      child: const Icon(Icons.open_in_browser_rounded, size: 18))
-                      : const Icon(Icons.open_in_browser_rounded, size: 18),
-                  label: Text(_oauthLoading ? 'Opening login…' : 'Login via ${widget.broker.displayName}'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF087F83), foregroundColor: Colors.white,
-                    minimumSize: const Size.fromHeight(48),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                )),
-            const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text(
-                    "You'll log in securely on the broker's page. We never see your password.",
-                    style: TextStyle(fontSize: 11, color: Color(0xFF64748B)))),
-          ],
-        ]));
+      // Error banner
+      if (_oauthError != null) ...[
+        Container(
+          padding: const EdgeInsets.all(10),
+          margin: const EdgeInsets.only(bottom: 12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF0F0),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFFFFCCCC)),
+          ),
+          child: Row(children: [
+            const Icon(Icons.error_outline_rounded, size: 15, color: Color(0xFFE05252)),
+            const SizedBox(width: 7),
+            Expanded(child: Text(_oauthError!, style: const TextStyle(fontSize: 12, color: Color(0xFFE05252)))),
+            GestureDetector(
+              onTap: () => setState(() => _oauthError = null),
+              child: const Icon(Icons.close_rounded, size: 14, color: Color(0xFFE05252)),
+            ),
+          ]),
+        ),
+      ],
+
+      // Single connect button
+      _ConnectButton(
+        saving: busy,
+        label: _buttonLabel,
+        onPressed: busy ? null : () => _connectNow(context),
+      ),
+    ]);
   }
 }
 
@@ -2082,9 +2161,10 @@ class _CredentialsLoadingPlaceholder extends StatelessWidget {
 }
 
 class _ConnectButton extends StatelessWidget {
-  const _ConnectButton({required this.saving, required this.onPressed});
+  const _ConnectButton({required this.saving, required this.onPressed, this.label});
   final bool saving;
   final VoidCallback? onPressed;
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -2111,14 +2191,14 @@ class _ConnectButton extends StatelessWidget {
         ),
         child: saving
             ? Shimmer.fromColors(
-            baseColor: const Color(0xFFBBDCD8),
-            highlightColor: Colors.white,
-            child: const Text('Connecting & verifying…'))
-            : const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Text('Connect & Verify', style: TextStyle(fontWeight: FontWeight.w700)),
-          SizedBox(width: 12),
-          Icon(Icons.arrow_forward_rounded, size: 17),
-        ]),
+                baseColor: const Color(0xFFBBDCD8),
+                highlightColor: Colors.white,
+                child: Text(label ?? 'Connecting…'))
+            : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Text(label ?? 'Connect & Verify', style: const TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(width: 12),
+                const Icon(Icons.arrow_forward_rounded, size: 17),
+              ]),
       ),
     );
   }
@@ -2461,11 +2541,11 @@ class _HelpCardState extends State<_HelpCard> {
 
   Widget _buildAliceBlueSteps() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Register as developer', 'Log in at a3.aliceblueonline.com → Apps → Create New App. Set any Redirect URL for now.'),
-      _step('2', 'Copy App Code & API Secret', 'From the app details page, copy your App Code (appCode) and API Secret. These are different from your trading password.'),
-      _step('3', 'Set redirect URL', 'In the app settings, set the Redirect URL to: http://localhost/oauth/callback/alice_blue', highlight: true),
-      _step('4', 'Enter App Code & API Secret here', 'Paste them in the form above, tap Save, then tap "Login via Alice Blue" to authorize.'),
-      _step('5', 'Whitelist our server IP', 'In ANT platform → Apps → Edit → IP Whitelist → add 31.172.87.141.', highlight: true),
+      _step('1', 'Create a developer app', 'Log in at a3.aliceblueonline.com → Apps → Create New App.'),
+      _step('2', 'Set Redirect URL', 'Paste: http://localhost/oauth/callback/alice_blue — must be exact.', highlight: true),
+      _step('3', 'Copy App Code & API Secret', 'From the app details page copy both values.'),
+      _step('4', 'Whitelist server IP', 'In the app settings add 31.172.87.141 as Primary IPv4.', highlight: true),
+      _step('5', 'Tap Connect', 'Enter App Code and API Secret, tap Connect. Alice Blue login opens automatically.'),
       _securityNote(),
     ]);
   }
@@ -2511,51 +2591,32 @@ class _HelpCardState extends State<_HelpCard> {
 
   Widget _buildShoonyaSteps() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Create a Shoonya developer app', 'Go to shoonya.com → Developer → Create App. Enter your app name and set the Redirect URL to the value shown above.', highlight: true),
-      Padding(
-        padding: const EdgeInsets.only(left: 32, bottom: 12),
-        child: _CallbackUrlChip(broker: BrokerType.shoonya),
-      ),
-      _step('2', 'Copy App Key and Secret Code', 'From the app page, copy the App Key and Secret Code.'),
-      _step('3', 'Save and login', 'Enter App Key and Secret Code, tap Save, then tap "Login via Shoonya". You will need to log in once daily before trading.'),
+      _step('1', 'Create a Shoonya developer app', 'Go to shoonya.com → Developer → Create App.'),
+      _step('2', 'Set Redirect URL', 'Paste: http://localhost/oauth/callback/shoonya — must be exact.', highlight: true),
+      _step('3', 'Copy App Key and Secret Code', 'From the app page, copy the App Key and Secret Code.'),
+      _step('4', 'Tap Connect', 'Enter App Key and Secret Code, tap Connect. Shoonya login opens — log in once daily before trading.'),
       _securityNote(),
     ]);
   }
 
   Widget _buildZerodhaSteps() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Create a Kite Connect app',
-          'Go to developers.kite.trade → My Apps → Create App.'),
-      Padding(
-        padding: const EdgeInsets.only(left: 32, bottom: 12),
-        child: _CallbackUrlChip(broker: BrokerType.zerodha),
-      ),
-      _step('2', 'Copy API Key and Secret',
-          'From the app page, copy your API Key and API Secret.', highlight: true),
-      _step('3', 'Whitelist your trading server IP',
-          "In the app settings, add your server's IP to the allowed IPs.", highlight: true),
-      _step('4', 'Save and login',
-          "Enter API Key and Secret, tap Save, then tap 'Login via Zerodha'. Repeat once a day before trading."),
+      _step('1', 'Create a Kite Connect app', 'Go to developers.kite.trade → My Apps → Create App.'),
+      _step('2', 'Set Redirect URL', 'Paste: http://localhost/oauth/callback/zerodha — must be exact.', highlight: true),
+      _step('3', 'Copy API Key and Secret', 'From the app page, copy your API Key and API Secret.', highlight: true),
+      _step('4', 'Whitelist your trading server IP', 'In app settings add 31.172.87.141 to allowed IPs.', highlight: true),
+      _step('5', 'Tap Connect', "Enter API Key and Secret, tap Connect. Repeat the Zerodha login once a day before trading."),
       _securityNote(),
     ]);
   }
 
   Widget _buildFyersSteps() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Create a Fyers API app',
-          'Go to myapi.fyers.in → API Dashboard → Create App. Set Type to "Trading".'),
-      Padding(
-        padding: const EdgeInsets.only(left: 32, bottom: 12),
-        child: _CallbackUrlChip(broker: BrokerType.fyers),
-      ),
-      _step('2', 'Register the callback URL',
-          'In the app settings, paste the callback URL above as the Redirect URL — it must match exactly.', highlight: true),
-      _step('3', 'Whitelist your trading server IP',
-          'In the app settings, add your server\'s static IP (e.g. 31.172.87.141) as the Primary IP.', highlight: true),
-      _step('4', 'Copy App ID and Secret',
-          'App ID ends in -200 (e.g. CE37BC5HHU-200). Reveal the Secret ID by tapping the eye icon — copy it in full.', highlight: true),
-      _step('5', 'Save and login',
-          "Enter App ID and Secret above, tap Save, then tap 'Login via Fyers'. You must repeat the login once a day before trading (tokens expire at 6:30 AM)."),
+      _step('1', 'Create a Fyers API app', 'Go to myapi.fyers.in → API Dashboard → Create App. Set Type to "Trading".'),
+      _step('2', 'Set Redirect URL', 'Paste: http://localhost/oauth/callback/fyers — must be exact.', highlight: true),
+      _step('3', 'Whitelist trading server IP', 'In app settings add 31.172.87.141 as the Primary IP.', highlight: true),
+      _step('4', 'Copy App ID and Secret', 'App ID ends in -200 (e.g. CE37BC5HHU-200). Reveal and copy the full Secret ID.', highlight: true),
+      _step('5', 'Tap Connect', "Enter App ID and Secret, tap Connect. Fyers tokens expire at 6:30 AM — reconnect daily."),
       _securityNote(),
     ]);
   }

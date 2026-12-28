@@ -17,6 +17,16 @@ class BrokerVerificationException implements Exception {
   String toString() => 'BrokerVerificationException: $message';
 }
 
+/// Thrown when the price server responds with { requires_oauth: true }.
+/// Credentials have been saved successfully — the user just needs to complete
+/// the OAuth login step (WebView flow) before the connection is active.
+class OAuthRequiredException implements Exception {
+  const OAuthRequiredException(this.brokerId);
+  final String brokerId;
+  @override
+  String toString() => 'OAuthRequiredException: $brokerId requires OAuth login';
+}
+
 // ── Abstract interface ────────────────────────────────────────────────────────
 
 abstract class BrokerRepository {
@@ -33,6 +43,10 @@ abstract class BrokerRepository {
   /// Re-runs the price server verify call for an existing connection and
   /// updates [is_connected] + [last_verified_at] in Firestore.
   Future<void> reverify(String uid, String brokerId);
+
+  /// Returns the raw Firestore credential map for a broker, or null if the
+  /// document does not exist. Used to pre-populate the reconfigure form.
+  Future<Map<String, dynamic>?> fetchRawCredentials(String uid, String brokerId);
 }
 
 // ── Implementation ────────────────────────────────────────────────────────────
@@ -80,13 +94,19 @@ class BrokerRepositoryImpl implements BrokerRepository {
 
     // 1. Write credentials to Firestore (is_connected = false until verified).
     await docRef.set(input.toFirestore(), SetOptions(merge: true));
-    debugPrint('[BrokerRepository] Credentials saved for ${input.broker.id}');
+    final savedData = input.toFirestore();
+    debugPrint('[BrokerRepository] Credentials saved for ${input.broker.id}: keys=${savedData.keys.toList()}');
+    debugPrint('[BrokerRepository] totp_secret present: ${savedData.containsKey('totp_secret') && (savedData['totp_secret'] as String?)?.isNotEmpty == true}');
 
     // 2. Ask the price server to verify the credentials.
     try {
       await _callVerify(uid: uid, brokerId: input.broker.id);
+    } on OAuthRequiredException {
+      // Credentials saved — OAuth login still needed. Do NOT mark is_connected
+      // false; just surface the exception so the UI can show step 2.
+      rethrow;
     } catch (e) {
-      // Mark as not connected so the UI reflects the failure.
+      // Any real failure: mark as not connected and bubble up.
       await docRef.update({'is_connected': false});
       rethrow;
     }
@@ -97,6 +117,15 @@ class BrokerRepositoryImpl implements BrokerRepository {
       'last_verified_at': FieldValue.serverTimestamp(),
     });
     debugPrint('[BrokerRepository] Verified ${input.broker.id} for user $uid');
+  }
+
+  // ── fetchRawCredentials ────────────────────────────────────────────────────
+
+  @override
+  Future<Map<String, dynamic>?> fetchRawCredentials(String uid, String brokerId) async {
+    final snap = await _connectionsRef(uid).doc(brokerId).get();
+    if (!snap.exists) return null;
+    return snap.data();
   }
 
   // ── deleteConnection ───────────────────────────────────────────────────────
@@ -115,6 +144,10 @@ class BrokerRepositoryImpl implements BrokerRepository {
 
     try {
       await _callVerify(uid: uid, brokerId: brokerId);
+    } on OAuthRequiredException {
+      // Token has expired — credentials are still valid but OAuth login is
+      // needed again. Do not mark is_connected false; surface to the caller.
+      rethrow;
     } catch (e) {
       await docRef.update({'is_connected': false});
       rethrow;
@@ -141,6 +174,8 @@ class BrokerRepositoryImpl implements BrokerRepository {
     final verifyPath = brokerType?.verifyPath ?? '/broker/verify';
     final token = await _getIdToken();
 
+    debugPrint('[BrokerRepository] calling $verifyPath uid=$uid token=${token.substring(0, 20)}...');
+
     final res = await http
         .post(
           Uri.parse('$_priceServerUrl$verifyPath'),
@@ -153,7 +188,7 @@ class BrokerRepositoryImpl implements BrokerRepository {
         )
         .timeout(_timeout);
 
-    debugPrint('[BrokerRepository] /broker/verify → ${res.statusCode}');
+    debugPrint('[BrokerRepository] /broker/verify → ${res.statusCode} body=${res.body}');
 
     if (res.statusCode >= 400) {
       String message = 'HTTP ${res.statusCode}';
@@ -173,6 +208,10 @@ class BrokerRepositoryImpl implements BrokerRepository {
 
     final success = body['success'] as bool? ?? false;
     if (!success) {
+      // Server signals that credentials are valid but OAuth login is still
+      // needed (e.g. Zerodha / Fyers first-time setup).
+      final requiresOAuth = body['requires_oauth'] as bool? ?? false;
+      if (requiresOAuth) throw OAuthRequiredException(brokerId);
       final error = body['error'] as String? ?? 'Verification failed';
       throw BrokerVerificationException(error);
     }

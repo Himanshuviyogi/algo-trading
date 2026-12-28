@@ -191,6 +191,19 @@ class BrokerCubit extends Cubit<BrokerState> {
     }
   }
 
+  // ── fetchRawCredentials ────────────────────────────────────────────────────
+
+  /// Fetches the raw Firestore credential map for [brokerId].
+  /// Returns null if the doc doesn't exist.
+  Future<Map<String, dynamic>?> fetchRawCredentials(String brokerId) async {
+    if (_userId.isEmpty) return null;
+    try {
+      return await _repository.fetchRawCredentials(_userId, brokerId);
+    } catch (_) {
+      return null;
+    }
+  }
+
   // ── hasConnectedBroker ─────────────────────────────────────────────────────
 
   /// Convenience getter — true if at least one broker is currently connected.

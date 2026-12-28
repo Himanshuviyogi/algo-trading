@@ -176,6 +176,7 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
   bool _reconfiguring = false;
   bool _showOverlay = false;
   bool _oauthPending = false;
+  Map<String, dynamic>? _existingCreds; // prefill data for reconfigure form
   final ScrollController _scroll = ScrollController();
 
   @override
@@ -197,8 +198,17 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
       _editing = true;
       _reconfiguring = reconfigure;
       _oauthPending = false;
+      _existingCreds = null; // clear while loading
     });
     _top();
+    // Fetch saved credentials to prefill the form when reconfiguring
+    if (reconfigure) {
+      context.read<BrokerCubit>().fetchRawCredentials(broker.id).then((data) {
+        if (mounted && _reconfiguring && _selected == broker) {
+          setState(() => _existingCreds = data);
+        }
+      });
+    }
   }
 
   void _closeEditor() {
@@ -207,6 +217,7 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
       _editing = false;
       _reconfiguring = false;
       _oauthPending = false;
+      _existingCreds = null;
     });
     _top();
   }
@@ -503,6 +514,7 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
                 broker: _selected,
                 isSaving: saving,
                 isOnboarding: widget.isOnboarding,
+                existingCreds: _reconfiguring ? _existingCreds : null,
                 onSave: _beginSave,
                 onOAuthComplete: () {
                   if (!mounted) return;
@@ -994,12 +1006,16 @@ class _SetupForm extends StatelessWidget {
     required this.broker,
     required this.isSaving,
     this.isOnboarding = false,
+    this.existingCreds,
     required this.onSave,
     required this.onOAuthComplete,
   });
   final BrokerType broker;
   final bool isSaving;
   final bool isOnboarding;
+  /// Raw Firestore credential map — non-null when reconfiguring an existing
+  /// connection. Each form widget uses this to prefill its controllers.
+  final Map<String, dynamic>? existingCreds;
   final void Function(BrokerConnectionInput) onSave;
   final VoidCallback onOAuthComplete;
 
@@ -1018,15 +1034,15 @@ class _SetupForm extends StatelessWidget {
         const SizedBox(height: 20),
         switch (broker.authType) {
           BrokerAuthType.totp => broker == BrokerType.upstox
-              ? _UpstoxForm(isSaving: isSaving, onSave: onSave)
-              : _AngelOneForm(isSaving: isSaving, onSave: onSave),
+              ? _UpstoxForm(isSaving: isSaving, onSave: onSave, existingCreds: existingCreds)
+              : _AngelOneForm(isSaving: isSaving, onSave: onSave, existingCreds: existingCreds),
           BrokerAuthType.tokenOnly => broker == BrokerType.dhan
-              ? _DhanForm(isSaving: isSaving, onSave: onSave)
+              ? _DhanForm(isSaving: isSaving, onSave: onSave, existingCreds: existingCreds)
               : broker == BrokerType.groww
-              ? _GrowwForm(isSaving: isSaving, onSave: onSave)
-              : _MStockForm(isSaving: isSaving, onSave: onSave),
-          BrokerAuthType.kotakStyle   => _KotakNeoForm(isSaving: isSaving, onSave: onSave),
-          BrokerAuthType.oauth        => _OAuthForm(isSaving: isSaving, onSave: onSave, broker: broker, onComplete: onOAuthComplete),
+              ? _GrowwForm(isSaving: isSaving, onSave: onSave, existingCreds: existingCreds)
+              : _MStockForm(isSaving: isSaving, onSave: onSave, existingCreds: existingCreds),
+          BrokerAuthType.kotakStyle   => _KotakNeoForm(isSaving: isSaving, onSave: onSave, existingCreds: existingCreds),
+          BrokerAuthType.oauth        => _OAuthForm(isSaving: isSaving, onSave: onSave, broker: broker, onComplete: onOAuthComplete, existingCreds: existingCreds),
         },
       ]),
     );
@@ -1039,10 +1055,10 @@ class _SetupForm extends StatelessWidget {
 // and the reconfigure bottom sheet.
 
 class _AngelOneForm extends StatefulWidget {
-  const _AngelOneForm({this.isSaving = false, required this.onSave});
+  const _AngelOneForm({this.isSaving = false, required this.onSave, this.existingCreds});
   final bool isSaving;
   final void Function(BrokerConnectionInput) onSave;
-
+  final Map<String, dynamic>? existingCreds;
   @override
   State<_AngelOneForm> createState() => _AngelOneFormState();
 }
@@ -1057,6 +1073,18 @@ class _AngelOneFormState extends State<_AngelOneForm> {
   bool _obscureApiKey = true;
   bool _obscureTotp = true;
   bool _obscurePin = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final d = widget.existingCreds;
+    if (d != null) {
+      _clientIdCtrl.text = d['client_id'] as String? ?? '';
+      _apiKeyCtrl.text   = d['api_key']   as String? ?? '';
+      _pinCtrl.text      = d['pin']        as String? ?? '';
+      _totpCtrl.text     = d['totp_secret'] as String? ?? '';
+    }
+  }
 
   @override
   void dispose() {
@@ -1202,9 +1230,10 @@ class _AngelOneFormState extends State<_AngelOneForm> {
 
 // ── _DhanForm ─────────────────────────────────────────────────────────────────
 class _DhanForm extends StatefulWidget {
-  const _DhanForm({this.isSaving = false, required this.onSave});
+  const _DhanForm({this.isSaving = false, required this.onSave, this.existingCreds});
   final bool isSaving;
   final void Function(BrokerConnectionInput) onSave;
+  final Map<String, dynamic>? existingCreds;
   @override
   State<_DhanForm> createState() => _DhanFormState();
 }
@@ -1213,6 +1242,15 @@ class _DhanFormState extends State<_DhanForm> {
   final _clientIdCtrl  = TextEditingController();
   final _tokenCtrl     = TextEditingController();
   bool _obscureToken = true;
+  @override
+  void initState() {
+    super.initState();
+    final d = widget.existingCreds;
+    if (d != null) {
+      _clientIdCtrl.text = d['client_id']    as String? ?? '';
+      _tokenCtrl.text    = d['access_token'] as String? ?? '';
+    }
+  }
   @override
   void dispose() { _clientIdCtrl.dispose(); _tokenCtrl.dispose(); super.dispose(); }
   void _submit() {
@@ -1228,6 +1266,7 @@ class _DhanFormState extends State<_DhanForm> {
           validator: (v) => (v == null || v.trim().isEmpty) ? 'Client ID is required' : null),
       const SizedBox(height: 14),
       _FormField(controller: _tokenCtrl, label: 'Access Token', hint: 'Paste your Dhan access token', icon: Icons.key_rounded,
+          highlight: widget.existingCreds != null, // existing token is always stale — Dhan tokens are daily
           obscureText: _obscureToken, suffixIcon: IconButton(icon: Icon(_obscureToken ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18, color: Colors.grey), onPressed: () => setState(() => _obscureToken = !_obscureToken)),
           validator: (v) => (v == null || v.trim().isEmpty) ? 'Access token is required' : null),
       const Padding(padding: EdgeInsets.only(top: 6, bottom: 16),
@@ -1243,9 +1282,10 @@ class _DhanFormState extends State<_DhanForm> {
 // MStock Type-B auth: client ID + API key + account password + optional TOTP secret.
 // The portal only issues one key — there is no separate API secret.
 class _MStockForm extends StatefulWidget {
-  const _MStockForm({this.isSaving = false, required this.onSave});
+  const _MStockForm({this.isSaving = false, required this.onSave, this.existingCreds});
   final bool isSaving;
   final void Function(BrokerConnectionInput) onSave;
+  final Map<String, dynamic>? existingCreds;
   @override
   State<_MStockForm> createState() => _MStockFormState();
 }
@@ -1258,6 +1298,17 @@ class _MStockFormState extends State<_MStockForm> {
   bool _obscureKey      = true;
   bool _obscurePassword = true;
   bool _obscureTotp     = true;
+  @override
+  void initState() {
+    super.initState();
+    final d = widget.existingCreds;
+    if (d != null) {
+      _clientIdCtrl.text = d['client_id']   as String? ?? '';
+      _apiKeyCtrl.text   = d['api_key']     as String? ?? '';
+      _passwordCtrl.text = d['password']    as String? ?? '';
+      _totpCtrl.text     = d['totp_secret'] as String? ?? '';
+    }
+  }
   @override
   void dispose() {
     _clientIdCtrl.dispose(); _apiKeyCtrl.dispose();
@@ -1304,9 +1355,10 @@ class _MStockFormState extends State<_MStockForm> {
 // New Kotak Neo API (2025): access token from NEO app + UCC + mobile +
 // 6-digit MPIN + TOTP secret. Consumer key/secret are no longer used.
 class _KotakNeoForm extends StatefulWidget {
-  const _KotakNeoForm({this.isSaving = false, required this.onSave});
+  const _KotakNeoForm({this.isSaving = false, required this.onSave, this.existingCreds});
   final bool isSaving;
   final void Function(BrokerConnectionInput) onSave;
+  final Map<String, dynamic>? existingCreds;
   @override
   State<_KotakNeoForm> createState() => _KotakNeoFormState();
 }
@@ -1320,6 +1372,18 @@ class _KotakNeoFormState extends State<_KotakNeoForm> {
   bool _obscureToken = true;
   bool _obscureMpin  = true;
   bool _obscureTotp  = true;
+  @override
+  void initState() {
+    super.initState();
+    final d = widget.existingCreds;
+    if (d != null) {
+      _accessTokenCtrl.text = d['access_token'] as String? ?? '';
+      _clientIdCtrl.text    = d['client_id']    as String? ?? '';
+      _mobileCtrl.text      = d['mobile']       as String? ?? '';
+      _mpinCtrl.text        = d['pin']          as String? ?? '';
+      _totpCtrl.text        = d['totp_secret']  as String? ?? '';
+    }
+  }
   @override
   void dispose() {
     _accessTokenCtrl.dispose();
@@ -1448,9 +1512,10 @@ class _KotakNeoFormState extends State<_KotakNeoForm> {
 // ── _ShoonyaForm ──────────────────────────────────────────────────────────────
 // Shoonya new OAuth API: app_key + secret_code saved first, then OAuth WebView login.
 class _ShoonyaForm extends StatefulWidget {
-  const _ShoonyaForm({this.isSaving = false, required this.onSave});
+  const _ShoonyaForm({this.isSaving = false, required this.onSave, this.existingCreds});
   final bool isSaving;
   final void Function(BrokerConnectionInput) onSave;
+  final Map<String, dynamic>? existingCreds;
   @override
   State<_ShoonyaForm> createState() => _ShoonyaFormState();
 }
@@ -1459,6 +1524,15 @@ class _ShoonyaFormState extends State<_ShoonyaForm> {
   final _appKeyCtrl    = TextEditingController();
   final _secretCtrl    = TextEditingController();
   bool _obscureSecret  = true;
+  @override
+  void initState() {
+    super.initState();
+    final d = widget.existingCreds;
+    if (d != null) {
+      _appKeyCtrl.text   = d['app_key']     as String? ?? '';
+      _secretCtrl.text   = d['secret_code'] as String? ?? '';
+    }
+  }
   @override
   void dispose() { _appKeyCtrl.dispose(); _secretCtrl.dispose(); super.dispose(); }
   void _submit() {
@@ -1489,9 +1563,10 @@ class _ShoonyaFormState extends State<_ShoonyaForm> {
 
 // ── _GrowwForm ────────────────────────────────────────────────────────────────
 class _GrowwForm extends StatefulWidget {
-  const _GrowwForm({this.isSaving = false, required this.onSave});
+  const _GrowwForm({this.isSaving = false, required this.onSave, this.existingCreds});
   final bool isSaving;
   final void Function(BrokerConnectionInput) onSave;
+  final Map<String, dynamic>? existingCreds;
   @override
   State<_GrowwForm> createState() => _GrowwFormState();
 }
@@ -1500,6 +1575,15 @@ class _GrowwFormState extends State<_GrowwForm> {
   final _apiKeyCtrl   = TextEditingController();
   final _secretCtrl   = TextEditingController();
   bool _obscureSecret = true;
+  @override
+  void initState() {
+    super.initState();
+    final d = widget.existingCreds;
+    if (d != null) {
+      _apiKeyCtrl.text  = d['api_key']    as String? ?? '';
+      _secretCtrl.text  = d['api_secret'] as String? ?? '';
+    }
+  }
   @override
   void dispose() { _apiKeyCtrl.dispose(); _secretCtrl.dispose(); super.dispose(); }
   void _submit() {
@@ -1531,11 +1615,12 @@ class _GrowwFormState extends State<_GrowwForm> {
 //   Step 2 — user taps "Login via Browser" → WebView opens OAuth URL
 //             → WebView detects success redirect → updates Firestore
 class _OAuthForm extends StatefulWidget {
-  const _OAuthForm({this.isSaving = false, required this.onSave, required this.broker, required this.onComplete});
+  const _OAuthForm({this.isSaving = false, required this.onSave, required this.broker, required this.onComplete, this.existingCreds});
   final bool isSaving;
   final void Function(BrokerConnectionInput) onSave;
   final BrokerType broker;
   final VoidCallback onComplete;
+  final Map<String, dynamic>? existingCreds;
   @override
   State<_OAuthForm> createState() => _OAuthFormState();
 }
@@ -1547,6 +1632,22 @@ class _OAuthFormState extends State<_OAuthForm> {
   bool _credsSaved   = false;  // true after step 1 save
   bool _oauthLoading = false;
   String? _oauthError;
+
+  @override
+  void initState() {
+    super.initState();
+    final d = widget.existingCreds;
+    if (d != null) {
+      // Zerodha: api_key / api_secret  |  Fyers: app_id / app_secret
+      // AliceBlue: app_code / api_secret  |  Shoonya: app_key / secret_code
+      _keyCtrl.text    = (d['api_key'] ?? d['app_id'] ?? d['app_code'] ?? d['app_key'] ?? '') as String;
+      _secretCtrl.text = (d['api_secret'] ?? d['app_secret'] ?? d['secret_code'] ?? '') as String;
+      // If credentials already saved, skip to step 2
+      if (_keyCtrl.text.isNotEmpty && _secretCtrl.text.isNotEmpty) {
+        _credsSaved = true;
+      }
+    }
+  }
 
   @override
   void dispose() { _keyCtrl.dispose(); _secretCtrl.dispose(); super.dispose(); }
@@ -1981,9 +2082,10 @@ class _ConnectButton extends StatelessWidget {
 // client_id is not entered — the price server derives user_id on verify.
 
 class _UpstoxForm extends StatefulWidget {
-  const _UpstoxForm({this.isSaving = false, required this.onSave});
+  const _UpstoxForm({this.isSaving = false, required this.onSave, this.existingCreds});
   final bool isSaving;
   final void Function(BrokerConnectionInput) onSave;
+  final Map<String, dynamic>? existingCreds;
 
   @override
   State<_UpstoxForm> createState() => _UpstoxFormState();
@@ -1998,6 +2100,17 @@ class _UpstoxFormState extends State<_UpstoxForm> {
   bool _obscureApiKey = true;
   bool _obscurePin    = true;
   bool _obscureTotp   = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final d = widget.existingCreds;
+    if (d != null) {
+      _apiKeyCtrl.text = d['api_key']     as String? ?? '';
+      _pinCtrl.text    = d['pin']         as String? ?? '';
+      _totpCtrl.text   = d['totp_secret'] as String? ?? '';
+    }
+  }
 
   @override
   void dispose() {
@@ -2501,6 +2614,7 @@ class _FormField extends StatelessWidget {
     this.inputFormatters,
     this.validator,
     this.keyboardType,
+    this.highlight = false,
   });
 
   final TextEditingController controller;
@@ -2512,24 +2626,37 @@ class _FormField extends StatelessWidget {
   final List<TextInputFormatter>? inputFormatters;
   final String? Function(String?)? validator;
   final TextInputType? keyboardType;
+  /// When true, renders with a red border and auto-selects text on first focus
+  /// — used for fields whose saved value is stale (e.g. expired access token).
+  final bool highlight;
 
   @override
   Widget build(BuildContext context) {
+    final isStale = highlight && controller.text.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: Color(0xFF52647B),
+        Row(children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: isStale ? const Color(0xFFC43853) : const Color(0xFF52647B),
+            ),
           ),
-        ),
+          if (isStale) ...[
+            const SizedBox(width: 6),
+            const Text(
+              '— expired, replace this value',
+              style: TextStyle(fontSize: 11, color: Color(0xFFC43853)),
+            ),
+          ],
+        ]),
         const SizedBox(height: 6),
         TextFormField(
           controller: controller,
-          autofocus: false,
+          autofocus: isStale, // auto-focus expired fields
           scrollPadding: const EdgeInsets.all(32),
           obscureText: obscureText,
           autocorrect: false,
@@ -2538,32 +2665,46 @@ class _FormField extends StatelessWidget {
           inputFormatters: inputFormatters,
           validator: validator,
           keyboardType: keyboardType,
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: isStale ? const Color(0xFFC43853) : null,
+          ),
+          onTap: isStale ? () {
+            // Select all text so the user can type the new value immediately
+            controller.selection = TextSelection(
+              baseOffset: 0,
+              extentOffset: controller.text.length,
+            );
+          } : null,
           decoration: InputDecoration(
             isDense: true,
             labelText: null,
             prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 44),
             hintText: hint,
-            hintStyle:
-            TextStyle(color: Colors.grey.shade600, fontSize: 13),
-            prefixIcon: Icon(icon, size: 18, color: Color(0xFF087F83)),
+            hintStyle: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+            prefixIcon: Icon(icon, size: 18,
+                color: isStale ? const Color(0xFFC43853) : const Color(0xFF087F83)),
             suffixIcon: suffixIcon,
             filled: true,
-            fillColor: const Color(0xCCFFFFFF),
-            contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12, vertical: 13),
+            fillColor: isStale ? const Color(0xFFFEF2F2) : const Color(0xCCFFFFFF),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(9),
-              borderSide: BorderSide(color: const Color(0xFFD5E0ED)),
+              borderSide: BorderSide(
+                color: isStale ? const Color(0xFFC43853) : const Color(0xFFD5E0ED)),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(9),
-              borderSide: BorderSide(color: const Color(0xFFD5E0ED)),
+              borderSide: BorderSide(
+                color: isStale ? const Color(0xFFC43853) : const Color(0xFFD5E0ED),
+                width: isStale ? 1.5 : 1.0),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(9),
-              borderSide:
-              const BorderSide(color: Color(0xFF087F83), width: 1.5),
+              borderSide: BorderSide(
+                color: isStale ? const Color(0xFFC43853) : const Color(0xFF087F83),
+                width: 1.5),
             ),
             errorBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(9),
@@ -2571,8 +2712,7 @@ class _FormField extends StatelessWidget {
             ),
             focusedErrorBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(9),
-              borderSide:
-              const BorderSide(color: Color(0xFFC43853), width: 1.5),
+              borderSide: const BorderSide(color: Color(0xFFC43853), width: 1.5),
             ),
           ),
         ),

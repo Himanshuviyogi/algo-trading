@@ -1,5 +1,16 @@
 part of 'order_cubit.dart';
 
+// ── Exceptions ────────────────────────────────────────────────────────────────
+
+class OrderBrokerExpiredException implements Exception {
+  const OrderBrokerExpiredException(this.message);
+  final String message;
+  @override
+  String toString() => 'OrderBrokerExpiredException: $message';
+}
+
+// ── States ────────────────────────────────────────────────────────────────────
+
 sealed class OrderState extends Equatable {
   const OrderState();
 }

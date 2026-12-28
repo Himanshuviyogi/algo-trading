@@ -1076,6 +1076,7 @@ export const onOrderStatusChanged = onDocumentWritten(
             last_rejection_reason:    rejReason,
             last_rejected_order_id:   orderId,
             last_rejected_at:         FieldValue.serverTimestamp(),
+            broker_session_expired:   /token.*expir|expir.*token|session.*expir|access token.*invalid|invalid.*access token/i.test(rejReason),
             "meta.updated_at":        FieldValue.serverTimestamp(),
           });
           console.log(

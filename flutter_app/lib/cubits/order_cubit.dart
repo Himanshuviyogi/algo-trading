@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../models/broker_connection.dart';
 import '../models/order.dart';
 import '../models/recommendation.dart';
 import '../repositories/order_repository.dart';
@@ -33,6 +34,7 @@ class OrderCubit extends Cubit<OrderState> {
     required OrderRepository orderRepository,
     required OrderService orderService,
     required String userId,
+    this.activeBroker,
   })  : _orderRepository = orderRepository,
         _orderService = orderService,
         _userId = userId,
@@ -41,6 +43,7 @@ class OrderCubit extends Cubit<OrderState> {
   final OrderRepository _orderRepository;
   final OrderService _orderService;
   final String _userId;
+  final BrokerConnection? activeBroker;
 
   // ── placeOrder ─────────────────────────────────────────────────────────────
 
@@ -60,6 +63,25 @@ class OrderCubit extends Cubit<OrderState> {
     emit(const OrderPlacing());
 
     try {
+      // Client-side broker health gate — catches expired/disconnected brokers
+      // before the network round-trip, giving a clearer error message.
+      if (activeBroker != null) {
+        if (activeBroker!.isTokenExpired || activeBroker!.wasTokenExpired) {
+          emit(OrderFailed(
+            '${activeBroker!.displayName} session has expired. '
+            'Please reconnect your broker before placing orders.',
+          ));
+          return;
+        }
+        if (!activeBroker!.isConnected) {
+          emit(OrderFailed(
+            '${activeBroker!.displayName} is not connected. '
+            'Please reconnect your broker before placing orders.',
+          ));
+          return;
+        }
+      }
+
       final result = await _orderService.placeOrder(
         userId:    _userId,
         signalId:  signal.id,

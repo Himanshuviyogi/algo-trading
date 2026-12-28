@@ -158,6 +158,7 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
   bool get _isInPosition     => _status == 'in_position';
   bool get _isDraft          => _status == 'active';
   bool get _isOrderRejected  => _status == 'order_rejected';
+  bool get _isBrokerExpiredRejection => widget.data['broker_session_expired'] as bool? ?? false;
   bool get _isDropArmed      => _isWatching || (_dropEnabled && !_isPublished);
   bool get _isBuy            => _action.toUpperCase() == 'BUY';
 
@@ -244,10 +245,17 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
   Future<void> _deployStrategy() async {
     if (widget.uid.isEmpty || widget.docId.isEmpty) return;
 
-    // ── Subscription deploy-limit gate ──────────────────────────────────────
     final ent = context.read<EntitlementCubit>().state;
     final isPaper = (widget.data['paper_trade'] as bool? ?? false);
-    final reason = ent.deployLimitReason(paper: isPaper);
+    final isAdminSource = (widget.data['source'] as String? ?? 'user') == 'admin';
+
+    // ── Subscription limit gates ─────────────────────────────────────────────
+    // Admin strategies count against adminStrategies limit; user strategies
+    // against liveDeployments / paperDeployments.
+    final String? reason = isAdminSource
+        ? ent.adminStrategyLimitReason
+        : ent.deployLimitReason(paper: isPaper);
+
     if (reason != null) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -591,6 +599,7 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
                 if (_isOrderRejected) ...[
                   _OrderRejectedBanner(
                     reason: widget.data['last_rejection_reason'] as String? ?? '',
+                    isBrokerExpired: _isBrokerExpiredRejection,
                     onRedeploy: () async {
                       setState(() => _deploying = true);
                       try {
@@ -605,6 +614,7 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
                           'last_rejection_reason': FieldValue.delete(),
                           'last_rejected_order_id': FieldValue.delete(),
                           'last_rejected_at': FieldValue.delete(),
+                          'broker_session_expired': FieldValue.delete(),
                           'meta.updated_at': FieldValue.serverTimestamp(),
                           'deployed_at': FieldValue.serverTimestamp(),
                         });
@@ -634,6 +644,7 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
                         if (mounted) setState(() => _deploying = false);
                       }
                     },
+                    onReconnect: () => context.push('/broker-setup'),
                   ),
                   const SizedBox(height: 14),
                 ],
@@ -1000,66 +1011,155 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
 // ─────────────────────────────────────────────────────────────────────────────
 // Order Rejected banner — shown when strategy has status='order_rejected'
 // Tells the user exactly what failed and lets them redeploy in one tap.
+// When isBrokerExpired is true, shows an amber variant with a "Reconnect Broker"
+// button alongside the redeploy button.
 // ─────────────────────────────────────────────────────────────────────────────
 class _OrderRejectedBanner extends StatelessWidget {
-  const _OrderRejectedBanner({required this.reason, required this.onRedeploy});
+  const _OrderRejectedBanner({
+    required this.reason,
+    required this.isBrokerExpired,
+    required this.onRedeploy,
+    required this.onReconnect,
+  });
   final String reason;
+  final bool isBrokerExpired;
   final VoidCallback onRedeploy;
+  final VoidCallback onReconnect;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(
-      color: const Color(0xFFFEF2F2),
-      borderRadius: BorderRadius.circular(_ST.r14),
-      border: Border.all(color: const Color(0xFFFCA5A5)),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(children: [
-          const Icon(Icons.error_outline_rounded, color: Color(0xFFDC2626), size: 20),
-          const SizedBox(width: 10),
-          const Expanded(
-            child: Text(
-              'Order Rejected — Strategy Paused',
+  Widget build(BuildContext context) {
+    if (isBrokerExpired) {
+      // ── Amber variant: broker session expired ──────────────────────────
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(_ST.r14),
+          border: Border.all(color: const Color(0xFFFBBF24)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              const Icon(Icons.link_off_rounded,
+                  color: Color(0xFFD97706), size: 20),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Broker Session Expired — Strategy Paused',
+                  style: TextStyle(
+                    fontSize: 14, fontWeight: FontWeight.w700,
+                    color: Color(0xFFD97706),
+                  ),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            const Text(
+              'Your broker session expired while this strategy was watching. '
+              'Reconnect your broker, then redeploy.',
               style: TextStyle(
-                fontSize: 14, fontWeight: FontWeight.w700,
-                color: Color(0xFFDC2626),
+                  fontSize: 12, color: Color(0xFF92400E), height: 1.4),
+            ),
+            if (reason.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                reason,
+                style: const TextStyle(
+                    fontSize: 11, color: Color(0xFFA36308), height: 1.4),
+              ),
+            ],
+            const SizedBox(height: 14),
+            Row(children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: onReconnect,
+                  icon: const Icon(Icons.link_rounded, size: 16),
+                  label: const Text('Reconnect Broker'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFD97706),
+                    side: const BorderSide(color: Color(0xFFFBBF24)),
+                    minimumSize: const Size.fromHeight(44),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: onRedeploy,
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: const Text('Fix & Redeploy'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFD97706),
+                    minimumSize: const Size.fromHeight(44),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+              ),
+            ]),
+          ],
+        ),
+      );
+    }
+
+    // ── Red variant: generic order rejection ───────────────────────────────
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(_ST.r14),
+        border: Border.all(color: const Color(0xFFFCA5A5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Icon(Icons.error_outline_rounded, color: Color(0xFFDC2626), size: 20),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'Order Rejected — Strategy Paused',
+                style: TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w700,
+                  color: Color(0xFFDC2626),
+                ),
+              ),
+            ),
+          ]),
+          if (reason.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              reason,
+              style: const TextStyle(fontSize: 12, color: Color(0xFF7F1D1D), height: 1.4),
+            ),
+          ],
+          const SizedBox(height: 12),
+          const Text(
+            'Fix the issue (e.g. add funds, check broker connection) and redeploy to resume watching.',
+            style: TextStyle(fontSize: 12, color: Color(0xFF991B1B), height: 1.4),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: onRedeploy,
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('Fix & Redeploy'),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFFDC2626),
+                minimumSize: const Size.fromHeight(44),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10)),
               ),
             ),
           ),
-        ]),
-        if (reason.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text(
-            reason,
-            style: const TextStyle(fontSize: 12, color: Color(0xFF7F1D1D), height: 1.4),
-          ),
         ],
-        const SizedBox(height: 12),
-        const Text(
-          'Fix the issue (e.g. add funds, check broker connection) and redeploy to resume watching.',
-          style: TextStyle(fontSize: 12, color: Color(0xFF991B1B), height: 1.4),
-        ),
-        const SizedBox(height: 14),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
-            onPressed: onRedeploy,
-            icon: const Icon(Icons.refresh_rounded, size: 16),
-            label: const Text('Fix & Redeploy'),
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFFDC2626),
-              minimumSize: const Size.fromHeight(44),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10)),
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 // Draft banner — shown when strategy has status='active' (saved but not deployed)

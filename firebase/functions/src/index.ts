@@ -330,8 +330,17 @@ async function sendToTopic(
     body,
     type: data.type ?? "order_placed",
     topic,
-    signal_id: data.signal_id ?? null,
+    // Broadcast docs have no owner; per-user read state lives in read_by.
+    user_id:     null,
+    signal_id:   data.signal_id   ?? null,
+    strategy_id: data.strategy_id ?? null,
+    order_id:    data.order_id    ?? null,
+    symbol:      data.symbol      ?? null,
+    broker_id:   data.broker_id   ?? null,
+    broker_name: data.broker_name ?? null,
     plan_id:   data.plan_id   ?? null,
+    is_read:   false,
+    read_by:   [],
     sent_at:   Timestamp.now(),
     created_at: Timestamp.now(),
   });

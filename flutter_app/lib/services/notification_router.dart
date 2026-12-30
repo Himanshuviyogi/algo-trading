@@ -102,10 +102,12 @@ class NotificationRoutes {
         if (u == null || u.isEmpty) return _u('/positions');
         return _u('/strategy-detail-link?id=$strategyId&uid=$u&source=own');
       }
-      return _u(
-          t == 'admin_strategy' ? '/home/strategies' : '/positions');
+      // No usable id on the notification doc. Older broadcast docs lack
+      // strategy_id; render those cards inert rather than pushing a nested
+      // shell-child location (/home/strategies), which duplicates the shell
+      // page key against the already-mounted home stack.
+      return t == 'admin_strategy' ? null : _u('/positions');
     }
-
     // Subscription / plan lifecycle → plans screen.
     if (_planTypes.contains(t)) return _u('/plans');
     if ((planId ?? '').isNotEmpty &&

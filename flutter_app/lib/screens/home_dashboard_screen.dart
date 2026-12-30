@@ -180,11 +180,13 @@ class _HomeDashboardViewState extends State<_HomeDashboardView>
                           children: [
                             BlocConsumer<BrokerCubit, BrokerState>(
                               listenWhen: (prev, curr) {
-                                // Reset dismiss flag when active broker or
-                                // connection state changes.
+                                // Reset dismiss flag when the selected broker
+                                // or its connection state changes. Uses
+                                // intendedActiveBroker so a selected-but-expired
+                                // broker also triggers a banner refresh.
                                 if (prev is BrokerLoaded && curr is BrokerLoaded) {
-                                  final prevBroker = prev.activeBroker;
-                                  final currBroker = curr.activeBroker;
+                                  final prevBroker = prev.intendedActiveBroker;
+                                  final currBroker = curr.intendedActiveBroker;
                                   if (prevBroker?.brokerId != currBroker?.brokerId ||
                                       prevBroker?.isConnected != currBroker?.isConnected ||
                                       prevBroker?.wasTokenExpired != currBroker?.wasTokenExpired ||
@@ -202,8 +204,14 @@ class _HomeDashboardViewState extends State<_HomeDashboardView>
                               },
                               builder: (context, state) {
                                 final loaded = state is BrokerLoaded;
+                                // Use intendedActiveBroker (the broker the user
+                                // selected, even if expired) so the warning
+                                // branches below are reachable when the
+                                // selected broker's session has expired — the
+                                // strict activeBroker getter returns null in
+                                // that case, which would hide the banner.
                                 final activeBroker = loaded
-                                    ? (state as BrokerLoaded).activeBroker
+                                    ? (state as BrokerLoaded).intendedActiveBroker
                                     : null;
                                 final isConnectedAndValid = activeBroker != null &&
                                     activeBroker.isConnected &&
@@ -224,6 +232,12 @@ class _HomeDashboardViewState extends State<_HomeDashboardView>
                                         '${activeBroker.displayName} is disconnected — tap to reconnect';
                                   }
                                 }
+                                // Non-null only when a banner is showing — the
+                                // banner's Reconnect handler uses this without a
+                                // null check.
+                                final bannerBroker = bannerMessage != null
+                                    ? activeBroker!
+                                    : null;
 
                                 return Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -299,8 +313,8 @@ class _HomeDashboardViewState extends State<_HomeDashboardView>
                                           ),
                                           const SizedBox(width: 6),
                                           GestureDetector(
-                                            onTap: () =>
-                                                context.push('/broker-setup'),
+                                            onTap: () => context.push(
+                                                '/broker-setup?broker=${bannerBroker!.brokerId}'),
                                             child: Container(
                                               padding:
                                                   const EdgeInsets.symmetric(

@@ -78,6 +78,10 @@ class NotificationRoutes {
 
     // Strategy lifecycle → strategy detail (own strategy or admin strategy).
     if (_strategyTypes.contains(t)) {
+      // Auto-executed signal orders persist strategy_id = the algo-signal doc
+      // id, not a user strategy doc — those must open the signal detail, so a
+      // present signal_id wins over the strategy link.
+      if ((signalId ?? '').isNotEmpty) return '/recommendation/$signalId';
       if (strategyId != null && strategyId.isNotEmpty) {
         if (t == 'admin_strategy') {
           return '/strategy-detail-link?id=$strategyId&source=admin';

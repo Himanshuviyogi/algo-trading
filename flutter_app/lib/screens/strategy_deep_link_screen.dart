@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import 'strategy_detail_screen.dart';
 
@@ -10,10 +11,14 @@ import 'strategy_detail_screen.dart';
 /// `source=own`   → loads `users/{uid}/strategies/{id}`
 /// `source=admin` → loads `admin_strategies/{id}`
 ///
-/// This exists because [StrategyDetailScreen] takes the full strategy doc
-/// via constructor args, so it cannot be deep-linked by id alone.
+/// [StrategyDetailScreen] does not read the raw Firestore doc — it reads a
+/// flattened payload built by the strategies list screen (label from
+/// stock.name, entry from trade.entry_price, target/SL from analysis, …).
+/// This loader performs that same flattening so a deep-linked detail page
+/// shows real data instead of blank fields.
 class StrategyDeepLinkScreen extends StatefulWidget {
-  const StrategyDeepLinkScreen({super.key, required this.docId, this.uid, this.source = 'own'});
+  const StrategyDeepLinkScreen(
+      {super.key, required this.docId, this.uid, this.source = 'own'});
 
   final String docId;
   final String? uid;
@@ -52,9 +57,9 @@ class _StrategyDeepLinkScreenState extends State<StrategyDeepLinkScreen> {
               .collection('strategies')
               .doc(widget.docId)
               .get();
-      final data = snap.data();
+      final raw = snap.data();
       if (!mounted) return;
-      if (data == null) {
+      if (raw == null) {
         setState(() {
           _loading = false;
           _error = 'Strategy not found. It may have been deleted.';
@@ -62,7 +67,7 @@ class _StrategyDeepLinkScreenState extends State<StrategyDeepLinkScreen> {
         return;
       }
       setState(() {
-        _data = data;
+        _data = _flattenStrategyDoc(raw);
         _loading = false;
       });
     } catch (e) {
@@ -75,16 +80,133 @@ class _StrategyDeepLinkScreenState extends State<StrategyDeepLinkScreen> {
     }
   }
 
+  /// Mirrors the detail payload built by `_StrategyCard._detailPayload()` in
+  /// user_strategies_screen.dart, so both entry points render identically.
+  static Map<String, dynamic> _flattenStrategyDoc(Map<String, dynamic> d) {
+    final stock = (d['stock'] as Map?)?.cast<String, dynamic>() ?? {};
+    final trade = (d['trade'] as Map?)?.cast<String, dynamic>() ?? {};
+    final analysis = (d['analysis'] as Map?)?.cast<String, dynamic>() ?? {};
+    final meta = (d['meta'] as Map?)?.cast<String, dynamic>() ?? {};
+
+    final label = (stock['name'] as String?) ??
+        (d['title'] as String?) ??
+        '—';
+    final symbol = stock['symbol'] as String? ?? '';
+    final action = trade['action'] as String? ?? 'BUY';
+    final entry = (trade['entry_price'] as num?)?.toDouble() ?? 0;
+    final target = (analysis['target'] as num?)?.toDouble() ?? 0;
+    final target2 = (analysis['target2'] as num?)?.toDouble() ?? 0;
+    final sl = (analysis['stoploss'] as num?)?.toDouble() ?? 0;
+    final orderType =
+        (trade['order_type'] as String? ?? 'LIMIT').toUpperCase();
+    final productType =
+        (d['product_type'] as String? ?? 'CNC').toUpperCase();
+    final validity = (d['validity'] as String? ?? 'DAY').toUpperCase();
+    final trailingSL = d['trailing_sl_enabled'] as bool? ?? false;
+    final trailingSLMode = d['trailing_sl_mode'] as String? ?? 'points';
+    final trailingSLValue =
+        (d['trailing_sl_value'] as num?)?.toDouble() ?? 0;
+    final autoExecute = d['auto_execute'] as bool? ?? false;
+    final execMode = d['execution_mode'] as String? ?? 'immediate';
+    final sizeMode = d['position_size_mode'] as String? ?? 'qty';
+    final bracketOrder = d['bracket_order'] as bool? ?? false;
+    final paperTrade = d['paper_trade'] as bool? ?? false;
+
+    DateTime? parseDate(Object? v) {
+      if (v is Timestamp) return v.toDate();
+      if (v is String) return DateTime.tryParse(v);
+      return null;
+    }
+
+    return {
+      'label': label,
+      'symbol': symbol,
+      'category': d['category'] as String? ?? 'stocks',
+      'type': d['type'] as String? ?? '',
+      'action': action,
+      'entry': entry,
+      'target': target,
+      'target2': target2,
+      'sl': sl,
+      'duration': analysis['duration'] as String? ?? '',
+      'badge': meta['badge'] as String? ?? d['badge'] as String? ?? '',
+      'status': d['status'] as String? ?? 'live',
+      'dropEnabled': d['drop_enabled'] as bool? ?? false,
+      'isPublished': d['is_published'] as bool? ?? true,
+      'confidence': d['confidence'] as String? ?? '',
+      'tags': List<String>.from(d['tags'] as List? ?? []),
+      'quantity': (d['quantity'] as num?)?.toInt() ?? 1,
+      'description': d['body'] as String? ?? d['notes'] as String? ?? '',
+      'orderType': orderType,
+      'execMode': execMode,
+      'trailingSL': trailingSL,
+      'trailingSLMode': trailingSLMode,
+      'trailingSLValue': trailingSLValue,
+      'autoExecute': autoExecute,
+      'sizeMode': sizeMode,
+      'bracketOrder': bracketOrder,
+      'paper_trade': paperTrade,
+      'stock': d['stock'],
+      'trade': d['trade'],
+      'analysis': d['analysis'],
+      'notes': d['notes'],
+      'body': d['body'],
+      'entry_condition_type': d['entry_condition_type'],
+      'entry_condition_price': d['entry_condition_price'],
+      'drop_trigger_type': d['drop_trigger_type'],
+      'drop_trigger_price': d['drop_trigger_price'],
+      'drop_trigger_min': d['drop_trigger_min'],
+      'drop_trigger_max': d['drop_trigger_max'],
+      'trailing_sl_enabled': trailingSL,
+      'trailing_sl_mode': trailingSLMode,
+      'trailing_sl_value': trailingSLValue,
+      'auto_execute': autoExecute,
+      'execution_mode': execMode,
+      'position_size_mode': sizeMode,
+      'lot_size': d['lot_size'],
+      'capital_pct': d['capital_pct'],
+      'fixed_rs': d['fixed_rs'],
+      'bracket_order': bracketOrder,
+      'productType': productType,
+      'validity': validity,
+      'validTill': parseDate(d['valid_till']),
+      'product_type': productType,
+      'entry_ltp': d['entry_ltp'],
+      'exit_ltp': d['exit_ltp'],
+      'realised_pnl_rs': d['realised_pnl_rs'],
+      'realised_pnl_pct': d['realised_pnl_pct'],
+    };
+  }
+
+  PreferredSizeWidget get _appBar => AppBar(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 18),
+          onPressed: () => context.pop(),
+        ),
+        title: const Text(
+          'Strategy',
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: 18,
+            color: Color(0xFF111827),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
+      return Scaffold(
+        appBar: _appBar,
+        body: const Center(child: CircularProgressIndicator()),
       );
     }
     if (_error != null || _data == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Strategy')),
+        appBar: _appBar,
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,

@@ -320,6 +320,22 @@ class _NotificationHistoryScreenState extends State<NotificationHistoryScreen> {
         uid: _uid,
       );
 
+  // Double-tap guard — pushing the same location twice in quick succession
+  // creates two navigator pages with the same page key.
+  String? _lastOpenedRoute;
+  DateTime _lastOpenedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _openRoute(String route) {
+    final now = DateTime.now();
+    if (route == _lastOpenedRoute &&
+        now.difference(_lastOpenedAt) < const Duration(milliseconds: 700)) {
+      return;
+    }
+    _lastOpenedRoute = route;
+    _lastOpenedAt = now;
+    context.push(route);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -488,6 +504,7 @@ class _NotificationHistoryScreenState extends State<NotificationHistoryScreen> {
               unread: unread,
               route: route,
               onMarkRead: () => _markOneRead(i),
+              onOpen: route != null ? () => _openRoute(route) : null,
             ),
           );
         },
@@ -562,12 +579,14 @@ class _NotifCard extends StatefulWidget {
     required this.unread,
     this.route,
     this.onMarkRead,
+    this.onOpen,
   });
 
   final _NotifItem item;
   final bool unread;
   final String? route;      // null → informational card, no tap action
   final VoidCallback? onMarkRead;
+  final VoidCallback? onOpen;
 
   @override
   State<_NotifCard> createState() => _NotifCardState();
@@ -730,8 +749,7 @@ class _NotifCardState extends State<_NotifCard>
         // Mark read first — optimistic update clears the dot instantly.
         widget.onMarkRead?.call();
         // Then navigate when the notification has a destination.
-        final route = widget.route;
-        if (route != null) context.push(route);
+        widget.onOpen?.call();
       },
       onTapDown: _down,
       onTapUp: _up,

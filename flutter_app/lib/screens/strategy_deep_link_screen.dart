@@ -40,6 +40,7 @@ class _StrategyDeepLinkScreenState extends State<StrategyDeepLinkScreen> {
   Map<String, dynamic>? _data;
   String? _error;
   bool _loading = true;
+  bool _signalFallbackDone = false;
 
   @override
   void initState() {
@@ -99,7 +100,8 @@ class _StrategyDeepLinkScreenState extends State<StrategyDeepLinkScreen> {
         final signalSnap =
             await fs.collection('algo_signals').doc(widget.docId).get();
         if (signalSnap.exists) {
-          if (!mounted) return;
+          if (!mounted || _signalFallbackDone) return;
+          _signalFallbackDone = true;
           debugPrint('[StrategyDeepLink] id is an algo signal — '
               'opening /recommendation/${widget.docId}');
           // Never navigate from inside the build frame — a cache-synchronous

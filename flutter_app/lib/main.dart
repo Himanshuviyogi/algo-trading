@@ -457,17 +457,49 @@ class _AppShellState extends State<_AppShell> with WidgetsBindingObserver {
 
   /// Pushes [route] once navigation has settled past the splash/auth screens,
   /// so the auth redirect doesn't immediately undo it.
+  ///
+  /// Single-flight and top-of-stack aware: pushing the same location twice
+  /// before the navigator settles leaves two pages with the same page key,
+  /// which trips NavigatorState's duplicate-page-key assertion. Repeated
+  /// deferred requests for the same route collapse into one push, and a push
+  /// is skipped entirely when that exact location is already showing.
+  String? _pendingPushRoute;
+  bool _pushAttemptScheduled = false;
+
+  String get _currentLocation =>
+      widget.router.routerDelegate.currentConfiguration.uri.toString();
+
   void _deferPush(String route) {
+    _pendingPushRoute = route;
+    if (_pushAttemptScheduled) return; // collapse repeats into one attempt
+    _pushAttemptScheduled = true;
+    _attemptPendingPush();
+  }
+
+  void _attemptPendingPush() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final location = widget.router.routerDelegate.currentConfiguration
-          .matches.last.matchedLocation;
-      if (location == '/splash' || location.startsWith('/phone') || location == '/login') {
-        // Auth/redirect still in flight — retry shortly.
-        Future.delayed(
-            const Duration(milliseconds: 400), () => _deferPush(route));
+      if (!mounted) {
+        _pushAttemptScheduled = false;
         return;
       }
+      final route = _pendingPushRoute;
+      if (route == null) {
+        _pushAttemptScheduled = false;
+        return;
+      }
+      final location = widget.router.routerDelegate.currentConfiguration
+          .matches.last.matchedLocation;
+      if (location == '/splash' ||
+          location.startsWith('/phone') ||
+          location == '/login') {
+        // Auth/redirect still in flight — retry shortly.
+        Future.delayed(
+            const Duration(milliseconds: 400), _attemptPendingPush);
+        return;
+      }
+      _pushAttemptScheduled = false;
+      _pendingPushRoute = null;
+      if (_currentLocation == route) return; // already on this screen
       widget.router.push(route);
     });
   }
@@ -541,7 +573,7 @@ class _AppShellState extends State<_AppShell> with WidgetsBindingObserver {
                       body: label,
                       style: NotificationToastStyle.warning,
                       duration: const Duration(seconds: 6),
-                      onTap: () => widget.router.push('/plans'),
+                      onTap: () => _deferPush('/plans'),
                     );
                   }
                 });
@@ -633,7 +665,7 @@ class _AppShellState extends State<_AppShell> with WidgetsBindingObserver {
                   icon: icon,
                   backgroundColor: backgroundColor,
                   onTap: bannerRoute != null
-                      ? () => widget.router.push(bannerRoute)
+                      ? () => _deferPush(bannerRoute)
                       : null,
                 );
               } else {

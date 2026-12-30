@@ -62,6 +62,7 @@ class LocalNotificationService {
       'stoploss_hit',
       'daily_news',
       'subscription_expiry',
+      'broker_expired',
     ];
 
     for (final type in types) {
@@ -223,6 +224,7 @@ class LocalNotificationService {
       case 'alert':               return const Color(0xFFF59E0B);
       case 'daily_news':          return const Color(0xFF0EA5E9);
       case 'subscription_expiry': return const Color(0xFFF97316);
+      case 'broker_expired':      return const Color(0xFFD97706);
       default:                    return const Color(0xFF4F46E5);
     }
   }
@@ -236,6 +238,7 @@ class LocalNotificationService {
       case 'alert':               return 'Market Alert';
       case 'daily_news':          return 'Daily News';
       case 'subscription_expiry': return 'Subscription Expiring';
+      case 'broker_expired':      return 'Broker Session Expired';
       default:                    return 'Notification';
     }
   }
@@ -249,6 +252,7 @@ class LocalNotificationService {
       case 'alert':               return '⚠️';
       case 'daily_news':          return '📰';
       case 'subscription_expiry': return '⏳';
+      case 'broker_expired':      return '🔗';
       default:                    return '🔔';
     }
   }

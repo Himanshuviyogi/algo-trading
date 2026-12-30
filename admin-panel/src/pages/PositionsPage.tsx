@@ -1,3 +1,4 @@
+import { WorkspaceHeading, MetricRail, RecordWorkspace } from '@/components/ui/Workspace'
 import { useState, useEffect } from 'react'
 import {
   collection, query, orderBy, limit,
@@ -78,23 +79,23 @@ function CloseConfirm({ position, onClose }: { position: Position; onClose: () =
   })
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-sm rounded-2xl border border-gray-800 bg-gray-900 p-6 shadow-2xl">
-        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-red-600/15">
-          <X className="h-5 w-5 text-red-400" />
+    <div className="workspace-overlay fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/55 backdrop-blur-sm p-4">
+      <div className="max-h-[calc(100dvh-2rem)] overflow-y-auto w-full max-w-sm rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 shadow-2xl">
+        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-[hsl(var(--loss-bg))]">
+          <X className="h-5 w-5 text-[hsl(var(--loss))]" />
         </div>
-        <h3 className="text-base font-bold text-white">Force-close position?</h3>
-        <p className="mt-1 text-sm text-gray-400">
-          This will place a <strong className="text-white">MARKET {position.action === 'BUY' ? 'SELL' : 'BUY'}</strong> order
-          for <strong className="text-white">{position.quantity} × {position.symbol}</strong> on behalf of user{' '}
+        <h3 className="text-base font-bold text-[hsl(var(--foreground))]">Force-close position?</h3>
+        <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">
+          This will place a <strong className="text-[hsl(var(--foreground))]">MARKET {position.action === 'BUY' ? 'SELL' : 'BUY'}</strong> order
+          for <strong className="text-[hsl(var(--foreground))]">{position.quantity} × {position.symbol}</strong> on behalf of user{' '}
           <span className="font-mono text-xs">{position.user_id.slice(0, 12)}…</span>
         </p>
-        <p className="mt-2 text-xs text-amber-400">
+        <p className="mt-2 text-xs text-[hsl(var(--warn))]">
           Current P&L: <span className="font-bold">{fmtRs(position.pnl)}</span>
         </p>
 
         {close.isError && (
-          <div className="mt-3 flex items-center gap-2 rounded-lg border border-red-800 bg-red-950 px-3 py-2 text-xs text-red-300">
+          <div className="mt-3 flex items-center gap-2 rounded-lg border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] px-3 py-2 text-xs text-[hsl(var(--loss))]">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             {(close.error as Error)?.message ?? 'Failed to close position'}
           </div>
@@ -130,75 +131,60 @@ export default function PositionsPage() {
   return (
     <div className="space-y-5">
 
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-white">Positions</h1>
-          <p className="mt-0.5 text-xs text-gray-500">
-            {positions.length} shown · {openPositions.length} open
-          </p>
-        </div>
+      <WorkspaceHeading title="Positions" description="Monitor open exposure and position-level P&L." icon={TrendingUp}>
+        <span className="workspace-live">Position stream</span>
+      </WorkspaceHeading>
+      <MetricRail loading={loading} items={[
+        { label: 'Positions shown', value: positions.length },
+        { label: 'Open positions shown', value: openPositions.length, tone: 'brand' },
+        { label: 'Open P&L (shown)', value: fmtRs(totalPnl), tone: totalPnl >= 0 ? 'positive' : 'negative' },
+        { label: 'Open exposure (shown)', value: fmtRs(totalExposure) },
+      ]} />
 
-        {/* Summary strip */}
-        <div className="flex gap-3">
-          <div className="rounded-xl border border-gray-800 bg-gray-900 px-4 py-2.5">
-            <p className="text-[10px] text-gray-500">Open P&L</p>
-            <p className={cn('text-base font-bold', pnlColor(totalPnl))}>{fmtRs(totalPnl)}</p>
-          </div>
-          <div className="rounded-xl border border-gray-800 bg-gray-900 px-4 py-2.5">
-            <p className="text-[10px] text-gray-500">Exposure</p>
-            <p className="text-base font-bold text-white">{fmtRs(totalExposure)}</p>
-          </div>
-        </div>
-      </div>
-
+      <RecordWorkspace title="Position ledger" count={positions.length} loading={loading} onReset={() => { setSearch(''); setFilterStatus('open') }}>
       {/* Filters */}
-      <div className="flex flex-wrap gap-2">
+      <div className="workspace-filters">
         <div className="relative min-w-[220px]">
-          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500" />
+          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
           <input value={search} onChange={e => setSearch(e.target.value)}
             placeholder="Symbol or user UID…"
-            className="w-full rounded-lg border border-gray-700 bg-gray-800 py-2 pl-9 pr-3 text-sm text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] py-2 pl-9 pr-3 text-sm text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]" />
         </div>
 
         <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}
-          className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          className="rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-3 py-2 text-sm text-[hsl(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]">
           <option value="all">All Status</option>
           <option value="open">Open</option>
           <option value="closed">Closed</option>
         </select>
 
-        <div className="flex items-center gap-1.5 rounded-lg border border-emerald-800 bg-emerald-950/30 px-3 py-1.5 ml-auto">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-          <span className="text-[11px] font-semibold text-emerald-400">Live stream</span>
-        </div>
       </div>
 
       {/* Error */}
       {error && (
-        <div className="flex items-center gap-2 rounded-lg border border-red-800 bg-red-950 px-4 py-3 text-sm text-red-300">
+        <div className="flex items-center gap-2 rounded-lg border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] px-4 py-3 text-sm text-[hsl(var(--loss))]">
           <AlertTriangle className="h-4 w-4 shrink-0" /> {error}
         </div>
       )}
 
       {/* Table */}
-      <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
+      <div className="record-body overflow-hidden">
         {loading ? (
           <div className="space-y-px">
             {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="h-14 animate-pulse bg-gray-800/60" style={{ opacity: 1 - i * 0.12 }} />
+              <div key={i} className="h-14 aurora-shimmer bg-[hsl(var(--muted)/0.6)]" style={{ opacity: 1 - i * 0.12 }} />
             ))}
           </div>
         ) : positions.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 py-16 text-gray-600">
+          <div className="flex flex-col items-center gap-2 py-16 text-[hsl(var(--muted-foreground))]">
             <TrendingUp className="h-8 w-8" />
             <p className="text-sm">No positions</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table aria-label="Position ledger" className="w-full text-sm">
               <thead>
-                <tr className="border-b border-gray-800 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                <tr className="border-b border-[hsl(var(--border))] text-left text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
                   <th className="px-4 py-3">Symbol</th>
                   <th className="px-4 py-3">User</th>
                   <th className="px-4 py-3">Side</th>
@@ -210,36 +196,36 @@ export default function PositionsPage() {
                   <th className="px-4 py-3 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-800">
+              <tbody className="divide-y divide-[hsl(var(--border))]">
                 {positions.map(p => {
                   const isProfit  = p.pnl >= 0
                   const isOpen    = p.status === 'open'
                   return (
-                    <tr key={p.id} className="hover:bg-gray-800/40 transition-colors">
-                      <td className="px-4 py-3">
+                    <tr key={p.id} className="hover:bg-[hsl(var(--muted)/0.4)] transition-colors">
+                      <td data-label="Symbol" className="px-4 py-3">
                         <div>
-                          <span className="font-semibold text-white">{p.symbol}</span>
-                          <span className="ml-1.5 text-[10px] text-gray-600">{p.exchange}</span>
+                          <span className="font-semibold text-[hsl(var(--foreground))]">{p.symbol}</span>
+                          <span className="ml-1.5 text-[10px] text-[hsl(var(--muted-foreground))]">{p.exchange}</span>
                         </div>
                       </td>
-                      <td className="px-4 py-3">
-                        <span className="font-mono text-xs text-gray-400">{p.user_id?.slice(0, 12)}…</span>
+                      <td data-label="User" className="px-4 py-3">
+                        <span className="font-mono text-xs text-[hsl(var(--muted-foreground))]">{p.user_id?.slice(0, 12)}…</span>
                       </td>
-                      <td className="px-4 py-3">
+                      <td data-label="Side" className="px-4 py-3">
                         <span className={cn(
                           'rounded px-2 py-0.5 text-xs font-bold',
-                          p.action === 'BUY' ? 'bg-emerald-600/15 text-emerald-400' : 'bg-red-600/15 text-red-400',
+                          p.action === 'BUY' ? 'bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]' : 'bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]',
                         )}>
                           {p.action}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-gray-300">{p.quantity}</td>
-                      <td className="px-4 py-3 text-gray-300">₹{p.avg_price?.toFixed(2)}</td>
-                      <td className="px-4 py-3">
+                      <td data-label="Qty" className="px-4 py-3 text-[hsl(var(--foreground))]">{p.quantity}</td>
+                      <td data-label="Avg Price" className="px-4 py-3 text-[hsl(var(--foreground))]">₹{p.avg_price?.toFixed(2)}</td>
+                      <td data-label="P&amp;L" className="px-4 py-3">
                         <div className="flex items-center gap-1.5">
                           {isProfit
-                            ? <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
-                            : <TrendingDown className="h-3.5 w-3.5 text-red-400" />}
+                            ? <TrendingUp className="h-3.5 w-3.5 text-[hsl(var(--profit))]" />
+                            : <TrendingDown className="h-3.5 w-3.5 text-[hsl(var(--loss))]" />}
                           <span className={cn('font-bold', pnlColor(p.pnl))}>
                             {fmtRs(p.pnl)}
                           </span>
@@ -248,13 +234,13 @@ export default function PositionsPage() {
                           </span>
                         </div>
                       </td>
-                      <td className="px-4 py-3">
+                      <td data-label="Status" className="px-4 py-3">
                         <Badge variant={isOpen ? 'info' : 'muted'}>{p.status}</Badge>
                       </td>
-                      <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">
+                      <td data-label="Opened" className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))] whitespace-nowrap">
                         {fmtDate(p.opened_at as Parameters<typeof fmtDate>[0])}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td data-label="Action" className="px-4 py-3 text-right">
                         {isOpen && (
                           <Button size="sm" variant="danger"
                             onClick={() => setClosing(p)}>
@@ -270,6 +256,8 @@ export default function PositionsPage() {
           </div>
         )}
       </div>
+
+      </RecordWorkspace>
 
       {closing && (
         <CloseConfirm position={closing} onClose={() => setClosing(null)} />

@@ -1,3 +1,4 @@
+import { WorkspaceHeading, MetricRail, RecordWorkspace } from '@/components/ui/Workspace'
 import { useState } from 'react'
 import {
   collection, query, getDocs, doc, addDoc, updateDoc, deleteDoc,
@@ -162,16 +163,16 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
   })
 
   const inputCls = cn(
-    'w-full rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-white',
-    'placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-indigo-500',
+    'w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-3 py-2 text-sm text-[hsl(var(--foreground))]',
+    'placeholder-[hsl(var(--muted-foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]',
   )
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-sm rounded-2xl border border-gray-800 bg-gray-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-gray-800 px-5 py-4">
-          <h2 className="text-base font-bold text-white">Add IP to Pool</h2>
-          <button onClick={onClose} className="rounded-md p-1 text-gray-500 hover:text-white">
+    <div className="workspace-overlay fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/55 backdrop-blur-sm p-4">
+      <div className="max-h-[calc(100dvh-2rem)] overflow-y-auto w-full max-w-sm rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[hsl(var(--border))] px-5 py-4">
+          <h2 className="text-base font-bold text-[hsl(var(--foreground))]">Add IP to Pool</h2>
+          <button type="button" aria-label="Close dialog" onClick={onClose} className="rounded-md p-1 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -180,15 +181,15 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
             <div className={cn(
               'flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm',
               toast.ok
-                ? 'border border-emerald-800 bg-emerald-950 text-emerald-300'
-                : 'border border-red-800 bg-red-950 text-red-300',
+                ? 'border border-[hsl(var(--profit-border))] bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]'
+                : 'border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]',
             )}>
               {toast.ok ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
               {toast.msg}
             </div>
           )}
           <div className="space-y-1.5">
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
               IP Address *
             </label>
             <input
@@ -199,7 +200,7 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
             />
           </div>
           <div className="space-y-1.5">
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
               Label (optional)
             </label>
             <input
@@ -209,7 +210,7 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
               className={inputCls}
             />
           </div>
-          <div className="flex justify-end gap-3 border-t border-gray-800 pt-3">
+          <div className="flex justify-end gap-3 border-t border-[hsl(var(--border))] pt-3">
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
@@ -295,19 +296,19 @@ function AssignDrawer({
   })
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60" onClick={onClose}>
+    <div className="workspace-overlay fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm" onClick={onClose}>
       <div
-        className="flex h-full w-full max-w-md flex-col border-l border-gray-800 bg-gray-900 shadow-2xl"
+        className="flex h-full w-full max-w-md flex-col border-l border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-2xl"
         onClick={e => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-gray-800 px-6 py-4">
+        <div className="workspace-dialog-heading flex items-center justify-between border-b border-[hsl(var(--border))] px-6 py-4">
           <div>
-            <p className="text-base font-bold text-white">Assign IP</p>
-            <p className="text-xs text-gray-500">
+            <p className="text-base font-bold text-[hsl(var(--foreground))]">Assign IP</p>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
               {request.userName || request.user_id.slice(0, 16) + '…'}
             </p>
           </div>
-          <button onClick={onClose} className="rounded-md p-1.5 text-gray-400 hover:text-white">
+          <button type="button" aria-label="Close dialog" onClick={onClose} className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -317,8 +318,8 @@ function AssignDrawer({
             <div className={cn(
               'flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm',
               toast.ok
-                ? 'border border-emerald-800 bg-emerald-950 text-emerald-300'
-                : 'border border-red-800 bg-red-950 text-red-300',
+                ? 'border border-[hsl(var(--profit-border))] bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]'
+                : 'border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]',
             )}>
               {toast.ok ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
               {toast.msg}
@@ -326,7 +327,7 @@ function AssignDrawer({
           )}
 
           {/* Request info */}
-          <div className="rounded-xl border border-gray-800 bg-gray-800/40 p-4 space-y-2 text-sm">
+          <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.4)] p-4 space-y-2 text-sm">
             <Row label="User ID"    value={request.user_id} mono />
             <Row label="Phone"      value={request.userPhone ?? '—'} />
             <Row label="Requested"  value={fmtDate(request.requested_at as any)} />
@@ -335,11 +336,11 @@ function AssignDrawer({
 
           {/* Free IPs picker */}
           <div className="space-y-2">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
               Available IPs ({freeIps.length})
             </p>
             {freeIps.length === 0 ? (
-              <p className="rounded-lg border border-gray-800 py-6 text-center text-sm text-gray-600">
+              <p className="rounded-lg border border-[hsl(var(--border))] py-6 text-center text-sm text-[hsl(var(--muted-foreground))]">
                 No free IPs in pool. Add more IPs first.
               </p>
             ) : (
@@ -350,8 +351,8 @@ function AssignDrawer({
                     className={cn(
                       'flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 transition-colors',
                       selectedIpId === ip.id
-                        ? 'border-indigo-500 bg-indigo-600/10'
-                        : 'border-gray-800 hover:border-gray-700',
+                        ? 'border-[hsl(var(--ring))] bg-[hsl(var(--accent))]'
+                        : 'border-[hsl(var(--border))] hover:border-[hsl(var(--border))]',
                     )}
                   >
                     <input
@@ -363,8 +364,8 @@ function AssignDrawer({
                       className="accent-indigo-500"
                     />
                     <div className="flex-1">
-                      <p className="font-mono text-sm text-white">{ip.ip}</p>
-                      {ip.label && <p className="text-[11px] text-gray-500">{ip.label}</p>}
+                      <p className="font-mono text-sm text-[hsl(var(--foreground))]">{ip.ip}</p>
+                      {ip.label && <p className="text-[11px] text-[hsl(var(--muted-foreground))]">{ip.label}</p>}
                     </div>
                     <Badge variant="success">FREE</Badge>
                   </label>
@@ -375,7 +376,7 @@ function AssignDrawer({
         </div>
 
         {/* Footer actions */}
-        <div className="border-t border-gray-800 p-4 flex gap-3">
+        <div className="border-t border-[hsl(var(--border))] p-4 flex gap-3">
           <Button
             variant="danger"
             size="sm"
@@ -445,11 +446,11 @@ function RevokeModal({
   })
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-sm rounded-2xl border border-gray-800 bg-gray-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-gray-800 px-5 py-4">
-          <h2 className="text-base font-bold text-white">Revoke IP</h2>
-          <button onClick={onClose} className="rounded-md p-1 text-gray-500 hover:text-white">
+    <div className="workspace-overlay fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/55 backdrop-blur-sm p-4">
+      <div className="max-h-[calc(100dvh-2rem)] overflow-y-auto w-full max-w-sm rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[hsl(var(--border))] px-5 py-4">
+          <h2 className="text-base font-bold text-[hsl(var(--foreground))]">Revoke IP</h2>
+          <button type="button" aria-label="Close dialog" onClick={onClose} className="rounded-md p-1 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -458,24 +459,24 @@ function RevokeModal({
             <div className={cn(
               'flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm',
               toast.ok
-                ? 'border border-emerald-800 bg-emerald-950 text-emerald-300'
-                : 'border border-red-800 bg-red-950 text-red-300',
+                ? 'border border-[hsl(var(--profit-border))] bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]'
+                : 'border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]',
             )}>
               {toast.ok ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
               {toast.msg}
             </div>
           )}
-          <div className="rounded-xl border border-amber-800/40 bg-amber-950/30 p-4 text-sm text-amber-300 space-y-1">
+          <div className="rounded-xl border border-[hsl(var(--warn-border)/0.4)] bg-[hsl(var(--warn-bg))] p-4 text-sm text-[hsl(var(--warn))] space-y-1">
             <div className="flex items-center gap-2 font-semibold">
               <AlertTriangle className="h-4 w-4" />
               Confirm revoke
             </div>
-            <p className="text-amber-400/70">
-              IP <span className="font-mono font-bold text-amber-300">{entry.ip}</span> will be
+            <p className="text-[hsl(var(--warn)/0.7)]">
+              IP <span className="font-mono font-bold text-[hsl(var(--warn))]">{entry.ip}</span> will be
               freed. The user will lose their assigned IP immediately.
             </p>
           </div>
-          <div className="flex justify-end gap-3 border-t border-gray-800 pt-3">
+          <div className="flex justify-end gap-3 border-t border-[hsl(var(--border))] pt-3">
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
             <Button variant="danger" loading={revoke.isPending} onClick={() => revoke.mutate()}>
               Revoke
@@ -504,23 +505,23 @@ function DeleteIpModal({ entry, onClose }: { entry: IpEntry; onClose: () => void
   })
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-sm rounded-2xl border border-gray-800 bg-gray-900 shadow-2xl p-5 space-y-4">
+    <div className="workspace-overlay fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/55 backdrop-blur-sm p-4">
+      <div className="max-h-[calc(100dvh-2rem)] overflow-y-auto w-full max-w-sm rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-2xl p-5 space-y-4">
         {toast && (
           <div className={cn(
             'flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm',
             toast.ok
-              ? 'border border-emerald-800 bg-emerald-950 text-emerald-300'
-              : 'border border-red-800 bg-red-950 text-red-300',
+              ? 'border border-[hsl(var(--profit-border))] bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]'
+              : 'border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]',
           )}>
             {toast.ok ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
             {toast.msg}
           </div>
         )}
-        <p className="text-sm text-gray-300">
-          Permanently remove <span className="font-mono font-bold text-white">{entry.ip}</span> from the pool?
+        <p className="text-sm text-[hsl(var(--foreground))]">
+          Permanently remove <span className="font-mono font-bold text-[hsl(var(--foreground))]">{entry.ip}</span> from the pool?
           {entry.status === 'assigned' && (
-            <span className="block mt-1 text-red-400 font-semibold">
+            <span className="block mt-1 text-[hsl(var(--loss))] font-semibold">
               This IP is currently assigned — revoke it first.
             </span>
           )}
@@ -548,8 +549,8 @@ function DeleteIpModal({ entry, onClose }: { entry: IpEntry; onClose: () => void
 function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
     <div className="flex justify-between gap-4">
-      <span className="text-gray-500">{label}</span>
-      <span className={cn('text-right text-white', mono && 'font-mono text-xs')}>{value}</span>
+      <span className="text-[hsl(var(--muted-foreground))]">{label}</span>
+      <span className={cn('text-right text-[hsl(var(--foreground))]', mono && 'font-mono text-xs')}>{value}</span>
     </div>
   )
 }
@@ -624,59 +625,29 @@ export default function IpPoolPage() {
   return (
     <div className="space-y-5">
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-white">IP Pool</h1>
-          <p className="mt-0.5 text-xs text-gray-500">
-            {pool.length} total · {freeIps.length} free · {assignedIps.length} assigned
-            {pendingReqs.length > 0 && (
-              <span className="ml-2 rounded-full bg-amber-600/20 px-2 py-0.5 text-amber-400 font-bold">
-                {pendingReqs.length} pending request{pendingReqs.length > 1 ? 's' : ''}
-              </span>
-            )}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={RefreshCw}
-            onClick={() => { refetchPool(); refetchReqs() }}
-            loading={poolLoading || reqLoading}
-          >
-            Refresh
-          </Button>
-          <Button icon={Plus} size="sm" onClick={() => setShowAddModal(true)}>
-            Add IP
-          </Button>
-        </div>
-      </div>
+      <WorkspaceHeading title="IP Pool" description="Manage IP inventory and assignment requests." icon={Network}>
+        <Button variant="outline" size="sm" icon={RefreshCw} onClick={() => { refetchPool(); refetchReqs() }} loading={poolLoading || reqLoading}>Refresh</Button>
+        <Button icon={Plus} size="sm" onClick={() => setShowAddModal(true)}>Add IP</Button>
+      </WorkspaceHeading>
+      <MetricRail loading={poolLoading || reqLoading} items={[
+        { label: 'Total IPs', value: pool.length, onClick: () => setTab('pool'), selected: tab === 'pool' },
+        { label: 'Available', value: freeIps.length, tone: 'positive' },
+        { label: 'Assigned', value: assignedIps.length, tone: 'brand' },
+        { label: 'Pending requests', value: pendingReqs.length, tone: 'warning', onClick: () => setTab('requests'), selected: tab === 'requests' },
+      ]} />
 
-      {/* Stats strip */}
-      <div className="grid grid-cols-3 gap-3">
-        {[
-          { label: 'Total IPs',    value: pool.length,          color: 'text-white' },
-          { label: 'Free',         value: freeIps.length,       color: 'text-emerald-400' },
-          { label: 'Pending Reqs', value: pendingReqs.length,   color: pendingReqs.length > 0 ? 'text-amber-400' : 'text-gray-500' },
-        ].map(({ label, value, color }) => (
-          <div key={label} className="rounded-xl border border-gray-800 bg-gray-900 p-4 text-center">
-            <p className={cn('text-2xl font-bold', color)}>{value}</p>
-            <p className="mt-0.5 text-[11px] text-gray-500">{label}</p>
-          </div>
-        ))}
-      </div>
 
+      <RecordWorkspace title={tab === 'pool' ? 'IP inventory' : 'Assignment requests'} count={tab === 'pool' ? filteredPool.length : filteredReqs.length} loading={tab === 'pool' ? poolLoading : reqLoading} onReset={() => setSearch('')}>
       {/* Tabs + Search */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex rounded-lg border border-gray-800 bg-gray-900 p-0.5">
+      <div className="workspace-filters">
+        <div className="flex rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5 aurora-surface">
           {(['pool', 'requests'] as const).map(t => (
             <button
               key={t}
               onClick={() => setTab(t)}
               className={cn(
                 'rounded-md px-4 py-1.5 text-sm font-semibold transition-colors capitalize',
-                tab === t ? 'bg-indigo-600 text-white' : 'text-gray-500 hover:text-white',
+                tab === t ? 'bg-[hsl(var(--action))] text-white' : 'text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]',
               )}
             >
               {t === 'requests' ? `Requests${pendingReqs.length > 0 ? ` (${pendingReqs.length})` : ''}` : 'IP Pool'}
@@ -684,35 +655,35 @@ export default function IpPoolPage() {
           ))}
         </div>
         <div className="relative min-w-[220px]">
-          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500" />
+          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search IP, user, label…"
-            className="w-full rounded-lg border border-gray-700 bg-gray-800 py-2 pl-9 pr-3 text-sm text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] py-2 pl-9 pr-3 text-sm text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]"
           />
         </div>
       </div>
 
       {/* ── IP Pool Tab ── */}
       {tab === 'pool' && (
-        <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
+        <div className="record-body overflow-hidden">
           {poolLoading ? (
             <div className="space-y-px">
               {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="h-14 animate-pulse bg-gray-800/60" style={{ opacity: 1 - i * 0.1 }} />
+                <div key={i} className="h-14 aurora-shimmer bg-[hsl(var(--muted)/0.6)]" style={{ opacity: 1 - i * 0.1 }} />
               ))}
             </div>
           ) : filteredPool.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-16 text-gray-600">
+            <div className="flex flex-col items-center gap-2 py-16 text-[hsl(var(--muted-foreground))]">
               <Network className="h-8 w-8" />
               <p className="text-sm">{pool.length === 0 ? 'No IPs in pool yet' : 'No results'}</p>
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table aria-label="IP inventory and requests" className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-gray-800 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                  <tr className="border-b border-[hsl(var(--border))] text-left text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
                     <th className="px-4 py-3">IP Address</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Assigned To</th>
@@ -720,52 +691,52 @@ export default function IpPoolPage() {
                     <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-800">
+                <tbody className="divide-y divide-[hsl(var(--border))]">
                   {filteredPool.map(entry => (
-                    <tr key={entry.id} className="hover:bg-gray-800/40 transition-colors">
-                      <td className="px-4 py-3">
+                    <tr key={entry.id} className="hover:bg-[hsl(var(--muted)/0.4)] transition-colors">
+                      <td data-label="IP Address" className="px-4 py-3">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-sm font-semibold text-white">{entry.ip}</span>
+                          <span className="font-mono text-sm font-semibold text-[hsl(var(--foreground))]">{entry.ip}</span>
                           <button
                             onClick={() => handleCopy(entry.ip)}
-                            className="rounded p-0.5 text-gray-600 hover:text-gray-300"
+                            className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
                             title="Copy IP"
                           >
                             {copied === entry.ip
-                              ? <Check className="h-3.5 w-3.5 text-emerald-400" />
+                              ? <Check className="h-3.5 w-3.5 text-[hsl(var(--profit))]" />
                               : <Copy className="h-3.5 w-3.5" />}
                           </button>
                         </div>
                         {entry.label && (
-                          <p className="text-[11px] text-gray-500">{entry.label}</p>
+                          <p className="text-[11px] text-[hsl(var(--muted-foreground))]">{entry.label}</p>
                         )}
                       </td>
-                      <td className="px-4 py-3">
+                      <td data-label="Status" className="px-4 py-3">
                         <Badge variant={statusVariant(entry.status) as any}>
                           {entry.status.toUpperCase()}
                         </Badge>
                       </td>
-                      <td className="px-4 py-3">
+                      <td data-label="Assigned To" className="px-4 py-3">
                         {entry.assigned_to ? (
                           <div>
-                            <p className="text-sm text-white">{entry.userName || '—'}</p>
-                            <p className="font-mono text-[11px] text-gray-500">
+                            <p className="text-sm text-[hsl(var(--foreground))]">{entry.userName || '—'}</p>
+                            <p className="font-mono text-[11px] text-[hsl(var(--muted-foreground))]">
                               {entry.userPhone || entry.assigned_to.slice(0, 16) + '…'}
                             </p>
                           </div>
                         ) : (
-                          <span className="text-gray-600">—</span>
+                          <span className="text-[hsl(var(--muted-foreground))]">—</span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-xs text-gray-500">
+                      <td data-label="Assigned At" className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))]">
                         {entry.assigned_at ? fmtDate(entry.assigned_at as any) : '—'}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td data-label="Actions" className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           {entry.status === 'assigned' && (
                             <button
                               onClick={() => setRevokeEntry(entry)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-gray-700 px-2.5 py-1.5 text-xs text-amber-400 hover:bg-amber-900/30"
+                              className="inline-flex items-center gap-1 rounded-lg border border-[hsl(var(--border))] px-2.5 py-1.5 text-xs text-[hsl(var(--warn))] hover:bg-[hsl(var(--warn-bg))]"
                               title="Revoke assignment"
                             >
                               <UserX className="h-3.5 w-3.5" /> Revoke
@@ -773,7 +744,7 @@ export default function IpPoolPage() {
                           )}
                           <button
                             onClick={() => setDeleteEntry(entry)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-gray-700 px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-900/30"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[hsl(var(--border))] px-2.5 py-1.5 text-xs text-[hsl(var(--loss))] hover:bg-[hsl(var(--loss-bg))]"
                             title="Delete IP from pool"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -791,23 +762,23 @@ export default function IpPoolPage() {
 
       {/* ── Requests Tab ── */}
       {tab === 'requests' && (
-        <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
+        <div className="record-body overflow-hidden">
           {reqLoading ? (
             <div className="space-y-px">
               {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="h-14 animate-pulse bg-gray-800/60" style={{ opacity: 1 - i * 0.1 }} />
+                <div key={i} className="h-14 aurora-shimmer bg-[hsl(var(--muted)/0.6)]" style={{ opacity: 1 - i * 0.1 }} />
               ))}
             </div>
           ) : filteredReqs.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-16 text-gray-600">
+            <div className="flex flex-col items-center gap-2 py-16 text-[hsl(var(--muted-foreground))]">
               <Clock className="h-8 w-8" />
               <p className="text-sm">{requests.length === 0 ? 'No IP requests yet' : 'No results'}</p>
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+              <table aria-label="IP inventory and requests" className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-gray-800 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                  <tr className="border-b border-[hsl(var(--border))] text-left text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
                     <th className="px-4 py-3">User</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Assigned IP</th>
@@ -815,34 +786,34 @@ export default function IpPoolPage() {
                     <th className="px-4 py-3 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-800">
+                <tbody className="divide-y divide-[hsl(var(--border))]">
                   {filteredReqs.map(r => (
-                    <tr key={r.id} className="hover:bg-gray-800/40 transition-colors">
-                      <td className="px-4 py-3">
-                        <p className="font-semibold text-white">{r.userName || '—'}</p>
-                        <p className="text-[11px] text-gray-500">{r.userPhone || r.user_id.slice(0, 16) + '…'}</p>
+                    <tr key={r.id} className="hover:bg-[hsl(var(--muted)/0.4)] transition-colors">
+                      <td data-label="User" className="px-4 py-3">
+                        <p className="font-semibold text-[hsl(var(--foreground))]">{r.userName || '—'}</p>
+                        <p className="text-[11px] text-[hsl(var(--muted-foreground))]">{r.userPhone || r.user_id.slice(0, 16) + '…'}</p>
                       </td>
-                      <td className="px-4 py-3">
+                      <td data-label="Status" className="px-4 py-3">
                         <Badge variant={reqVariant(r.status) as any}>
                           {r.status.toUpperCase()}
                         </Badge>
                       </td>
-                      <td className="px-4 py-3 font-mono text-sm text-gray-300">
+                      <td data-label="Assigned IP" className="px-4 py-3 font-mono text-sm text-[hsl(var(--foreground))]">
                         {r.assignedIp ?? '—'}
                       </td>
-                      <td className="px-4 py-3 text-xs text-gray-500">
+                      <td data-label="Requested" className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))]">
                         {fmtDate(r.requested_at as any)}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td data-label="Action" className="px-4 py-3 text-right">
                         {r.status === 'pending' ? (
                           <button
                             onClick={() => setAssignReq(r)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-700 bg-indigo-600/15 px-2.5 py-1.5 text-xs text-indigo-400 hover:bg-indigo-600/25"
+                            className="inline-flex items-center gap-1 rounded-lg border border-[hsl(var(--ring))] bg-[hsl(var(--accent))] px-2.5 py-1.5 text-xs text-[hsl(var(--primary))] hover:bg-[hsl(var(--accent))]"
                           >
                             <UserCheck className="h-3.5 w-3.5" /> Review
                           </button>
                         ) : (
-                          <span className="text-xs text-gray-600">
+                          <span className="text-xs text-[hsl(var(--muted-foreground))]">
                             {fmtDate(r.resolved_at as any)}
                           </span>
                         )}
@@ -855,6 +826,8 @@ export default function IpPoolPage() {
           )}
         </div>
       )}
+
+      </RecordWorkspace>
 
       {/* Modals / Drawers */}
       {showAddModal && <AddIpModal onClose={() => setShowAddModal(false)} />}

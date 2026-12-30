@@ -8,6 +8,7 @@ import '../blocs/auth_bloc.dart';
 import '../cubits/cubits.dart';
 import '../models/models.dart';
 import '../repositories/user_repository.dart';
+import '../widgets/activation_request_sheet.dart';
 import '../services/local_storage_service.dart';
 
 const _teal = Color(0xFF087F83);
@@ -67,13 +68,13 @@ class _OnboardingPlansScreenState extends State<OnboardingPlansScreen> {
 
   Future<void> _subscribe(SubscriptionPlan plan) async {
     if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      // Existing temporary direct activation. Production must verify payment server-side.
-      await context.read<SubscriptionCubit>().subscribe(plan.id, durationMonths: _months);
-      _finish();
-    } catch (e) { _error(e); }
-    finally { if (mounted) setState(() => _busy = false); }
+    final price = _price(plan);
+    await ActivationRequestSheet.show(
+      context,
+      plan:           plan,
+      durationMonths: _months,
+      amount:         price,
+    );
   }
 
   Future<void> _cancel(SubscriptionPlan plan) async {

@@ -26,6 +26,7 @@ class EntitlementState extends Equatable {
     this.limits = PlanLimits.free,
     this.flags = PlanFeatureFlags.none,
     this.strategyCount = 0,
+    this.adminStrategyCount = 0,
     this.deployedCount = 0,
     this.backtestsUsed = 0,
     this.backtestPeriod = '',
@@ -36,14 +37,17 @@ class EntitlementState extends Equatable {
   final PlanLimits limits;
   final PlanFeatureFlags flags;
 
-  final int strategyCount;   // custom strategies created (non-deleted)
-  final int deployedCount;   // watching + in_position strategies
-  final int backtestsUsed;   // backtests run this calendar month
-  final String backtestPeriod; // 'YYYY-MM'
+  final int strategyCount;        // custom (source=='user') strategies created
+  final int adminStrategyCount;   // admin strategies the user has deployed/copied
+  final int deployedCount;        // watching + in_position strategies (all sources)
+  final int backtestsUsed;        // backtests run this calendar month
+  final String backtestPeriod;    // 'YYYY-MM'
 
   bool get hasActivePlan => planId != null;
 
   // ── Quota checks ──────────────────────────────────────────────────────────
+
+  /// Whether the user can create another custom strategy.
   String? get strategyLimitReason {
     if (strategyCount >= limits.customStrategies) {
       return 'Strategy limit reached (${limits.customStrategies} on your plan). '
@@ -52,6 +56,16 @@ class EntitlementState extends Equatable {
     return null;
   }
 
+  /// Whether the user can apply/copy another admin strategy.
+  String? get adminStrategyLimitReason {
+    if (adminStrategyCount >= limits.adminStrategies) {
+      return 'Admin strategy limit reached (${limits.adminStrategies} on your plan). '
+          'Upgrade to apply more admin strategies.';
+    }
+    return null;
+  }
+
+  /// Whether the user can deploy (live or paper).
   String? deployLimitReason({bool paper = false}) {
     final cap = paper ? limits.paperDeployments : limits.liveDeployments;
     if (deployedCount >= cap) {
@@ -86,6 +100,7 @@ class EntitlementState extends Equatable {
     PlanLimits? limits,
     PlanFeatureFlags? flags,
     int? strategyCount,
+    int? adminStrategyCount,
     int? deployedCount,
     int? backtestsUsed,
     String? backtestPeriod,
@@ -96,6 +111,7 @@ class EntitlementState extends Equatable {
         limits: limits ?? this.limits,
         flags: flags ?? this.flags,
         strategyCount: strategyCount ?? this.strategyCount,
+        adminStrategyCount: adminStrategyCount ?? this.adminStrategyCount,
         deployedCount: deployedCount ?? this.deployedCount,
         backtestsUsed: backtestsUsed ?? this.backtestsUsed,
         backtestPeriod: backtestPeriod ?? this.backtestPeriod,
@@ -104,7 +120,8 @@ class EntitlementState extends Equatable {
   @override
   List<Object?> get props => [
         planId, planName, limits, flags,
-        strategyCount, deployedCount, backtestsUsed, backtestPeriod,
+        strategyCount, adminStrategyCount, deployedCount,
+        backtestsUsed, backtestPeriod,
       ];
 }
 
@@ -181,15 +198,19 @@ class EntitlementCubit extends Cubit<EntitlementState> {
         .snapshots()
         .listen((snap) {
       var custom = 0;
+      var adminCopied = 0;
       var deployed = 0;
       for (final doc in snap.docs) {
         final d = doc.data();
-        if ((d['source'] as String? ?? 'user') == 'user') custom++;
+        final source = d['source'] as String? ?? 'user';
+        if (source == 'user') custom++;
+        if (source == 'admin') adminCopied++;
         final st = d['status'] as String? ?? '';
         if (st == 'watching' || st == 'in_position') deployed++;
       }
       emit(state.copyWith(
         strategyCount: custom,
+        adminStrategyCount: adminCopied,
         deployedCount: deployed,
       ));
     });

@@ -50,6 +50,7 @@ class AlgoOrder extends Equatable {
     required this.updatedAt,
     this.paperTrade = false,
     this.orderRole = '',
+    this.broker,
   });
 
   final String id;
@@ -86,6 +87,9 @@ class AlgoOrder extends Equatable {
   /// "entry" | "exit" | "bracket_sl" | "bracket_target"
   /// Empty string for orders placed before this field was added.
   final String orderRole;
+  /// Broker that executed (or would execute) this order — e.g. angel_one.
+  /// Written by the price server when the order doc is created.
+  final String? broker;
 
   // ── Convenience getters ────────────────────────────────────────────────────
 
@@ -122,6 +126,7 @@ class AlgoOrder extends Equatable {
       rejectionReason: d['rejection_reason'] as String?,
       paperTrade:      d['paper_trade']      as bool? ?? false,
       orderRole:       d['order_role']       as String? ?? '',
+      broker:          d['broker']           as String?,
       placedAt:        d['placed_at'] is Timestamp
           ? (d['placed_at'] as Timestamp).toDate()
           : DateTime.now(),
@@ -148,6 +153,7 @@ class AlgoOrder extends Equatable {
         'rejection_reason': rejectionReason,
         'paper_trade':      paperTrade,
         'order_role':       orderRole,
+        ...(broker != null && broker!.isNotEmpty ? {'broker': broker} : {}),
         'placed_at':        Timestamp.fromDate(placedAt),
         'updated_at':       Timestamp.fromDate(updatedAt),
       };
@@ -172,6 +178,7 @@ class AlgoOrder extends Equatable {
     DateTime?     updatedAt,
     bool?         paperTrade,
     String?       orderRole,
+    String?       broker,
   }) =>
       AlgoOrder(
         id:              id              ?? this.id,
@@ -191,6 +198,7 @@ class AlgoOrder extends Equatable {
         updatedAt:       updatedAt       ?? this.updatedAt,
         paperTrade:      paperTrade      ?? this.paperTrade,
         orderRole:       orderRole       ?? this.orderRole,
+        broker:          broker          ?? this.broker,
       );
 
   @override
@@ -198,6 +206,6 @@ class AlgoOrder extends Equatable {
         id, signalId, userId, symbol, exchange,
         action, orderType, quantity, price, triggerPrice,
         angelOrderId, status, rejectionReason, placedAt, updatedAt,
-        paperTrade, orderRole,
+        paperTrade, orderRole, broker,
       ];
 }

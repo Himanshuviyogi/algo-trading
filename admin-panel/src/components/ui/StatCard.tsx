@@ -13,26 +13,26 @@ interface Props {
 }
 
 export default function StatCard({
-  label, value, sub, icon: Icon, iconColor = 'text-indigo-400',
-  iconBg = 'bg-indigo-600/15', loading = false,
+  label, value, sub, icon: Icon, iconColor = 'text-[hsl(var(--primary))]',
+  iconBg = 'bg-[hsl(var(--accent))]', loading = false,
 }: Props) {
   return (
-    <div className="rounded-xl border border-gray-800 bg-gray-900 p-5">
-      <div className="flex items-start justify-between">
-        <div className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+    <div className="aurora-surface aurora-metric min-w-0 rounded-2xl border border-[hsl(var(--border))] p-4 sm:p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 space-y-2">
+          <p className="text-xs font-medium text-[hsl(var(--muted-foreground))]">
             {label}
           </p>
           {loading ? (
-            <div className="h-7 w-24 animate-pulse rounded-md bg-gray-800" />
+            <div className="h-8 w-24 max-w-full aurora-shimmer rounded-md" />
           ) : (
-            <p className="text-2xl font-bold text-white">{value}</p>
+            <p className="break-words text-[26px] font-bold tracking-tight tabular-nums text-[hsl(var(--foreground))]">{value}</p>
           )}
           {sub && !loading && (
-            <p className="text-xs text-gray-500">{sub}</p>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">{sub}</p>
           )}
         </div>
-        <div className={cn('flex h-10 w-10 items-center justify-center rounded-xl', iconBg)}>
+        <div className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl', iconBg)}>
           <Icon className={cn('h-5 w-5', iconColor)} />
         </div>
       </div>

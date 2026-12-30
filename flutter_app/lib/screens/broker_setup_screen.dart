@@ -13,6 +13,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:shimmer/shimmer.dart';
+import '../data/broker_help_content.dart';
+import '../widgets/broker_html_renderer.dart';
 
 // ── Callback URL helpers ───────────────────────────────────────────────────────
 //
@@ -239,7 +241,12 @@ class _PreflightBannerState extends State<_PreflightBanner> {
 // form shown below it.
 
 class BrokerSetupScreen extends StatefulWidget {
-  const BrokerSetupScreen({super.key, this.isOnboarding = false, this.onDone});
+  const BrokerSetupScreen({
+    super.key,
+    this.isOnboarding = false,
+    this.onDone,
+    this.initialReconnectBrokerId,
+  });
 
   /// True when shown as part of the post-subscription onboarding flow.
   /// Adds a "Skip for now" button and changes the title/subtitle.
@@ -248,6 +255,12 @@ class BrokerSetupScreen extends StatefulWidget {
   /// Called after a successful connect OR when the user taps "Skip".
   /// The router uses this to mark broker onboarding done and cache the flag.
   final Future<void> Function()? onDone;
+
+  /// Broker id (e.g. 'zerodha') whose reconnect editor should open
+  /// automatically once connections load. Set when the screen is opened from
+  /// a broker-expired push notification so the user lands directly in the
+  /// fix-it flow.
+  final String? initialReconnectBrokerId;
 
   @override
   State<BrokerSetupScreen> createState() => _BrokerSetupScreenState();
@@ -262,6 +275,9 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
   Map<String, dynamic>? _existingCreds;
   final ScrollController _scroll = ScrollController();
 
+  /// Guards the initialReconnectBrokerId handling so it runs at most once.
+  bool _handledInitialReconnect = false;
+
   @override
   void dispose() {
     _scroll.dispose();
@@ -272,6 +288,30 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
     });
+  }
+
+  /// Opens the reconnect editor for [widget.initialReconnectBrokerId] once the
+  /// Firestore connection stream has loaded. Runs at most once; does nothing
+  /// if the user is already editing or the broker isn't configured.
+  void _maybeAutoOpenReconnect() {
+    final brokerId = widget.initialReconnectBrokerId;
+    if (brokerId == null || brokerId.isEmpty) return;
+    if (_handledInitialReconnect || _editing) return;
+    final loaded = _lastLoaded;
+    if (loaded == null) return; // connections not streamed in yet
+
+    _handledInitialReconnect = true;
+    final brokerType = BrokerType.fromId(brokerId);
+    final connection = loaded.connections
+        .cast<BrokerConnection?>()
+        .firstWhere((c) => c?.brokerId == brokerId, orElse: () => null);
+    if (brokerType != null && connection != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_editing) {
+          _openEditor(brokerType, reconfigure: true);
+        }
+      });
+    }
   }
 
   void _openEditor(BrokerType broker, {bool reconfigure = false}) {
@@ -386,6 +426,7 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
       },
       builder: (context, state) {
         if (state is BrokerLoaded) _lastLoaded = state;
+        _maybeAutoOpenReconnect();
         final isSaving = state is BrokerSaving || _showOverlay;
         return PopScope(
           canPop: !_editing && !isSaving,
@@ -657,7 +698,8 @@ class _BrokerSetupScreenState extends State<BrokerSetupScreen> {
               ],
             ],
             const SizedBox(height: 14),
-            _HelpCard(key: ValueKey(displayBroker), broker: displayBroker),
+            if (showEditor)
+              _HelpCard(key: ValueKey(displayBroker), broker: displayBroker),
             if (widget.isOnboarding && !_editing) ...[
               const SizedBox(height: 8),
               _SkipNudge(onSkip: () async {
@@ -2397,6 +2439,8 @@ class _SkipNudge extends StatelessWidget {
 }
 
 // ── _HelpCard ─────────────────────────────────────────────────────────────────
+// Shown only when the credential form is open (showEditor == true).
+// Renders per-broker HTML from broker_help_content.dart via BrokerHtmlRenderer.
 
 class _HelpCard extends StatefulWidget {
   const _HelpCard({required this.broker, required ValueKey<BrokerType> key});
@@ -2411,6 +2455,9 @@ class _HelpCardState extends State<_HelpCard> {
 
   @override
   Widget build(BuildContext context) {
+    final html = brokerHelpHtml(widget.broker);
+    if (html.isEmpty) return const SizedBox.shrink();
+
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
@@ -2420,289 +2467,75 @@ class _HelpCardState extends State<_HelpCard> {
       ),
       child: Column(
         children: [
-          // ── Header (always visible) ──────────────────────────────────────
+          // ── Collapsed header ──────────────────────────────────────────────
           InkWell(
             onTap: () => setState(() => _expanded = !_expanded),
             borderRadius: BorderRadius.circular(18),
             child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  const Icon(Icons.help_outline_rounded,
-                      color: Color(0xFF087F83), size: 18),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Need help connecting ${widget.broker.displayName}?',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF52647B),
-                      ),
-                    ),
+              padding: const EdgeInsets.all(14),
+              child: Row(children: [
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE0F3F1),
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                  Icon(
-                    _expanded
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    color: const Color(0xFF087F83),
-                    size: 20,
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // ── Expandable step-by-step guide ────────────────────────────────
-          if (_expanded) ...[
-            const Divider(height: 1, indent: 16, endIndent: 16),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-              child: switch (widget.broker) {
-                BrokerType.upstox    => _buildUpstoxSteps(),
-                BrokerType.dhan      => _buildDhanSteps(),
-                BrokerType.aliceBlue => _buildAliceBlueSteps(),
-                BrokerType.kotakNeo  => _buildKotakNeoSteps(),
-                BrokerType.mstock    => _buildMStockSteps(),
-                BrokerType.shoonya   => _buildShoonyaSteps(),
-                BrokerType.zerodha   => _buildZerodhaSteps(),
-                BrokerType.fyers     => _buildFyersSteps(),
-                BrokerType.groww     => _buildGrowwSteps(),
-                _                    => _buildAngelOneSteps(),
-              },
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildAngelOneSteps() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Use your Angel One account credentials to connect.',
-          style: TextStyle(fontSize: 12, color: Color(0xFF14253C), fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 14),
-        _step('1', 'Find your Client ID',
-            'Open the Angel One app → tap your profile photo (top left) → your Client ID is shown below your name (e.g. A123456).'),
-        _step('2', 'Find your MPIN',
-            'This is the same 4-digit PIN you use to log into the Angel One app every day.'),
-        _step('3', 'Get your TOTP Secret (one-time setup)',
-            'Refer to the official Angel One security settings and TOTP setup guide. Keep your secret private.',
-            highlight: true),
-        _step('4', 'Add your SmartAPI API Key (for real auto-trading)',
-            'Go to smartapi.angelone.in → log in → Create App → copy the API Key.\n\nThen Edit App → Primary Static IP → enter 31.172.87.141 (our trading server) and save.',
-            highlight: true),
-        _securityNote(),
-      ],
-    );
-  }
-
-  Widget _buildUpstoxSteps() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Use your Upstox account to create an API app and connect.',
-          style: TextStyle(fontSize: 12, color: Color(0xFF14253C), fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 14),
-        _step('1', 'Create an Upstox API app',
-            'Log in at upstox.com → My Account → API & Developer → Create App.\nSet Redirect URL to https://localhost (not used for TOTP login).'),
-        _step('2', 'Copy your API Key',
-            'After saving the app, copy the API Key shown on the app details page.'),
-        _step('3', 'Get your TOTP Secret (one-time setup)',
-            'Upstox app → My Account → Security → 2-Factor Authentication → Enable TOTP.\nSave the base-32 secret key shown — this is NOT a live OTP.',
-            highlight: true),
-        _step('4', 'Find your 6-digit PIN',
-            'This is the same 6-digit PIN you set when creating your Upstox account.'),
-        _step('5', 'Whitelist our server IP',
-            'In your Upstox app settings → API → Edit App → IP Whitelist → add 31.172.87.141 and save.',
-            highlight: true),
-        _securityNote(),
-      ],
-    );
-  }
-
-  Widget _buildDhanSteps() {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Open Dhan web', 'Go to web.dhan.co → Profile → DhanHQ APIs → Access Token'),
-      _step('2', 'Generate Access Token', 'Tap "Generate Token" — it creates a daily token valid until market close.', highlight: true),
-      _step('3', 'Copy and paste', 'Copy the full token and paste it into the Access Token field above.'),
-      _step('4', 'Whitelist trading server IP',
-          'In Dhan API settings → Static IP Setting → add the IP shown in your profile under "Trading Server IP". Check the profile screen for the current IP before whitelisting.',
-          highlight: true),
-      _securityNote(),
-    ]);
-  }
-
-  Widget _buildAliceBlueSteps() {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Create a developer app', 'Log in at a3.aliceblueonline.com → Apps → Create New App.'),
-      _step('2', 'Set Redirect URL', 'Paste: http://localhost/oauth/callback/alice_blue — must be exact.', highlight: true),
-      _step('3', 'Copy App Code & API Secret', 'From the app details page copy both values.'),
-      _step('4', 'Whitelist server IP', 'In the app settings add 31.172.87.141 as Primary IPv4.', highlight: true),
-      _step('5', 'Tap Connect', 'Enter App Code and API Secret, tap Connect. Alice Blue login opens automatically.'),
-      _securityNote(),
-    ]);
-  }
-
-  Widget _buildKotakNeoSteps() {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text(
-        'Use your Kotak Neo Trade API (new 2025 API) to connect.',
-        style: TextStyle(fontSize: 12, color: Color(0xFF14253C), fontWeight: FontWeight.w600),
-      ),
-      const SizedBox(height: 14),
-      _step('1', 'Get your Access Token',
-          'Open the NEO app → More tab → Trade API → Your Applications → Create App → copy the token shown. This is your static Access Token.'),
-      _step('2', 'Find your Client Code (UCC)',
-          'Your UCC is your unique client code (e.g. AB1234). You can find it on the NEO app under your profile.'),
-      _step('3', 'Register TOTP and extract the secret (one-time)',
-          'Go to kotaksecurities.com/platform/kotak-neo-trade-api/totp-registration → verify with mobile + OTP + client code → you will see a QR code.\n\n'
-          'The page does NOT show the secret text directly. To get it:\n'
-          '• Decode the QR code with any QR scanner app or camera\n'
-          '• The decoded text looks like: otpauth://totp/...?secret=XXXXXX\n'
-          '• Copy the value after "secret=" — that is your base-32 TOTP secret\n\n'
-          'Then scan the same QR code in Google Authenticator to generate live TOTPs.',
-          highlight: true),
-      _step('4', 'Note your mobile and MPIN',
-          'Mobile: use your registered number with country code (+91XXXXXXXXXX).\nMPIN: the 6-digit PIN you use to log into the Kotak Neo app.'),
-      _step('5', 'Whitelist our server IP',
-          'In the API Dashboard, whitelist 31.172.87.141 as an allowed IP for your app.',
-          highlight: true),
-      _securityNote(),
-    ]);
-  }
-
-  Widget _buildMStockSteps() {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Visit MStock developer portal', 'Log in at trade.mstock.com → Profile → Products → Trading APIs → Generate New API Key. Give the app a name and paste our server IP (31.172.87.141) as the whitelisted IP.', highlight: true),
-      _step('2', 'Copy API Key and API Secret', 'After creating the app, copy both the API Key and the API Secret shown on the app details page.'),
-      _step('3', 'Note your Client ID', 'Your Client ID is shown in the MStock app under your profile (e.g. A123456).'),
-      _step('4', 'Enable TOTP (recommended)', 'In MStock app → Security settings → enable TOTP authenticator. When scanning the QR code, also copy the base-32 secret text. Without TOTP, MStock may require a manual OTP each session.', highlight: true),
-      _step('5', 'Enter your login password', 'The same password you use to log in to MStock — needed for the two-step auth flow.'),
-      _securityNote(),
-    ]);
-  }
-
-  Widget _buildShoonyaSteps() {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Create a Shoonya developer app', 'Go to shoonya.com → Developer → Create App.'),
-      _step('2', 'Set Redirect URL', 'Paste: http://localhost/oauth/callback/shoonya — must be exact.', highlight: true),
-      _step('3', 'Copy App Key and Secret Code', 'From the app page, copy the App Key and Secret Code.'),
-      _step('4', 'Tap Connect', 'Enter App Key and Secret Code, tap Connect. Shoonya login opens — log in once daily before trading.'),
-      _securityNote(),
-    ]);
-  }
-
-  Widget _buildZerodhaSteps() {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Create a Kite Connect app', 'Go to developers.kite.trade → My Apps → Create App.'),
-      _step('2', 'Set Redirect URL', 'Paste: http://localhost/oauth/callback/zerodha — must be exact.', highlight: true),
-      _step('3', 'Copy API Key and Secret', 'From the app page, copy your API Key and API Secret.', highlight: true),
-      _step('4', 'Whitelist your trading server IP', 'In app settings add 31.172.87.141 to allowed IPs.', highlight: true),
-      _step('5', 'Tap Connect', "Enter API Key and Secret, tap Connect. Repeat the Zerodha login once a day before trading."),
-      _securityNote(),
-    ]);
-  }
-
-  Widget _buildFyersSteps() {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Create a Fyers API app', 'Go to myapi.fyers.in → API Dashboard → Create App. Set Type to "Trading".'),
-      _step('2', 'Set Redirect URL', 'Paste: http://localhost/oauth/callback/fyers — must be exact.', highlight: true),
-      _step('3', 'Whitelist trading server IP', 'In app settings add 31.172.87.141 as the Primary IP.', highlight: true),
-      _step('4', 'Copy App ID and Secret', 'App ID ends in -200 (e.g. CE37BC5HHU-200). Reveal and copy the full Secret ID.', highlight: true),
-      _step('5', 'Tap Connect', "Enter App ID and Secret, tap Connect. Fyers tokens expire at 6:30 AM — reconnect daily."),
-      _securityNote(),
-    ]);
-  }
-
-  Widget _buildGrowwSteps() {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _step('1', 'Go to Groww Trade API portal', 'Visit groww.in/trade-api and log in with your Groww account.'),
-      _step('2', 'Generate API Keys',
-          'Click "Generate API Keys", enter a name, and click Continue.', highlight: true),
-      _step('3', 'Copy API Key and Secret',
-          'Copy both values — you will need to paste them above.', highlight: true),
-      _step('4', 'Whitelist server IP',
-          'Click "Add/Update Static IP" and add your server\'s IP address.', highlight: true),
-      _step('5', 'Save once — auto-renews daily',
-          'The server generates a fresh token automatically every day. No daily manual step needed.'),
-      _securityNote(),
-    ]);
-  }
-
-  Widget _securityNote() {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFE0F3F1),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFFD5E0ED)),
-      ),
-      child: const Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.lock_outline_rounded, size: 14, color: Color(0xFF087F83)),
-          SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'Never share your broker credentials outside a trusted connection flow.',
-              style: TextStyle(fontSize: 11, color: Color(0xFF52647B)),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _step(String number, String title, String description,
-      {bool highlight = false}) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 22,
-            height: 22,
-            decoration: BoxDecoration(
-              color: highlight ? const Color(0xFF087F83) : const Color(0xFFD5E0ED),
-              shape: BoxShape.circle,
-            ),
-            child: Center(
-              child: Text(
-                number,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  color: highlight ? Colors.white : const Color(0xFF52647B),
+                  child: const Icon(Icons.help_outline_rounded,
+                      color: Color(0xFF087F83), size: 16),
                 ),
-              ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'How to connect ${widget.broker.displayName}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF14253C),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _expanded
+                            ? 'Tap to collapse'
+                            : 'Step-by-step guide with links',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFF7A8FA6),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                AnimatedRotation(
+                  turns: _expanded ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 200),
+                  child: const Icon(Icons.keyboard_arrow_down_rounded,
+                      color: Color(0xFF087F83), size: 20),
+                ),
+              ]),
             ),
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title,
-                    style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF14253C))),
-                const SizedBox(height: 2),
-                Text(description,
-                    style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF52647B),
-                        height: 1.5)),
-              ],
-            ),
+
+          // ── Expanded HTML guide ───────────────────────────────────────────
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+            child: _expanded
+                ? Column(children: [
+                    const Divider(
+                        height: 1,
+                        indent: 14,
+                        endIndent: 14,
+                        color: Color(0xFFD5E0ED)),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+                      child: BrokerHtmlRenderer(htmlData: html),
+                    ),
+                  ])
+                : const SizedBox.shrink(),
           ),
         ],
       ),

@@ -10,6 +10,8 @@ import RiskControlsPage from '@/pages/RiskControlsPage'
 import OrdersPage from '@/pages/OrdersPage'
 import PositionsPage from '@/pages/PositionsPage'
 import IpPoolPage from '@/pages/IpPoolPage'
+import StrategiesPage from '@/pages/StrategiesPage'
+import ActivationRequestsPage from '@/pages/ActivationRequestsPage'
 import NotAuthorizedPage from '@/pages/NotAuthorizedPage'
 
 export default function App() {
@@ -37,6 +39,8 @@ export default function App() {
         <Route path="orders"        element={<OrdersPage />} />
         <Route path="positions"     element={<PositionsPage />} />
         <Route path="ip-pool"       element={<IpPoolPage />} />
+        <Route path="strategies"    element={<StrategiesPage />} />
+        <Route path="activation"    element={<ActivationRequestsPage />} />
         {/* Price Server — coming soon */}
         {/* <Route path="server"     element={<PriceServerPage />} /> */}
       </Route>

@@ -1,3 +1,4 @@
+import { WorkspaceHeading, MetricRail, RecordWorkspace } from '@/components/ui/Workspace'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -76,11 +77,11 @@ function signalBadge(sig: AlgoSignal) {
 
 function categoryBadge(cat: string) {
   const map: Record<string, string> = {
-    stocks: 'bg-indigo-600/15 text-indigo-400', options: 'bg-purple-600/15 text-purple-400',
-    futures: 'bg-sky-600/15 text-sky-400', commodity: 'bg-amber-600/15 text-amber-400',
+    stocks: 'bg-[hsl(var(--accent))] text-[hsl(var(--primary))]', options: 'bg-purple-600/15 text-purple-400',
+    futures: 'bg-[hsl(var(--info-bg))] text-[hsl(var(--info))]', commodity: 'bg-[hsl(var(--warn-bg))] text-[hsl(var(--warn))]',
   }
   return (
-    <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-bold uppercase', map[cat] ?? 'bg-gray-700 text-gray-400')}>
+    <span className={cn('rounded-full px-2 py-0.5 text-[10px] font-bold uppercase', map[cat] ?? 'bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))]')}>
       {cat}
     </span>
   )
@@ -91,17 +92,17 @@ function categoryBadge(cat: string) {
 function Field({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <label className="block text-[11px] font-semibold uppercase tracking-wider text-gray-500">{label}</label>
+      <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">{label}</label>
       {children}
-      {error && <p className="text-xs text-red-400">{error}</p>}
+      {error && <p className="text-xs text-[hsl(var(--loss))]">{error}</p>}
     </div>
   )
 }
 
 const inputCls = (err?: string) => cn(
-  'w-full rounded-lg border bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-600',
-  'focus:outline-none focus:ring-2 focus:ring-indigo-500',
-  err ? 'border-red-600' : 'border-gray-700',
+  'w-full rounded-lg border bg-[hsl(var(--muted))] px-3 py-2 text-sm text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))]',
+  'focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]',
+  err ? 'border-[hsl(var(--loss))]' : 'border-[hsl(var(--border))]',
 )
 
 const selectCls = inputCls
@@ -200,15 +201,15 @@ function SignalFormModal({ editSignal, onClose }: FormModalProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 pt-8">
-      <div className="w-full max-w-2xl rounded-2xl border border-gray-800 bg-gray-900 shadow-2xl">
+    <div className="workspace-overlay fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/55 backdrop-blur-sm p-4 pt-8">
+      <div className="w-full max-w-2xl rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-2xl">
 
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-gray-800 px-6 py-4">
-          <h2 className="text-base font-bold text-white">
+        <div className="workspace-dialog-heading flex items-center justify-between border-b border-[hsl(var(--border))] px-6 py-4">
+          <h2 className="text-base font-bold text-[hsl(var(--foreground))]">
             {isEdit ? 'Edit Signal' : 'Create Signal'}
           </h2>
-          <button onClick={onClose} className="rounded-md p-1 text-gray-500 hover:text-white">
+          <button type="button" aria-label="Close dialog" onClick={onClose} className="rounded-md p-1 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -220,8 +221,8 @@ function SignalFormModal({ editSignal, onClose }: FormModalProps) {
             <div className={cn(
               'flex items-center gap-2 rounded-lg px-4 py-3 text-sm',
               toast.ok
-                ? 'border border-emerald-800 bg-emerald-950 text-emerald-300'
-                : 'border border-red-800 bg-red-950 text-red-300',
+                ? 'border border-[hsl(var(--profit-border))] bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]'
+                : 'border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]',
             )}>
               {toast.ok
                 ? <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -262,8 +263,8 @@ function SignalFormModal({ editSignal, onClose }: FormModalProps) {
           </div>
 
           {/* Stock details */}
-          <div className="rounded-xl border border-gray-800 p-4 space-y-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Instrument</p>
+          <div className="rounded-xl border border-[hsl(var(--border))] p-4 space-y-3">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Instrument</p>
             <div className="grid grid-cols-3 gap-3">
               <Field label="Stock Name" error={errors.stock?.name?.message}>
                 <input {...register('stock.name')} placeholder="Reliance Industries"
@@ -285,8 +286,8 @@ function SignalFormModal({ editSignal, onClose }: FormModalProps) {
           </div>
 
           {/* Trade details */}
-          <div className="rounded-xl border border-gray-800 p-4 space-y-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Trade Setup</p>
+          <div className="rounded-xl border border-[hsl(var(--border))] p-4 space-y-3">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Trade Setup</p>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Field label="Action" error={errors.trade?.action?.message}>
                 <select {...register('trade.action')} className={selectCls()}>
@@ -334,17 +335,17 @@ function SignalFormModal({ editSignal, onClose }: FormModalProps) {
             </div>
             {/* R:R preview */}
             {rr && (
-              <div className="flex items-center gap-4 rounded-lg bg-gray-800 px-3 py-2 text-xs">
-                <span className="text-gray-400">R:R ratio</span>
-                <span className={cn('font-bold', parseFloat(rr) >= 1.5 ? 'text-emerald-400' : 'text-amber-400')}>
+              <div className="flex items-center gap-4 rounded-lg bg-[hsl(var(--muted))] px-3 py-2 text-xs">
+                <span className="text-[hsl(var(--muted-foreground))]">R:R ratio</span>
+                <span className={cn('font-bold', parseFloat(rr) >= 1.5 ? 'text-[hsl(var(--profit))]' : 'text-[hsl(var(--warn))]')}>
                   1 : {rr}
                 </span>
-                <span className="text-gray-400">Potential</span>
-                <span className="font-bold text-emerald-400">
+                <span className="text-[hsl(var(--muted-foreground))]">Potential</span>
+                <span className="font-bold text-[hsl(var(--profit))]">
                   {entryPrice > 0 ? `+${((target - entryPrice) / entryPrice * 100).toFixed(1)}%` : '—'}
                 </span>
-                <span className="text-gray-400">Risk</span>
-                <span className="font-bold text-red-400">
+                <span className="text-[hsl(var(--muted-foreground))]">Risk</span>
+                <span className="font-bold text-[hsl(var(--loss))]">
                   {entryPrice > 0 ? `-${(Math.abs(entryPrice - stoploss) / entryPrice * 100).toFixed(1)}%` : '—'}
                 </span>
               </div>
@@ -367,8 +368,8 @@ function SignalFormModal({ editSignal, onClose }: FormModalProps) {
                     className={cn(
                       'rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors',
                       checked
-                        ? 'border-indigo-500 bg-indigo-600/20 text-indigo-300'
-                        : 'border-gray-700 bg-gray-800 text-gray-400 hover:border-gray-600',
+                        ? 'border-[hsl(var(--ring))] bg-[hsl(var(--accent))] text-[hsl(var(--primary))]'
+                        : 'border-[hsl(var(--border))] bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))] hover:border-[hsl(var(--border))]',
                     )}
                   >
                     {planId}
@@ -385,19 +386,19 @@ function SignalFormModal({ editSignal, onClose }: FormModalProps) {
               { field: 'is_published' as const, label: 'Publish Now',  sub: 'Trigger push notification & make visible in app' },
             ].map(({ field, label, sub }) => (
               <div key={field}
-                className="flex items-center justify-between rounded-xl border border-gray-800 bg-gray-800/50 px-4 py-3">
+                className="flex items-center justify-between rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.5)] px-4 py-3">
                 <div>
-                  <p className="text-xs font-semibold text-white">{label}</p>
-                  <p className="mt-0.5 text-[11px] text-gray-500">{sub}</p>
+                  <p className="text-xs font-semibold text-[hsl(var(--foreground))]">{label}</p>
+                  <p className="mt-0.5 text-[11px] text-[hsl(var(--muted-foreground))]">{sub}</p>
                 </div>
                 <button type="button"
                   onClick={() => setValue(field, !watch(field))}
                   className={cn(
                     'relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
-                    watch(field) ? 'bg-indigo-600' : 'bg-gray-700',
+                    watch(field) ? 'bg-[hsl(var(--action))]' : 'bg-[hsl(var(--control))]',
                   )}>
                   <span className={cn(
-                    'inline-block h-4 w-4 rounded-full bg-white shadow transition-transform',
+                    'inline-block h-4 w-4 rounded-full bg-[#ffffff] shadow transition-transform',
                     watch(field) ? 'translate-x-6' : 'translate-x-1',
                   )} />
                 </button>
@@ -408,7 +409,7 @@ function SignalFormModal({ editSignal, onClose }: FormModalProps) {
           {/* Advanced (description, tags, target2, duration) */}
           <button type="button"
             onClick={() => setShowAdvanced(!showAdvanced)}
-            className="flex w-full items-center justify-between rounded-lg border border-gray-800 px-4 py-2.5 text-xs font-semibold text-gray-400 hover:bg-gray-800">
+            className="flex w-full items-center justify-between rounded-lg border border-[hsl(var(--border))] px-4 py-2.5 text-xs font-semibold text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--muted))]">
             <span>Advanced fields (description, tags, T2, duration)</span>
             {showAdvanced ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </button>
@@ -442,7 +443,7 @@ function SignalFormModal({ editSignal, onClose }: FormModalProps) {
           )}
 
           {/* Footer buttons */}
-          <div className="flex justify-end gap-3 border-t border-gray-800 pt-4">
+          <div className="flex justify-end gap-3 border-t border-[hsl(var(--border))] pt-4">
             <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
             <Button type="submit" variant="primary" loading={isPending}>
               {isEdit ? 'Save Changes' : 'Create Signal'}
@@ -460,14 +461,14 @@ function DeleteConfirm({ signal, onClose }: { signal: AlgoSignal; onClose: () =>
   const del = useDeleteSignal()
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-sm rounded-2xl border border-gray-800 bg-gray-900 p-6 shadow-2xl">
-        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-red-600/15">
-          <Trash2 className="h-5 w-5 text-red-400" />
+    <div className="workspace-overlay fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/55 backdrop-blur-sm p-4">
+      <div className="max-h-[calc(100dvh-2rem)] overflow-y-auto w-full max-w-sm rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-6 shadow-2xl">
+        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-[hsl(var(--loss-bg))]">
+          <Trash2 className="h-5 w-5 text-[hsl(var(--loss))]" />
         </div>
-        <h3 className="text-base font-bold text-white">Delete signal?</h3>
-        <p className="mt-1 text-sm text-gray-400">
-          <strong className="text-white">{signal.stock?.symbol ?? signal.title}</strong> will be permanently deleted.
+        <h3 className="text-base font-bold text-[hsl(var(--foreground))]">Delete signal?</h3>
+        <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">
+          <strong className="text-[hsl(var(--foreground))]">{signal.stock?.symbol ?? signal.title}</strong> will be permanently deleted.
           This cannot be undone.
         </p>
         <div className="mt-5 flex gap-3">
@@ -515,34 +516,31 @@ export default function SignalsPage() {
   return (
     <div className="space-y-5">
 
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-white">Signals</h1>
-          <p className="mt-0.5 text-xs text-gray-500">
-            {signals.length} total · {liveCount} live · {draftCount} draft
-          </p>
-        </div>
-        <Button icon={Plus} onClick={() => { setEditTarget(null); setShowForm(true) }}>
-          New Signal
-        </Button>
-      </div>
+      <WorkspaceHeading title="Signals" description="Publish, review and manage trading signals." icon={Radio}>
+        <Button icon={Plus} onClick={() => { setEditTarget(null); setShowForm(true) }}>New Signal</Button>
+      </WorkspaceHeading>
+      <MetricRail loading={loading} items={[
+        { label: 'All signals', value: signals.length, onClick: () => setFilterPub('all'), selected: filterPub === 'all' },
+        { label: 'Published', value: liveCount, tone: 'positive', onClick: () => setFilterPub('live'), selected: filterPub === 'live' },
+        { label: 'Draft', value: draftCount, tone: 'brand', onClick: () => setFilterPub('draft'), selected: filterPub === 'draft' },
+      ]} />
 
+      <RecordWorkspace title="Signal library" count={filtered.length} loading={loading} onReset={() => { setSearch(''); setFilterCat('all'); setFilterPub('all') }}>
       {/* Filters */}
-      <div className="flex flex-wrap gap-2">
+      <div className="workspace-filters">
         {/* Search */}
         <div className="relative min-w-[200px]">
-          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500" />
+          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search symbol or name…"
-            className="w-full rounded-lg border border-gray-700 bg-gray-800 py-2 pl-9 pr-3 text-sm text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] py-2 pl-9 pr-3 text-sm text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]"
           />
         </div>
         {/* Category filter */}
         <select value={filterCat} onChange={e => setFilterCat(e.target.value)}
-          className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          className="rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-3 py-2 text-sm text-[hsl(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]">
           <option value="all">All Categories</option>
           {['stocks','options','futures','commodity'].map(v => (
             <option key={v} value={v}>{v}</option>
@@ -550,7 +548,7 @@ export default function SignalsPage() {
         </select>
         {/* Status filter */}
         <select value={filterPub} onChange={e => setFilterPub(e.target.value)}
-          className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          className="rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-3 py-2 text-sm text-[hsl(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]">
           <option value="all">All Status</option>
           <option value="live">Live</option>
           <option value="draft">Draft</option>
@@ -559,31 +557,31 @@ export default function SignalsPage() {
 
       {/* Error */}
       {error && (
-        <div className="flex items-center gap-2 rounded-lg border border-red-800 bg-red-950 px-4 py-3 text-sm text-red-300">
+        <div className="flex items-center gap-2 rounded-lg border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] px-4 py-3 text-sm text-[hsl(var(--loss))]">
           <AlertTriangle className="h-4 w-4 shrink-0" /> {error}
         </div>
       )}
 
       {/* Table */}
-      <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
+      <div className="record-body overflow-hidden">
         {loading ? (
           <div className="space-y-px">
             {Array.from({ length: 5 }).map((_, i) => (
-              <div key={i} className="h-16 animate-pulse bg-gray-800/60" style={{ opacity: 1 - i * 0.15 }} />
+              <div key={i} className="h-16 aurora-shimmer bg-[hsl(var(--muted)/0.6)]" style={{ opacity: 1 - i * 0.15 }} />
             ))}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 py-16 text-gray-600">
+          <div className="flex flex-col items-center gap-2 py-16 text-[hsl(var(--muted-foreground))]">
             <Radio className="h-8 w-8" />
             <p className="text-sm">No signals found</p>
             <button onClick={() => { setSearch(''); setFilterCat('all'); setFilterPub('all') }}
-              className="text-xs text-indigo-400 hover:underline">Clear filters</button>
+              className="text-xs text-[hsl(var(--primary))] hover:underline">Clear filters</button>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table aria-label="Signal library" className="w-full text-sm">
               <thead>
-                <tr className="border-b border-gray-800 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                <tr className="border-b border-[hsl(var(--border))] text-left text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
                   <th className="px-4 py-3">Signal</th>
                   <th className="px-4 py-3">Category</th>
                   <th className="px-4 py-3">Entry</th>
@@ -594,62 +592,62 @@ export default function SignalsPage() {
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-800">
+              <tbody className="divide-y divide-[hsl(var(--border))]">
                 {filtered.map(sig => {
                   const isBuy = (sig.trade?.action ?? 'BUY') === 'BUY'
                   return (
-                    <tr key={sig.id} className="hover:bg-gray-800/40 transition-colors">
+                    <tr key={sig.id} className="hover:bg-[hsl(var(--muted)/0.4)] transition-colors">
                       {/* Signal */}
-                      <td className="px-4 py-3">
+                      <td data-label="Signal" className="px-4 py-3">
                         <div className="flex flex-col">
-                          <span className="font-semibold text-white">
+                          <span className="font-semibold text-[hsl(var(--foreground))]">
                             {sig.stock?.symbol ?? '—'}
                           </span>
-                          <span className="text-[11px] text-gray-500 truncate max-w-[160px]">
+                          <span className="text-[11px] text-[hsl(var(--muted-foreground))] truncate max-w-[160px]">
                             {sig.stock?.name ?? sig.title ?? '—'}
                           </span>
                         </div>
                       </td>
                       {/* Category */}
-                      <td className="px-4 py-3">{categoryBadge(sig.category)}</td>
+                      <td data-label="Category" className="px-4 py-3">{categoryBadge(sig.category)}</td>
                       {/* Entry */}
-                      <td className="px-4 py-3">
+                      <td data-label="Entry" className="px-4 py-3">
                         <div className="flex items-center gap-1.5">
                           <span className={cn(
                             'rounded px-1.5 py-0.5 text-[10px] font-bold',
-                            isBuy ? 'bg-emerald-600/15 text-emerald-400' : 'bg-red-600/15 text-red-400',
+                            isBuy ? 'bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]' : 'bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]',
                           )}>
                             {sig.trade?.action ?? 'BUY'}
                           </span>
-                          <span className="text-gray-200">
+                          <span className="text-[hsl(var(--foreground))]">
                             {sig.trade?.entry_price ? `₹${sig.trade.entry_price}` : '—'}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-gray-600">{sig.trade?.order_type}</p>
+                        <p className="mt-0.5 text-[11px] text-[hsl(var(--muted-foreground))]">{sig.trade?.order_type}</p>
                       </td>
                       {/* Target / SL */}
-                      <td className="px-4 py-3">
+                      <td data-label="Target / SL" className="px-4 py-3">
                         <div className="text-xs space-y-0.5">
-                          <p className="text-emerald-400">
+                          <p className="text-[hsl(var(--profit))]">
                             T1: {sig.analysis?.target ? `₹${sig.analysis.target}` : '—'}
                           </p>
-                          <p className="text-red-400">
+                          <p className="text-[hsl(var(--loss))]">
                             SL: {sig.analysis?.stoploss ? `₹${sig.analysis.stoploss}` : '—'}
                           </p>
                         </div>
                       </td>
                       {/* Plans */}
-                      <td className="px-4 py-3">
+                      <td data-label="Plans" className="px-4 py-3">
                         <div className="flex flex-wrap gap-1">
                           {(sig.plan_ids ?? []).map(p => (
-                            <span key={p} className="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] text-gray-400">
+                            <span key={p} className="rounded bg-[hsl(var(--muted))] px-1.5 py-0.5 text-[10px] text-[hsl(var(--muted-foreground))]">
                               {p}
                             </span>
                           ))}
                         </div>
                       </td>
                       {/* Status */}
-                      <td className="px-4 py-3">
+                      <td data-label="Status" className="px-4 py-3">
                         <div className="flex items-center gap-1.5">
                           {signalBadge(sig)}
                           {sig.auto_execute && (
@@ -658,11 +656,11 @@ export default function SignalsPage() {
                         </div>
                       </td>
                       {/* Posted at */}
-                      <td className="px-4 py-3 text-xs text-gray-500">
+                      <td data-label="Posted" className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))]">
                         {fmtDate(sig.posted_at as Parameters<typeof fmtDate>[0])}
                       </td>
                       {/* Actions */}
-                      <td className="px-4 py-3">
+                      <td data-label="Actions" className="px-4 py-3">
                         <div className="flex items-center justify-end gap-2">
                           {/* Publish / Unpublish */}
                           <button
@@ -672,8 +670,8 @@ export default function SignalsPage() {
                             className={cn(
                               'rounded-lg border p-1.5 transition-colors',
                               sig.is_published
-                                ? 'border-amber-700 text-amber-400 hover:bg-amber-900/20'
-                                : 'border-emerald-700 text-emerald-400 hover:bg-emerald-900/20',
+                                ? 'border-[hsl(var(--warn))] text-[hsl(var(--warn))] hover:bg-[hsl(var(--warn-bg))]'
+                                : 'border-[hsl(var(--profit))] text-[hsl(var(--profit))] hover:bg-[hsl(var(--profit-bg))]',
                             )}
                           >
                             {sig.is_published ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -682,7 +680,7 @@ export default function SignalsPage() {
                           <button
                             onClick={() => { setEditTarget(sig); setShowForm(true) }}
                             title="Edit"
-                            className="rounded-lg border border-gray-700 p-1.5 text-gray-400 hover:bg-gray-800 hover:text-white"
+                            className="rounded-lg border border-[hsl(var(--border))] p-1.5 text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))]"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
@@ -690,7 +688,7 @@ export default function SignalsPage() {
                           <button
                             onClick={() => setDeleteTarget(sig)}
                             title="Delete"
-                            className="rounded-lg border border-gray-700 p-1.5 text-gray-400 hover:border-red-800 hover:bg-red-950 hover:text-red-400"
+                            className="rounded-lg border border-[hsl(var(--border))] p-1.5 text-[hsl(var(--muted-foreground))] hover:border-[hsl(var(--loss-border))] hover:bg-[hsl(var(--loss-bg))] hover:text-[hsl(var(--loss))]"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -704,6 +702,8 @@ export default function SignalsPage() {
           </div>
         )}
       </div>
+
+      </RecordWorkspace>
 
       {/* Modals */}
       {showForm && (

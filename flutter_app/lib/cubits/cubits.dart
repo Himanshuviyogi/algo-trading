@@ -1,4 +1,5 @@
 export 'broker_cubit.dart';
+export 'dashboard_cubit.dart';
 export 'feed_cubit.dart';
 export 'live_price_cubit.dart';
 export 'market_data_cubit.dart';

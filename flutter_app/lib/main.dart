@@ -3,6 +3,7 @@ import 'dart:async';
 
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
@@ -20,6 +21,7 @@ import 'services/app_control_service.dart';
 import 'services/local_notification_service.dart';
 import 'services/local_storage_service.dart';
 import 'services/live_price_service.dart';
+import 'services/notification_router.dart';
 import 'services/notification_service.dart';
 import 'services/connectivity_service.dart';
 import 'services/security_service.dart';
@@ -29,17 +31,14 @@ import 'widgets/notification_banner.dart';
 import 'widgets/notification_toast.dart';
 
 /// Background FCM message handler — runs in a separate isolate.
-/// Shows a local notification with a "View Trade" action button.
+/// Firebase requires this to be registered even if it does nothing.
+/// The notification block in the FCM payload is handled by the OS natively —
+/// no need to show a local notification here (that would cause duplicates).
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-  await LocalNotificationService.instance.initialize();
-  await LocalNotificationService.instance.showTradeNotification(
-    title: message.data['title'] as String? ?? message.notification?.title ?? 'New notification',
-    body: message.data['body'] as String? ?? message.notification?.body ?? '',
-    type: message.data['type'] as String? ?? 'general',
-    recommendationId: message.data['recommendation_id'] as String?,
-  );
+  // OS already displays the notification from the FCM notification block.
+  // Nothing else needed here.
 }
 
 void main() async {
@@ -76,6 +75,7 @@ void main() async {
   final subscriptionRepository = SubscriptionRepositoryImpl(firestore: firestore);
   final recommendationRepository = RecommendationRepositoryImpl(firestore: firestore);
   final brokerRepository = BrokerRepositoryImpl(firestore: firestore);
+  final dashboardRepository = DashboardRepositoryImpl(firestore: firestore);
   final authService = AuthServiceImpl();
   final localStorage = await LocalStorageService.create();
 
@@ -110,6 +110,7 @@ void main() async {
       subscriptionRepository: subscriptionRepository,
       recommendationRepository: recommendationRepository,
       brokerRepository: brokerRepository,
+      dashboardRepository: dashboardRepository,
       localStorage: localStorage,
       router: router,
     ),
@@ -128,6 +129,7 @@ class MyApp extends StatefulWidget {
     required this.subscriptionRepository,
     required this.recommendationRepository,
     required this.brokerRepository,
+    required this.dashboardRepository,
     required this.localStorage,
     required this.router,
   });
@@ -139,6 +141,7 @@ class MyApp extends StatefulWidget {
   final SubscriptionRepository subscriptionRepository;
   final RecommendationRepository recommendationRepository;
   final BrokerRepository brokerRepository;
+  final DashboardRepository dashboardRepository;
   final LocalStorageService localStorage;
   final GoRouter router;
 
@@ -178,6 +181,8 @@ class _MyAppState extends State<MyApp> {
             value: widget.localStorage),
         RepositoryProvider<BrokerRepository>.value(
             value: widget.brokerRepository),
+        RepositoryProvider<DashboardRepository>.value(
+            value: widget.dashboardRepository),
         RepositoryProvider<OptionChainRepository>(
           create: (_) => OptionChainRepositoryImpl(),
         ),
@@ -257,6 +262,7 @@ class _SessionManagerState extends State<_SessionManager> {
     final brokerRepo = context.read<BrokerRepository>();
     _brokerCubit = BrokerCubit(
       brokerRepository: brokerRepo,
+      userRepository: context.read<UserRepository>(),
       userId: '',
     );
   }
@@ -293,6 +299,7 @@ class _SessionManagerState extends State<_SessionManager> {
     final brokerRepo = context.read<BrokerRepository>();
     _brokerCubit = BrokerCubit(
       brokerRepository: brokerRepo,
+      userRepository: context.read<UserRepository>(),
       userId: uid,
     )..load();
 
@@ -348,6 +355,7 @@ class _SessionManagerState extends State<_SessionManager> {
     final brokerRepo = context.read<BrokerRepository>();
     _brokerCubit = BrokerCubit(
       brokerRepository: brokerRepo,
+      userRepository: context.read<UserRepository>(),
       userId: '',
     );
   }
@@ -415,6 +423,61 @@ class _AppShellState extends State<_AppShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+
+    // ── Push notification tap routing ─────────────────────────────────────
+    // Cold start: app was launched from the notification tray.
+    FirebaseMessaging.instance.getInitialMessage().then((msg) {
+      if (msg != null) _deferPushFromNotification(msg.data);
+    });
+    // Warm background: app was resumed by tapping the notification.
+    FirebaseMessaging.onMessageOpenedApp.listen((msg) {
+      _deferPushFromNotification(msg.data);
+    });
+
+    // Local-notification "View Trade" action deep links like everything else.
+    LocalNotificationService.instance.onViewTrade = (payload) {
+      final route = NotificationRoutes.routeForPayload(payload);
+      if (route != null) _deferPush(route);
+    };
+  }
+
+  /// Resolves the tap destination for a pushed FCM data payload.
+  void _deferPushFromNotification(Map<String, dynamic> data) {
+    final type = data['type'] as String?;
+    // Broker expiry carries no uid and needs the broker param preserved.
+    if (type == 'broker_expired') {
+      _deferBrokerReconnectPush(data);
+      return;
+    }
+    // Own-strategy deep links need the owner uid — attach the signed-in user.
+    data['uid'] = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final route = NotificationRoutes.routeForData(data);
+    if (route != null) _deferPush(route);
+  }
+
+  /// Pushes [route] once navigation has settled past the splash/auth screens,
+  /// so the auth redirect doesn't immediately undo it.
+  void _deferPush(String route) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final location = widget.router.routerDelegate.currentConfiguration
+          .matches.last.matchedLocation;
+      if (location == '/splash' || location.startsWith('/phone') || location == '/login') {
+        // Auth/redirect still in flight — retry shortly.
+        Future.delayed(
+            const Duration(milliseconds: 400), () => _deferPush(route));
+        return;
+      }
+      widget.router.push(route);
+    });
+  }
+
+  /// Pushes /broker-setup?broker={id} once navigation has settled past the
+  /// splash/auth screens, so the auth redirect doesn't immediately undo it.
+  void _deferBrokerReconnectPush(Map<String, dynamic> msgData) {
+    final brokerId =
+        msgData['brokerId'] as String? ?? msgData['broker_id'] as String? ?? '';
+    _deferPush('/broker-setup?broker=$brokerId');
   }
 
   @override
@@ -534,6 +597,10 @@ class _AppShellState extends State<_AppShell> with WidgetsBindingObserver {
                 icon = Icons.access_time_rounded;
                 backgroundColor = const Color(0xFFF97316);
                 break;
+              case 'broker_expired':
+                icon = Icons.link_off_rounded;
+                backgroundColor = const Color(0xFFD97706);
+                break;
               default:
                 icon = Icons.notifications_active_rounded;
                 backgroundColor = const Color(0xFF4C46E5);
@@ -554,13 +621,20 @@ class _AppShellState extends State<_AppShell> with WidgetsBindingObserver {
 
               if (overlay != null) {
                 debugPrint('✅ [AppShell] Showing NotificationBanner via overlay');
+                // Resolve the tap destination with the shared notification
+                // router — trade/order/plan/broker notifications all deep link.
+                final data = Map<String, dynamic>.from(state.message.data);
+                data['uid'] = FirebaseAuth.instance.currentUser?.uid ?? '';
+                final bannerRoute = NotificationRoutes.routeForData(data);
                 NotificationBanner.showOnOverlay(
                   overlay,
                   title: title,
                   body: body,
                   icon: icon,
                   backgroundColor: backgroundColor,
-                  onTap: null,
+                  onTap: bannerRoute != null
+                      ? () => widget.router.push(bannerRoute)
+                      : null,
                 );
               } else {
                 debugPrint('⚠️ [AppShell] overlay is null — falling back to SnackBar');

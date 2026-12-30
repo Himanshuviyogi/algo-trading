@@ -1,9 +1,11 @@
 import 'dart:ui';
+import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shimmer/shimmer.dart';
 
 import '../cubits/live_price_cubit.dart';
 import '../cubits/entitlement_cubit.dart';
@@ -15,7 +17,7 @@ import '../services/live_price_service.dart';
 // ─────────────────────────────────────────────────────────────────────────────
 
 abstract final class _ST {
-  static const bg       = Color(0xFFF4F7FC);
+  static const bg       = Color(0xFFE9F4F2);
   static const surface  = Color(0xEBFFFFFF);
   static const surface2 = Color(0xFFEAF1F8);
   static const ink      = Color(0xFF14253C);
@@ -59,7 +61,7 @@ abstract final class _ST {
   static BoxDecoration card({Color? borderColor}) => BoxDecoration(
     gradient: const LinearGradient(
       begin: Alignment.topLeft, end: Alignment.bottomRight,
-      colors: [Color(0xF5FFFFFF), Color(0xCFEAF4FA)],
+      colors: [Color(0xFCFFFFFF), Color(0xEAF1F8FA)],
     ),
     boxShadow: const [BoxShadow(color: Color(0x09274A70), blurRadius: 16, offset: Offset(0, 5))],
     borderRadius: BorderRadius.circular(r18),
@@ -186,11 +188,11 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
     final entryLtp = (widget.data['entry_ltp'] as num?)?.toDouble() ?? _entry;
     final pnlRs = entryLtp > 0
         ? (_isBuy
-            ? (exitPrice - entryLtp) * _quantity
-            : (entryLtp - exitPrice) * _quantity)
+        ? (exitPrice - entryLtp) * _quantity
+        : (entryLtp - exitPrice) * _quantity)
         : 0.0;
     final pnlPct =
-        entryLtp > 0 ? (pnlRs / (entryLtp * _quantity)) * 100 : 0.0;
+    entryLtp > 0 ? (pnlRs / (entryLtp * _quantity)) * 100 : 0.0;
 
     try {
       await FirebaseFirestore.instance
@@ -454,6 +456,7 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
     return BlocBuilder<LivePriceCubit, LivePriceState>(
       buildWhen: (prev, curr) =>
       prev.prices[_symbol]?.ltp != curr.prices[_symbol]?.ltp ||
+          prev.prices[_symbol]?.changePercent != curr.prices[_symbol]?.changePercent ||
           prev.isMarketClosed != curr.isMarketClosed,
       builder: (context, priceState) {
         final tick = priceState.prices[_symbol] ??
@@ -480,11 +483,17 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
         final riskRs = (_entry > 0 && _sl > 0)
             ? ((_entry - _sl).abs() * _quantity)
             : 0.0;
+        final quote = tick?.ltp;
+        final currentPrice = quote != null && quote.isFinite && quote > 0
+            ? quote : null;
+        final railValid = _validRiskRail(
+          sl: _sl, entry: _entry, target: _target, isBuy: _isBuy,
+        );
 
         return Scaffold(
           backgroundColor: _ST.bg,
           appBar: AppBar(
-            backgroundColor: _ST.bg,
+            backgroundColor: const Color(0xFFE9F4F2),
             elevation: 0,
             scrolledUnderElevation: 0,
             leading: IconButton(
@@ -495,6 +504,7 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(_label,
+                    maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 17,
@@ -535,15 +545,15 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
               const SizedBox(width: 8),
             ],
           ),
-          body: DecoratedBox(
+          body: SizedBox.expand(child: DecoratedBox(
             decoration: const BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft, end: Alignment.bottomRight,
-                colors: [Color(0xFFF4F7FC), Color(0xFFE0F3F1), Color(0xFFDCE8FC)],
+                colors: [Color(0xFFE9F4F2), Color(0xFFF1F7FC), Color(0xFFDDEDF7)],
               ),
             ),
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
               children: [
 
                 // ── Hero: live price + P&L ───────────────────────────────
@@ -557,6 +567,14 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
                   isClosed: _isClosed,
                   changePercent: tick?.changePercent ?? 0,
                   isMarketClosed: priceState.isMarketClosed,
+                  hasQuote: currentPrice != null,
+                  realised: _isClosed && _realisedPnlRs != null,
+                  status: _isClosed ? 'Closed' : _isOrderRejected ? 'Rejected'
+                      : _isDraft ? 'Draft' : _isWatching ? 'Watching'
+                      : _isInPosition ? 'In position' : _status.replaceAll('_', ' '),
+                  isInPosition: _isInPosition,
+                  isPaperTrade: _isPaperTrade,
+                  entryFill: (widget.data['entry_ltp'] as num?)?.toDouble(),
                 ),
 
                 const SizedBox(height: 14),
@@ -658,29 +676,19 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
                   const SizedBox(height: 14),
                 ],
 
-                // ── In Position banner ───────────────────────────────────
-                if (_isInPosition) ...[
-                  _InPositionBanner(entryLtp: (widget.data['entry_ltp'] as num?)?.toDouble()),
-                  const SizedBox(height: 14),
-                ],
-
-                // ── Price Ladder ─────────────────────────────────────────
+                // ── Risk Rail Ultra (all values are display-only) ──────────
                 if (_entry > 0 && _target > 0 && _sl > 0) ...[
-                  const _SectionHeader('Price ladder'),
-                  const SizedBox(height: 10),
-                  _PriceLadder(
-                    sl: _sl,
-                    entry: _entry,
-                    ltp: ltp,
-                    target: _target,
-                    isBuy: _isBuy,
-                    isProfit: isProfit,
+                  const _SectionHeader('Execution range'),
+                  const SizedBox(height: 9),
+                  _RiskRailCard(
+                    sl: _sl, entry: _entry, current: currentPrice,
+                    target: _target, isBuy: _isBuy, quantity: _quantity,
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
                 ],
 
                 // ── Stats row ────────────────────────────────────────────
-                const _SectionHeader('Trade stats'),
+                const _SectionHeader('Trade configuration'),
                 const SizedBox(height: 10),
                 _StatsGrid(
                   action: _action,
@@ -689,6 +697,7 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
                   confidence: _confidence,
                   quantity: _quantity,
                   riskRs: riskRs,
+                  showRiskSummary: !railValid,
                   entry: _entry,
                   target: _target,
                   target2: _target2,
@@ -708,34 +717,13 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
 
                 const SizedBox(height: 20),
 
-                // ── Notes / Thesis ───────────────────────────────────────
-                if (_description.isNotEmpty) ...[
-                  const _SectionHeader('Thesis'),
-                  const SizedBox(height: 10),
-                  _ThesisCard(
-                      description: _description,
-                      duration: _duration,
-                      tags: _tags),
-                  const SizedBox(height: 14),
-                ],
-
-                // ── Tags row (standalone if no description) ──────────────
-                if (_description.isEmpty && _tags.isNotEmpty) ...[
-                  const _SectionHeader('Tags'),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: _tags
-                        .map((t) => _TagChip(tag: t))
-                        .toList(),
-                  ),
-                  const SizedBox(height: 14),
-                ],
+                // Keep notes available without making the screen longer.
+                if (_description.isNotEmpty || _tags.isNotEmpty || _duration.isNotEmpty)
+                  _RiskNotes(description: _description, duration: _duration, tags: _tags),
               ],
             ),
 
-          ),
+          )),
 
           // ── Bottom action bar ────────────────────────────────────────
           bottomNavigationBar: widget.isOwn && !_isClosed
@@ -795,225 +783,129 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
 
 class _LivePriceHero extends StatelessWidget {
   const _LivePriceHero({
-    required this.symbol,
-    required this.ltp,
-    required this.entry,
-    required this.gainPct,
-    required this.gainRs,
-    required this.isProfit,
-    required this.isClosed,
-    required this.changePercent,
-    required this.isMarketClosed,
+    required this.symbol, required this.ltp, required this.entry,
+    required this.gainPct, required this.gainRs, required this.isProfit,
+    required this.isClosed, required this.changePercent,
+    required this.isMarketClosed, required this.hasQuote, required this.realised,
+    required this.status, required this.isInPosition, required this.isPaperTrade,
+    required this.entryFill,
   });
 
-  final String symbol;
+  final String symbol, status;
   final double ltp, entry, gainPct, gainRs, changePercent;
-  final bool isProfit, isClosed, isMarketClosed;
+  final bool isProfit, isClosed, isMarketClosed, hasQuote, realised,
+      isInPosition, isPaperTrade;
+  final double? entryFill;
 
   @override
   Widget build(BuildContext context) {
-    final moveColor = isProfit ? _ST.signal : const Color(0xFFC43853);
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(_ST.r24),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft, end: Alignment.bottomRight,
-              colors: [Color(0xF5FFFFFF), Color(0xCFE2F5F3)],
+    const muted = Color(0xFFC2DBDE);
+    const white = Colors.white;
+    final pnlColor = isProfit ? const Color(0xFFB4F5CE) : const Color(0xFFFFBBC4);
+    final moveColor = changePercent >= 0 ? const Color(0xFFB4F5CE) : const Color(0xFFFFBBC4);
+    final hasPnl = entry > 0 && (hasQuote || realised) && gainRs.isFinite;
+    final pnlLabel = realised ? 'Realised P&L' : isPaperTrade ? 'Simulated P&L'
+        : isInPosition ? 'Estimated P&L' : 'Indicative P&L';
+    final pctText = gainPct.isFinite
+        ? '${gainPct >= 0 ? '+' : ''}${gainPct.toStringAsFixed(2)}%' : '—';
+    final statusColor = isClosed ? muted
+        : status == 'Rejected' ? const Color(0xFFFFBBC4)
+        : status == 'Draft' ? const Color(0xFFFFD8A6)
+        : const Color(0xFFB4F5CE);
+    final fill = entryFill;
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(21),
+        border: Border.all(color: const Color(0xFF579F9D)),
+        gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+            colors: [Color(0xFF153B50), Color(0xFF0C696D), Color(0xFF178679)]),
+        boxShadow: const [BoxShadow(color: Color(0x2E135A62), blurRadius: 22, offset: Offset(0, 7))],
+      ),
+      child: Stack(children: [
+        Positioned(right: -50, top: -95, child: IgnorePointer(child: Container(
+          width: 220, height: 220,
+          decoration: const BoxDecoration(shape: BoxShape.circle,
+              gradient: RadialGradient(colors: [Color(0x465DE8C0), Color(0x005DE8C0)])),
+        ))),
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(15, 15, 15, 13),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text(symbol.isEmpty ? 'Strategy' : symbol,
+                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Color(0xFFE4F6F2), fontSize: 12,
+                        fontWeight: FontWeight.w800, letterSpacing: .35))),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  decoration: BoxDecoration(color: const Color(0x20FFFFFF),
+                      border: Border.all(color: const Color(0x30FFFFFF)),
+                      borderRadius: BorderRadius.circular(8)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(isClosed ? Icons.check_circle_outline_rounded : Icons.circle,
+                        color: statusColor, size: isClosed ? 13 : 7),
+                    const SizedBox(width: 6),
+                    Text(status, style: TextStyle(fontSize: 11,
+                        fontWeight: FontWeight.w700, color: statusColor)),
+                  ]),
+                ),
+              ]),
+              const SizedBox(height: 14),
+              Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                Expanded(flex: 6, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('Last traded price', style: TextStyle(fontSize: 11, color: muted)),
+                  const SizedBox(height: 6),
+                  FittedBox(alignment: Alignment.centerLeft, fit: BoxFit.scaleDown,
+                      child: Text(hasQuote ? _railMoney(ltp) : '—',
+                          style: _ST.numeral(size: 30, weight: FontWeight.w800, color: white, letterSpacing: -1.1))),
+                  const SizedBox(height: 5),
+                  Text(!hasQuote ? 'Quote unavailable' : isMarketClosed ? 'Market closed'
+                      : changePercent.isFinite
+                      ? '${changePercent >= 0 ? '+' : ''}${changePercent.toStringAsFixed(2)}% today'
+                      : '—',
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: !hasQuote || isMarketClosed ? muted : moveColor,
+                          fontWeight: FontWeight.w700)),
+                ])),
+                const SizedBox(width: 10),
+                Container(width: 1, height: 64, color: const Color(0x35FFFFFF)),
+                const SizedBox(width: 10),
+                Expanded(flex: 5, child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Text(pnlLabel, textAlign: TextAlign.end, style: const TextStyle(fontSize: 11, color: muted)),
+                  const SizedBox(height: 6),
+                  FittedBox(alignment: Alignment.centerRight, fit: BoxFit.scaleDown,
+                      child: Text(hasPnl ? '${gainRs >= 0 ? '+' : '−'}${_railMoney(gainRs.abs(), decimals: 0)}' : '—',
+                          style: _ST.numeral(size: 27, weight: FontWeight.w800, color: pnlColor, letterSpacing: -.8))),
+                  const SizedBox(height: 5),
+                  Text(hasPnl ? pctText : '—', style: TextStyle(fontSize: 11,
+                      fontWeight: FontWeight.w700, color: pnlColor)),
+                ])),
+              ]),
+            ]),
+          ),
+          // Preserve the entry-fill information that was shown in the old banner.
+          if (isInPosition)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              decoration: const BoxDecoration(color: Color(0x24092F3B),
+                  border: Border(top: BorderSide(color: Color(0x22FFFFFF)))),
+              child: Row(children: [
+                const Icon(Icons.monitor_heart_outlined, color: Color(0xFFD4EBE9), size: 16),
+                const SizedBox(width: 8),
+                Expanded(child: Text(fill != null && fill.isFinite && fill > 0
+                    ? 'Entered at ${_railMoney(fill)} · Engine monitoring target & stop loss'
+                    : 'Engine monitoring target & stop loss',
+                    style: const TextStyle(color: Color(0xFFD4EBE9), fontSize: 11, height: 1.35))),
+              ]),
             ),
-            border: Border.all(color: const Color(0xFFBADCD9)),
-            borderRadius: BorderRadius.circular(_ST.r24),
-          ),
-          child: Column(
-            children: [
-              const Text('LAST TRADED PRICE', style: TextStyle(
-                fontSize: 10, letterSpacing: 1.2, fontWeight: FontWeight.w700, color: _ST.t2,
-              )),
-              const SizedBox(height: 10),
-              // LTP row
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      '₹${ltp.toStringAsFixed(2)}',
-                      style: _ST.numeral(size: 32, weight: FontWeight.w800, color: _ST.onInk1, letterSpacing: -1.0),
-                    ),
-                    const SizedBox(width: 8),
-                    if (!isMarketClosed && !isClosed)
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 6),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: _ST.primary.withValues(alpha: 0.10),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '${changePercent >= 0 ? '+' : ''}${changePercent.toStringAsFixed(2)}%',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: changePercent >= 0 ? _ST.signal : const Color(0xFFC43853),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-
-              ),
-
-              if (isMarketClosed)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text('Market closed',
-                      style: TextStyle(
-                          fontSize: 11.5,
-                          color: _ST.onInk2,
-                          fontWeight: FontWeight.w600)),
-                ),
-
-              const SizedBox(height: 16),
-              Container(height: 1, color: _ST.primary.withValues(alpha: 0.10)),
-              const SizedBox(height: 16),
-
-              // P&L row
-              if (entry > 0) ...[
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _HeroStat(
-                      label: 'Entry',
-                      value: '₹${entry.toStringAsFixed(2)}',
-                    ),
-                    Column(
-                      children: [
-                        Text(
-                          '${isProfit ? '+' : ''}${gainPct.toStringAsFixed(2)}%',
-                          style: _ST.numeral(size: 22, weight: FontWeight.w800, color: moveColor, letterSpacing: -0.6),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${isProfit ? '+' : '−'}₹${gainRs.abs().toStringAsFixed(0)} ${isClosed ? 'Realised' : 'P&L'}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: moveColor,
-                          ),
-                        ),
-                      ],
-                    ),
-                    isClosed
-                        ? const _HeroStat(label: 'Status', value: 'Closed')
-                        : const _HeroLiveStat(),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
+        ]),
+      ]),
     );
   }
 }
 
-class _HeroStat extends StatelessWidget {
-  const _HeroStat({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Text(label,
-            style: const TextStyle(
-                fontSize: 11, color: _ST.onInk2, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 4),
-        Text(value,
-            style: _ST.numeral(size: 14, weight: FontWeight.w700, color: _ST.onInk1, letterSpacing: -0.2)),
-      ],
-    );
-  }
-}
-
-class _HeroLiveStat extends StatelessWidget {
-  const _HeroLiveStat();
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        const Text('Status',
-            style: TextStyle(fontSize: 11, color: _ST.onInk2, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 6),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _PulseDot(color: _ST.signal),
-            const SizedBox(width: 5),
-            const Text('Live',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: _ST.signal)),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-/// Pulsing dot indicator.
-class _PulseDot extends StatefulWidget {
-  const _PulseDot({required this.color});
-  final Color color;
-
-  @override
-  State<_PulseDot> createState() => _PulseDotState();
-}
-
-class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))
-      ..repeat(reverse: true);
-  }
-
-  @override
-  void dispose() { _ctrl.dispose(); super.dispose(); }
-
-  @override
-  Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: Tween<double>(begin: 0.4, end: 1.0).animate(
-        CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut),
-      ),
-      child: Container(
-        height: 7, width: 7,
-        decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Drop armed banner
-// ─────────────────────────────────────────────────────────────────────────────
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Order Rejected banner — shown when strategy has status='order_rejected'
-// Tells the user exactly what failed and lets them redeploy in one tap.
-// When isBrokerExpired is true, shows an amber variant with a "Reconnect Broker"
-// button alongside the redeploy button.
-// ─────────────────────────────────────────────────────────────────────────────
 class _OrderRejectedBanner extends StatelessWidget {
   const _OrderRejectedBanner({
     required this.reason,
@@ -1057,7 +949,7 @@ class _OrderRejectedBanner extends StatelessWidget {
             const SizedBox(height: 8),
             const Text(
               'Your broker session expired while this strategy was watching. '
-              'Reconnect your broker, then redeploy.',
+                  'Reconnect your broker, then redeploy.',
               style: TextStyle(
                   fontSize: 12, color: Color(0xFF92400E), height: 1.4),
             ),
@@ -1206,9 +1098,7 @@ class _RejectedActions extends StatelessWidget {
     child: FilledButton.icon(
       onPressed: deploying ? null : onRedeploy,
       icon: deploying
-          ? const SizedBox(
-              width: 16, height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+          ? const _ActionShimmer()
           : const Icon(Icons.refresh_rounded, size: 18),
       label: Text(deploying ? 'Redeploying…' : 'Fix & Redeploy'),
       style: FilledButton.styleFrom(
@@ -1253,14 +1143,14 @@ class _DeployActions extends StatelessWidget {
       Expanded(flex: 2, child: ElevatedButton.icon(
         onPressed: deploying ? null : onDeploy,
         style: ElevatedButton.styleFrom(
-          backgroundColor: _ST.profit,
+          backgroundColor: const Color(0xFF126C70),
           foregroundColor: Colors.white,
           elevation: 0,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           minimumSize: const Size.fromHeight(50),
         ),
         icon: deploying
-            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+            ? const _ActionShimmer()
             : const Icon(Icons.rocket_launch_rounded, size: 20),
         label: Text(
           deploying ? 'Deploying…' : 'Deploy Now',
@@ -1344,154 +1234,280 @@ class _DropArmedBanner extends StatelessWidget {
 // Price ladder visualizer
 // ─────────────────────────────────────────────────────────────────────────────
 
-class _PriceLadder extends StatelessWidget {
-  const _PriceLadder({
-    required this.sl,
-    required this.entry,
-    required this.ltp,
-    required this.target,
-    required this.isBuy,
-    required this.isProfit,
-  });
+// Currency helper uses a thousands separator without introducing another package.
+String _railMoney(double value, {int decimals = 2}) {
+  if (!value.isFinite) return '—';
+  final parts = value.abs().toStringAsFixed(decimals).split('.');
+  final integer = parts.first.replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+  final sign = value < 0 ? '−' : '';
+  final fraction = parts.length > 1 ? '.' + parts.last : '';
+  return '${sign}₹$integer$fraction';
+}
 
-  final double sl, entry, ltp, target;
-  final bool isBuy, isProfit;
+bool _validRiskRail({
+  required double sl, required double entry, required double target,
+  required bool isBuy,
+}) => sl.isFinite && entry.isFinite && target.isFinite &&
+    sl > 0 && entry > 0 && target > 0 &&
+    (isBuy ? sl < entry && entry < target : sl > entry && entry > target);
+
+class _RiskRailCard extends StatelessWidget {
+  const _RiskRailCard({required this.sl, required this.entry, required this.current,
+    required this.target, required this.isBuy, required this.quantity});
+  final double sl, entry, target;
+  final double? current;
+  final bool isBuy;
+  final int quantity;
 
   @override
   Widget build(BuildContext context) {
-    final profitColor = isProfit ? _ST.profit : _ST.loss;
+    final valid = _validRiskRail(sl: sl, entry: entry, target: target, isBuy: isBuy);
+    final quote = current;
+    final hasQuote = quote != null && quote.isFinite && quote > 0;
+    // Do not draw misleading risk/reward zones for inconsistent price levels.
+    if (!valid) {
+      return Container(decoration: _ST.card(), padding: const EdgeInsets.all(13),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Price levels are not ordered for this direction',
+              style: TextStyle(fontSize: 12, color: _ST.warning, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 10),
+          _RailFallbackRow('Stop loss', sl),
+          _RailFallbackRow('Entry', entry),
+          _RailFallbackRow('Target', target),
+          if (hasQuote) _RailFallbackRow('Current price', quote!),
+        ]),
+      );
+    }
 
-    // % from entry
-    final ltpPct = entry > 0 ? ((ltp - entry) / entry * 100) : 0.0;
-    final tgtPct = entry > 0 ? ((target - entry) / entry * 100) : 0.0;
-    final slPct  = entry > 0 ? ((sl - entry) / entry * 100) : 0.0;
+    final direction = isBuy ? 1.0 : -1.0;
+    final riskPerUnit = (entry - sl).abs();
+    final rewardPerUnit = (target - entry).abs();
+    final rr = rewardPerUnit / riskPerUnit;
+    final stopDistance = hasQuote ? (quote! - sl) * direction : null;
+    final targetDistance = hasQuote ? (target - quote!) * direction : null;
+    // Left always means the stop side. The axis descends for SELL.
+    // Extend the domain to show a quote genuinely outside the configured range.
+    final slAxis = sl * direction;
+    final entryAxis = entry * direction;
+    final targetAxis = target * direction;
+    final quoteAxis = hasQuote ? quote! * direction : null;
+    final lo = quoteAxis == null ? slAxis : math.min(slAxis, quoteAxis);
+    final hi = quoteAxis == null ? targetAxis : math.max(targetAxis, quoteAxis);
+    final span = hi - lo;
+    double position(double value) => ((value - lo) / span).clamp(0.0, 1.0).toDouble();
+    final stopPosition = position(slAxis);
+    final entryPosition = position(entryAxis);
+    final targetPosition = position(targetAxis);
+    final currentPosition = quoteAxis == null ? null : position(quoteAxis);
+    final quoteDescription = hasQuote ? 'Current ${_railMoney(quote!)}' : 'Quote unavailable';
 
-    // Ordered levels top→bottom for BUY: target > ltp? > entry > ltp? > sl
-    final levels = isBuy
-        ? [
-      _LadderLevel('Target',   target, tgtPct, _ST.profit, false),
-      if (ltp > entry)
-        _LadderLevel('Current ₹', ltp, ltpPct, profitColor, true),
-      _LadderLevel('Entry',    entry,  0.0,    _ST.t2, false),
-      if (ltp <= entry)
-        _LadderLevel('Current ₹', ltp, ltpPct, profitColor, true),
-      _LadderLevel('SL',       sl,   slPct,   _ST.loss,  false),
-    ]
-        : [
-      // SELL: target is below entry
-      _LadderLevel('Entry',    entry,  0.0,    _ST.t2, false),
-      if (ltp > entry)
-        _LadderLevel('Current ₹', ltp, ltpPct, profitColor, true),
-      if (ltp <= entry)
-        _LadderLevel('Current ₹', ltp, ltpPct, profitColor, true),
-      _LadderLevel('Target',  target, tgtPct, _ST.profit,  false),
-      _LadderLevel('SL',       sl,   slPct,   _ST.loss,   false),
-    ];
-
-    return _DetailFrostedCard(
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        decoration: _ST.card(),
-        child: Column(
-          children: [
-            for (int i = 0; i < levels.length; i++) ...[
-              _LadderRow(level: levels[i]),
-              if (i < levels.length - 1)
-                Padding(
-                  padding: const EdgeInsets.only(left: 19),
-                  child: Container(
-                    width: 1.5,
-                    height: 20,
-                    color: _ST.divider,
-                  ),
-                ),
-            ],
-          ],
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 13, 12, 12),
+      decoration: _ST.card(),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Expanded(child: Text('Position price rail', style: TextStyle(
+              fontSize: 12.5, color: _ST.t1, fontWeight: FontWeight.w800))),
+          const SizedBox(width: 6),
+          Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(color: const Color(0xFFE1F2EF),
+                  borderRadius: BorderRadius.circular(8)),
+              child: Text('${rr.toStringAsFixed(2)}x R/R', style: const TextStyle(
+                  fontSize: 11.5, color: _ST.primary, fontWeight: FontWeight.w800))),
+        ]),
+        const SizedBox(height: 8),
+        // Fixed vertical lanes for labels, with an adaptive legend if marks crowd.
+        Semantics(label: 'Price rail. Stop loss ${_railMoney(sl)}, entry ${_railMoney(entry)}, '
+            'target ${_railMoney(target)}. $quoteDescription.',
+            child: LayoutBuilder(builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              final trackWidth = math.max(1.0, width - 18);
+              double x(double fraction) => 9 + fraction * trackWidth;
+              final sx = x(stopPosition);
+              final ex = x(entryPosition);
+              final tx = x(targetPosition);
+              final cx = currentPosition == null ? null : x(currentPosition);
+              final labelWidth = math.min(86.0, width / 3);
+              final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
+              final labelLane = math.max(0.0, (textScale - 1) * 34);
+              double labelLeft(double center) =>
+                  (center - labelWidth / 2).clamp(0.0, math.max(0.0, width - labelWidth)).toDouble();
+              final sLeft = labelLeft(sx), eLeft = labelLeft(ex), tLeft = labelLeft(tx);
+              final canAlign = textScale <= 1.15 && eLeft - sLeft >= labelWidth && tLeft - eLeft >= labelWidth;
+              return Column(children: [
+                SizedBox(height: (canAlign ? 100.0 : 64.0) + labelLane, child: Stack(
+                  clipBehavior: Clip.none, children: [
+                  if (cx != null)
+                    Positioned(
+                      left: (cx - 55).clamp(0.0, math.max(0.0, width - 110)).toDouble(),
+                      top: 0, width: math.min(110.0, width),
+                      child: Column(children: [
+                        const Text('Current price', style: TextStyle(fontSize: 10.5, color: _ST.primary)),
+                        FittedBox(fit: BoxFit.scaleDown, child: Text(_railMoney(quote!),
+                            style: _ST.numeral(size: 14, weight: FontWeight.w800, color: _ST.primary))),
+                      ]),
+                    )
+                  else const Positioned(left: 0, right: 0, top: 8,
+                      child: Text('Quote unavailable', textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 11, color: _ST.t3))),
+                  Positioned(left: 9, right: 9, top: 42 + labelLane, height: 10,
+                      child: ClipRRect(borderRadius: BorderRadius.circular(9), child: Stack(children: [
+                        const Positioned.fill(child: ColoredBox(color: Color(0xFFE2E9EA))),
+                        Positioned(left: stopPosition * trackWidth, width: (entryPosition - stopPosition) * trackWidth,
+                            top: 0, bottom: 0, child: const ColoredBox(color: Color(0xFFE6B2B8))),
+                        Positioned(left: entryPosition * trackWidth, width: (targetPosition - entryPosition) * trackWidth,
+                            top: 0, bottom: 0, child: const ColoredBox(color: Color(0xFFBBDED4))),
+                        if (currentPosition != null && currentPosition > entryPosition)
+                          Positioned(left: entryPosition * trackWidth,
+                              width: (math.min(currentPosition, targetPosition) - entryPosition) * trackWidth,
+                              top: 0, bottom: 0, child: const ColoredBox(color: Color(0xFF24988A))),
+                      ]))),
+                  _RailMarker(x: sx, color: _ST.loss, offsetY: labelLane),
+                  _RailMarker(x: ex, color: const Color(0xFF6D8192), offsetY: labelLane),
+                  _RailMarker(x: tx, color: _ST.profit, offsetY: labelLane),
+                  if (cx != null) _RailMarker(x: cx, color: _ST.primary, active: true, offsetY: labelLane),
+                  if (canAlign) ...[
+                    Positioned(left: sLeft, top: 65 + labelLane, width: labelWidth,
+                        child: _RailLevelLabel(label: 'Stop loss', price: sl, color: _ST.loss)),
+                    Positioned(left: eLeft, top: 65 + labelLane, width: labelWidth,
+                        child: _RailLevelLabel(label: 'Entry', price: entry, color: _ST.t1)),
+                    Positioned(left: tLeft, top: 65 + labelLane, width: labelWidth,
+                        child: _RailLevelLabel(label: 'Target', price: target, color: _ST.profit)),
+                  ],
+                ],
+                )),
+                if (!canAlign) Row(children: [
+                  Expanded(child: _RailLevelLabel(label: 'Stop loss', price: sl, color: _ST.loss)),
+                  Expanded(child: _RailLevelLabel(label: 'Entry', price: entry, color: _ST.t1)),
+                  Expanded(child: _RailLevelLabel(label: 'Target', price: target, color: _ST.profit)),
+                ]),
+              ]);
+            })),
+        const SizedBox(height: 12),
+        const Divider(height: 1, color: _ST.divider),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: _RailDistanceTile(
+              label: stopDistance == null || stopDistance > 0 ? 'To stop loss' : stopDistance == 0 ? 'At stop loss' : 'Beyond stop',
+              amount: stopDistance?.abs(), color: _ST.loss,
+              icon: isBuy ? Icons.south_east_rounded : Icons.north_east_rounded)),
+          const SizedBox(width: 8),
+          Expanded(child: _RailDistanceTile(
+              label: targetDistance == null || targetDistance > 0 ? 'To target' : targetDistance == 0 ? 'At target' : 'Beyond target',
+              amount: targetDistance?.abs(), color: _ST.profit,
+              icon: isBuy ? Icons.north_east_rounded : Icons.south_east_rounded)),
+        ]),
+        const SizedBox(height: 10),
+        Container(
+          decoration: BoxDecoration(color: const Color(0xFFFDFEFE),
+              border: Border.all(color: const Color(0xFFDCE9E9)),
+              borderRadius: BorderRadius.circular(11)),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+          child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Expanded(child: _RailRiskAmount(label: 'Initial risk estimate',
+                perUnit: riskPerUnit, quantity: quantity, color: _ST.loss)),
+            const VerticalDivider(width: 20, thickness: 1, color: _ST.divider),
+            Expanded(child: _RailRiskAmount(label: 'Target reward',
+                perUnit: rewardPerUnit, quantity: quantity, color: _ST.profit)),
+          ])),
         ),
-      ),
+      ]),
     );
   }
 }
 
-class _LadderLevel {
-  const _LadderLevel(
-      this.label, this.price, this.pct, this.color, this.isCurrent);
+class _RailMarker extends StatelessWidget {
+  const _RailMarker({required this.x, required this.color, this.active = false, this.offsetY = 0});
+  final double x, offsetY;
+  final Color color;
+  final bool active;
+  @override
+  Widget build(BuildContext context) {
+    final diameter = active ? 21.0 : 17.0;
+    return Positioned(
+      left: x - diameter / 2, top: 47 + offsetY - diameter / 2,
+      child: Container(width: diameter, height: diameter,
+          decoration: BoxDecoration(shape: BoxShape.circle, color: color,
+              border: Border.all(color: const Color(0xFFF8FCFC), width: 3),
+              boxShadow: active ? [BoxShadow(color: color.withValues(alpha: .25),
+                  blurRadius: 6, spreadRadius: 2)] : null)),
+    );
+  }
+}
+
+class _RailLevelLabel extends StatelessWidget {
+  const _RailLevelLabel({required this.label, required this.price, required this.color});
   final String label;
   final double price;
-  final double pct;
   final Color color;
-  final bool isCurrent;
+  @override
+  Widget build(BuildContext context) => Column(children: [
+    Text(label, style: const TextStyle(fontSize: 11, color: _ST.t3)),
+    const SizedBox(height: 3),
+    FittedBox(fit: BoxFit.scaleDown, child: Text(_railMoney(price),
+        style: _ST.numeral(size: 12, weight: FontWeight.w800, color: color))),
+  ]);
 }
 
-class _LadderRow extends StatelessWidget {
-  const _LadderRow({required this.level});
-  final _LadderLevel level;
-
+class _RailDistanceTile extends StatelessWidget {
+  const _RailDistanceTile({required this.label, required this.amount,
+    required this.color, required this.icon});
+  final String label;
+  final double? amount;
+  final Color color;
+  final IconData icon;
   @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        // Node circle
-        Container(
-          width: 10,
-          height: 10,
-          margin: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: level.isCurrent
-                ? level.color
-                : level.color.withValues(alpha: 0.25),
-            border: Border.all(color: level.color, width: 1.5),
-          ),
-        ),
-        // Label
-        Expanded(
-          child: Text(
-            level.label,
-            style: TextStyle(
-              fontSize: level.isCurrent ? 13 : 12,
-              fontWeight: level.isCurrent
-                  ? FontWeight.w800
-                  : FontWeight.w600,
-              color: level.isCurrent ? level.color : _ST.t2,
-            ),
-          ),
-        ),
-        // Price
-        Text(
-          '₹${level.price.toStringAsFixed(2)}',
-          style: _ST.numeral(
-            size: level.isCurrent ? 15 : 13,
-            weight: FontWeight.w800,
-            color: level.isCurrent ? level.color : _ST.t1,
-          ),
-        ),
-        const SizedBox(width: 12),
-        // % chip
-        SizedBox(
-          width: 58,
-          child: level.pct != 0
-              ? Container(
-            padding: const EdgeInsets.symmetric(
-                horizontal: 6, vertical: 3),
-            decoration: BoxDecoration(
-              color: level.color.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              '${level.pct >= 0 ? '+' : ''}${level.pct.toStringAsFixed(2)}%',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: level.color),
-            ),
-          )
-              : const SizedBox.shrink(),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+    decoration: BoxDecoration(color: const Color(0xFFF0F6F6), borderRadius: BorderRadius.circular(9)),
+    child: Row(children: [
+      Icon(icon, color: color, size: 16),
+      const SizedBox(width: 6),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: const TextStyle(fontSize: 10.5, color: _ST.t2)),
+        const SizedBox(height: 4),
+        FittedBox(alignment: Alignment.centerLeft, fit: BoxFit.scaleDown,
+            child: Text(amount == null ? '—' : _railMoney(amount!),
+                style: _ST.numeral(size: 15, weight: FontWeight.w800, color: color))),
+      ])),
+    ]),
+  );
+}
+
+class _RailRiskAmount extends StatelessWidget {
+  const _RailRiskAmount({required this.label, required this.perUnit,
+    required this.quantity, required this.color});
+  final String label;
+  final double perUnit;
+  final int quantity;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Text(label, style: const TextStyle(fontSize: 11, color: _ST.t2)),
+    const SizedBox(height: 5),
+    FittedBox(alignment: Alignment.centerLeft, fit: BoxFit.scaleDown, child: Text(
+        quantity > 0 ? _railMoney(perUnit * quantity) : '—',
+        style: _ST.numeral(size: 17, weight: FontWeight.w800, color: color))),
+    const SizedBox(height: 4),
+    Text(quantity > 0 ? '$quantity × ${_railMoney(perUnit)}' : 'Quantity unavailable',
+        style: const TextStyle(fontSize: 10.5, color: _ST.t3)),
+  ]);
+}
+
+class _RailFallbackRow extends StatelessWidget {
+  const _RailFallbackRow(this.label, this.value);
+  final String label;
+  final double value;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Row(children: [
+      Expanded(child: Text(label, style: const TextStyle(fontSize: 12, color: _ST.t2))),
+      Text(_railMoney(value), style: const TextStyle(fontWeight: FontWeight.w700, color: _ST.t1)),
+    ]),
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1506,6 +1522,7 @@ class _StatsGrid extends StatelessWidget {
     required this.confidence,
     required this.quantity,
     required this.riskRs,
+    required this.showRiskSummary,
     required this.entry,
     required this.target,
     required this.sl,
@@ -1526,6 +1543,7 @@ class _StatsGrid extends StatelessWidget {
   final String action, category, type, confidence;
   final int quantity;
   final double riskRs, entry, target, sl;
+  final bool showRiskSummary;
   final double target2;
   final String orderType, execMode, sizeMode;
   final bool trailingSL, autoExecute, isBracket;
@@ -1536,7 +1554,7 @@ class _StatsGrid extends StatelessWidget {
   final DateTime? validTill;
 
   double? get _rr {
-    if (entry <= 0 || target <= 0 || sl <= 0) return null;
+    if (!_validRiskRail(sl: sl, entry: entry, target: target, isBuy: action.toUpperCase() == 'BUY')) return null;
     final up = (target - entry).abs();
     final dn = (entry - sl).abs();
     return dn > 0 ? up / dn : null;
@@ -1571,322 +1589,84 @@ class _StatsGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rr = _rr;
-    return _DetailFrostedCard(
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: _ST.card(),
-        child: Column(
-          children: [
-            // Row 1: Direction + Category
-            Row(
+    String titleCase(String v) => v.isEmpty ? '—' : v[0].toUpperCase() + v.substring(1);
+    final expired = validTill != null && DateTime.now().isAfter(validTill!);
+    final extra = <(String, String)>[
+      ('Category', titleCase(category)), ('Timeframe', _typeLabel().isEmpty ? '—' : _typeLabel()),
+      if (confidence.isNotEmpty) ('Confidence', titleCase(confidence)),
+      ('Sizing', _sizeModeLabel()), ('Execution source', autoExecute ? 'Algo engine' : 'Manual'),
+      ('Bracket order', isBracket ? 'Enabled' : 'Disabled'), ('Order validity', validity),
+      if (target2 > 0) ('Target 2', '₹${target2.toStringAsFixed(2)}'),
+      if (target2 > 0 && entry > 0) ('T2 price change', '${((target2-entry)/entry*100).toStringAsFixed(1)}%'),
+      ('Trailing stop', trailingSL ? 'Enabled' : 'Disabled'),
+      if (trailingSL) ('Trail value', trailingSLMode == 'pct' ? '${trailingSLValue.toStringAsFixed(1)}%' : '₹${trailingSLValue.toStringAsFixed(2)}'),
+      if (trailingSL) ('Trail mode', trailingSLMode == 'pct' ? '% of LTP' : 'Fixed points'),
+      if (validTill != null) ('Expires on', '${validTill!.day}/${validTill!.month}/${validTill!.year}'),
+      if (validTill != null) ('Days left', expired ? 'Expired' : '${validTill!.difference(DateTime.now()).inDays}d'),
+    ];
+    return Container(decoration: _ST.card(), clipBehavior: Clip.antiAlias,
+      child: Column(children: [
+        Padding(padding: const EdgeInsets.all(13),
+            child: LayoutBuilder(builder: (context, constraints) {
+              final cells = <Widget>[
+                _DeckCell('Direction', action, action.toUpperCase() == 'BUY' ? _ST.profit : _ST.loss),
+                _DeckCell('Quantity', '$quantity', _ST.t1),
+                if (showRiskSummary) _DeckCell('Risk estimate', riskRs > 0 && riskRs.isFinite ? _railMoney(riskRs, decimals: 0) : '—', _ST.loss),
+                if (showRiskSummary) _DeckCell('Reward / risk', rr == null ? '—' : '${rr.toStringAsFixed(2)}x', _ST.t1),
+                _DeckCell('Order / product', '$orderType · $productType', _ST.t1),
+                _DeckCell('Execution', _execLabel(), _ST.primary),
+              ];
+              final columns = constraints.maxWidth >= 230 ? 2 : 1;
+              final width = (constraints.maxWidth - (columns - 1) * 8) / columns;
+              return Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final cell in cells) SizedBox(width: width, child: cell),
+              ]);
+            })),
+        const Divider(height: 1, indent: 13, endIndent: 13, color: _ST.divider),
+        Theme(data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              key: const PageStorageKey('strategy-advanced-settings'),
+              maintainState: true,
+              tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+              childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+              iconColor: _ST.primary, collapsedIconColor: _ST.primary,
+              title: const Text('Advanced settings', style: TextStyle(fontSize: 13, color: _ST.t1, fontWeight: FontWeight.w700)),
+              subtitle: const Text('Validity, sizing and execution rules', style: TextStyle(fontSize: 11, color: _ST.t3)),
               children: [
-                _StatTile(
-                    icon: Icons.swap_vert_rounded,
-                    label: 'Direction',
-                    value: action,
-                    color: action.toUpperCase() == 'BUY' ? _ST.profit : _ST.loss),
-                _StatTile(
-                    icon: Icons.category_rounded,
-                    label: 'Category',
-                    value: category[0].toUpperCase() + category.substring(1),
-                    color: _ST.primary),
+                for (final row in extra)
+                  Padding(padding: const EdgeInsets.symmetric(vertical: 7), child: Row(children: [
+                    Expanded(child: Text(row.$1, style: const TextStyle(fontSize: 12, color: _ST.t2))),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(row.$2, textAlign: TextAlign.end, style: const TextStyle(fontSize: 12, color: _ST.t1, fontWeight: FontWeight.w700))),
+                  ])),
               ],
-            ),
-            const SizedBox(height: 14),
-            // Row 2: Timeframe + Confidence
-            Row(
-              children: [
-                _StatTile(
-                    icon: Icons.schedule_rounded,
-                    label: 'Timeframe',
-                    value: _typeLabel(),
-                    color: _ST.info),
-                if (confidence.isNotEmpty)
-                  _StatTile(
-                    icon: Icons.emoji_events_outlined,
-                    label: 'Confidence',
-                    value: confidence[0].toUpperCase() + confidence.substring(1),
-                    color: confidence == 'high'
-                        ? _ST.profit
-                        : confidence == 'medium'
-                        ? _ST.warning
-                        : _ST.t3,
-                  )
-                else
-                  _StatTile(
-                      icon: Icons.layers_rounded,
-                      label: 'Quantity',
-                      value: '$quantity',
-                      color: _ST.t2),
-              ],
-            ),
-            const SizedBox(height: 14),
-            // Row 3: Risk + R:R
-            Row(
-              children: [
-                _StatTile(
-                  icon: Icons.shield_outlined,
-                  label: 'Risk (₹)',
-                  value: riskRs > 0 ? '₹${riskRs.toStringAsFixed(0)}' : '—',
-                  color: _ST.loss,
-                ),
-                _StatTile(
-                  icon: Icons.balance_rounded,
-                  label: 'R:R ratio',
-                  value: rr != null ? '${rr.toStringAsFixed(2)}x' : '—',
-                  color: rr != null && rr >= 2 ? _ST.profit : _ST.warning,
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            // Row 4: Order type + Execution mode
-            Row(
-              children: [
-                _StatTile(
-                  icon: Icons.receipt_long_outlined,
-                  label: 'Order type',
-                  value: orderType,
-                  color: _ST.primary,
-                ),
-                _StatTile(
-                  icon: isBracket
-                      ? Icons.account_tree_outlined
-                      : execMode == 'conditional'
-                      ? Icons.radio_button_checked_rounded
-                      : Icons.flash_on_rounded,
-                  label: 'Execution',
-                  value: _execLabel(),
-                  color: execMode == 'conditional'
-                      ? _ST.warning
-                      : execMode == 'bracket'
-                      ? _ST.info
-                      : _ST.profit,
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            // Row 5: Quantity/sizing + auto-execute
-            Row(
-              children: [
-                _StatTile(
-                  icon: Icons.layers_rounded,
-                  label: 'Qty  (${_sizeModeLabel()})',
-                  value: '$quantity',
-                  color: _ST.t2,
-                ),
-                _StatTile(
-                  icon: autoExecute
-                      ? Icons.smart_toy_outlined
-                      : Icons.person_outline_rounded,
-                  label: 'Execute via',
-                  value: autoExecute ? 'Algo engine' : 'Manual',
-                  color: autoExecute ? _ST.profit : _ST.t3,
-                ),
-              ],
-            ),
-            // Row 6: T2 target (if set)
-            if (target2 > 0) ...[
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  _StatTile(
-                    icon: Icons.outlined_flag_rounded,
-                    label: 'Target 2 (T2)',
-                    value: '₹${target2.toStringAsFixed(2)}',
-                    color: const Color(0xFF0A916B),
-                  ),
-                  _StatTile(
-                    icon: Icons.trending_up_rounded,
-                    label: 'T2 upside',
-                    value: entry > 0
-                        ? '+${((target2 - entry) / entry * 100).toStringAsFixed(1)}%'
-                        : '—',
-                    color: const Color(0xFF0A916B),
-                  ),
-                ],
-              ),
-            ],
-            // Row 7: Trailing SL (if enabled)
-            if (trailingSL) ...[
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  _StatTile(
-                    icon: Icons.linear_scale_rounded,
-                    label: 'Trailing SL',
-                    value: trailingSLMode == 'pct'
-                        ? '${trailingSLValue.toStringAsFixed(1)}%'
-                        : '₹${trailingSLValue.toStringAsFixed(2)}',
-                    color: _ST.warning,
-                  ),
-                  _StatTile(
-                    icon: Icons.track_changes_rounded,
-                    label: 'Trail mode',
-                    value: trailingSLMode == 'pct' ? '% of LTP' : 'Fixed points',
-                    color: _ST.warning,
-                  ),
-                ],
-              ),
-            ],
-            // Row 8: Product type + Order validity
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                _StatTile(
-                  icon: Icons.account_balance_outlined,
-                  label: 'Product type',
-                  value: productType,
-                  color: productType == 'MIS'
-                      ? _ST.warning
-                      : productType == 'NRML'
-                      ? _ST.info
-                      : _ST.profit,
-                ),
-                _StatTile(
-                  icon: Icons.access_time_rounded,
-                  label: 'Order validity',
-                  value: validity,
-                  color: _ST.t2,
-                ),
-              ],
-            ),
-            // Row 9: Valid-till (conditional strategies)
-            if (validTill != null) ...[
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  _StatTile(
-                    icon: Icons.event_outlined,
-                    label: 'Expires on',
-                    value:
-                    '${validTill!.day}/${validTill!.month}/${validTill!.year}',
-                    color: DateTime.now().isAfter(validTill!)
-                        ? _ST.loss
-                        : _ST.warning,
-                  ),
-                  _StatTile(
-                    icon: Icons.hourglass_bottom_rounded,
-                    label: 'Days left',
-                    value: DateTime.now().isAfter(validTill!)
-                        ? 'Expired'
-                        : '${validTill!.difference(DateTime.now()).inDays}d',
-                    color: DateTime.now().isAfter(validTill!)
-                        ? _ST.loss
-                        : _ST.t2,
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
+            )),
+      ]),
     );
   }
 }
 
-class _StatTile extends StatelessWidget {
-  const _StatTile({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.color,
-  });
-
-  final IconData icon;
-  final String label;
-  final String value;
+class _DeckCell extends StatelessWidget {
+  const _DeckCell(this.label, this.value, this.color);
+  final String label, value;
   final Color color;
 
   @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: Row(
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, size: 15, color: color),
-          ),
-          const SizedBox(width: 10),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: const TextStyle(fontSize: 10, color: _ST.t3)),
-              const SizedBox(height: 2),
-              Text(value,
-                  style: _ST.numeral(size: 13, weight: FontWeight.w700, color: color, letterSpacing: -0.1)),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+    decoration: BoxDecoration(color: const Color(0xFFF0F6F7), borderRadius: BorderRadius.circular(10)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: const TextStyle(fontSize: 11, color: _ST.t2)),
+      const SizedBox(height: 5),
+      Text(value, maxLines: 2, overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 14, color: color, fontWeight: FontWeight.w800, fontFeatures: const [FontFeature.tabularFigures()])),
+    ]),
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Thesis card
 // ─────────────────────────────────────────────────────────────────────────────
-
-class _ThesisCard extends StatelessWidget {
-  const _ThesisCard({
-    required this.description,
-    required this.duration,
-    required this.tags,
-  });
-
-  final String description;
-  final String duration;
-  final List<String> tags;
-
-  @override
-  Widget build(BuildContext context) {
-    return _DetailFrostedCard(
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: _ST.card(),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (duration.isNotEmpty) ...[
-              Row(
-                children: [
-                  Icon(Icons.schedule_rounded, size: 14, color: _ST.t3),
-                  const SizedBox(width: 6),
-                  Text('Expected: $duration',
-                      style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: _ST.t2)),
-                ],
-              ),
-              const SizedBox(height: 10),
-            ],
-            Text(
-              description,
-              style: const TextStyle(
-                fontSize: 14,
-                height: 1.6,
-                color: _ST.t1,
-              ),
-            ),
-            if (tags.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: tags.map((t) => _TagChip(tag: t)).toList(),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 class _TagChip extends StatelessWidget {
   const _TagChip({required this.tag});
@@ -1959,8 +1739,7 @@ class _BottomActions extends StatelessWidget {
                 minimumSize: const Size.fromHeight(50),
               ),
               icon: closing
-                  ? const SizedBox(width: 18, height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  ? const _ActionShimmer()
                   : const Icon(Icons.cancel_outlined, size: 20),
               label: Text(
                 closing ? 'Cancelling…' : 'Cancel Watch',
@@ -2010,11 +1789,7 @@ class _BottomActions extends StatelessWidget {
                 borderRadius: BorderRadius.circular(14)),
           ),
           icon: closing
-              ? const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(
-                  strokeWidth: 2, color: Colors.white))
+              ? const _ActionShimmer()
               : const Icon(Icons.close_rounded, size: 20),
           label: Text(
             closing ? 'Closing…' : 'Close strategy',
@@ -2029,54 +1804,6 @@ class _BottomActions extends StatelessWidget {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // In-position banner
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _InPositionBanner extends StatelessWidget {
-  const _InPositionBanner({required this.entryLtp});
-  final double? entryLtp;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: _ST.info.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(_ST.r14),
-        border: Border.all(color: _ST.info.withValues(alpha: 0.28)),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.trending_up_rounded, size: 20, color: _ST.info),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'In position — engine monitoring SL & target',
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: _ST.info),
-                ),
-                if (entryLtp != null)
-                  Text(
-                    'Entered @ ₹${entryLtp!.toStringAsFixed(2)} · Auto-exit on target or SL',
-                    style: TextStyle(
-                        fontSize: 11,
-                        color: _ST.info.withValues(alpha: 0.85)),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Closed banner (shown for closed strategies)
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _ClosedBanner extends StatelessWidget {
@@ -2151,19 +1878,56 @@ class _SectionHeader extends StatelessWidget {
     );
   }
 }
-// Bounded backdrop blur for the primary detail panels.
-class _DetailFrostedCard extends StatelessWidget {
-  const _DetailFrostedCard({required this.child});
-  final Widget child;
+class _ActionShimmer extends StatelessWidget {
+  const _ActionShimmer();
+  @override
+  Widget build(BuildContext context) => Shimmer.fromColors(
+    baseColor: const Color(0x80FFFFFF), highlightColor: Colors.white,
+    child: Container(width: 18, height: 18,
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(5))),
+  );
+}
+
+class _RiskNotes extends StatelessWidget {
+  const _RiskNotes({required this.description, required this.duration, required this.tags});
+  final String description, duration;
+  final List<String> tags;
 
   @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(_ST.r18),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        child: child,
+  Widget build(BuildContext context) => Container(
+    decoration: _ST.card(),
+    clipBehavior: Clip.antiAlias,
+    child: Theme(
+      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+      child: ExpansionTile(
+        key: const PageStorageKey('risk-rail-notes'),
+        maintainState: true,
+        tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+        childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+        iconColor: _ST.primary, collapsedIconColor: _ST.primary,
+        title: const Text('Strategy notes', style: TextStyle(fontSize: 13,
+            fontWeight: FontWeight.w700, color: _ST.t1)),
+        subtitle: Text(
+            [if (duration.isNotEmpty) duration, ...tags.take(2)].join(' · ').isEmpty
+                ? 'Description and strategy details'
+                : [if (duration.isNotEmpty) duration, ...tags.take(2)].join(' · '),
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11, color: _ST.t3)),
+        children: [
+          if (duration.isNotEmpty) Align(alignment: Alignment.centerLeft,
+              child: Text('Expected: $duration', style: const TextStyle(fontSize: 12, color: _ST.t2))),
+          if (description.isNotEmpty) ...[
+            const SizedBox(height: 9),
+            Align(alignment: Alignment.centerLeft, child: Text(description,
+                style: const TextStyle(fontSize: 13, height: 1.5, color: _ST.t1))),
+          ],
+          if (tags.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Align(alignment: Alignment.centerLeft, child: Wrap(spacing: 6, runSpacing: 6,
+                children: tags.map((tag) => _TagChip(tag: tag)).toList())),
+          ],
+        ],
       ),
-    );
-  }
+    ),
+  );
 }

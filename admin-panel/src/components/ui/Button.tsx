@@ -5,11 +5,11 @@ type Variant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'outline'
 type Size    = 'sm' | 'md' | 'lg'
 
 const variantStyles: Record<Variant, string> = {
-  primary:   'bg-indigo-600 text-white hover:bg-indigo-500 border-transparent',
-  secondary: 'bg-gray-700 text-white hover:bg-gray-600 border-transparent',
-  danger:    'bg-red-700 text-white hover:bg-red-600 border-transparent',
-  ghost:     'bg-transparent text-gray-300 hover:bg-gray-800 border-transparent',
-  outline:   'bg-transparent text-gray-300 hover:bg-gray-800 border-gray-700',
+  primary: 'gradient-brand text-white border-transparent shadow-sm hover:brightness-110',
+  secondary: 'bg-[hsl(var(--muted))] text-[hsl(var(--foreground))] border-[hsl(var(--border))] hover:bg-[hsl(var(--accent))]',
+  danger: 'bg-red-700 text-white hover:bg-red-800 border-transparent',
+  ghost: 'bg-transparent text-[hsl(var(--muted-foreground))] hover:bg-[hsl(var(--accent))] hover:text-[hsl(var(--primary))] border-transparent',
+  outline: 'bg-[hsl(var(--card)/0.75)] text-[hsl(var(--foreground))] hover:bg-[hsl(var(--accent))] border-[hsl(var(--border))]',
 }
 
 const sizeStyles: Record<Size, string> = {
@@ -33,9 +33,10 @@ export default function Button({
   return (
     <button
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={cn(
-        'inline-flex items-center justify-center rounded-lg border font-semibold',
-        'transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 focus:ring-offset-gray-900',
+        'inline-flex items-center justify-center rounded-xl border font-semibold',
+        'transition-all focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))] focus-visible:ring-offset-2 focus-visible:ring-offset-[hsl(var(--card))]',
         'disabled:cursor-not-allowed disabled:opacity-50',
         variantStyles[variant],
         sizeStyles[size],
@@ -44,7 +45,7 @@ export default function Button({
       {...rest}
     >
       {loading ? (
-        <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+        <span aria-hidden="true" className={cn("h-3 w-5 shrink-0 rounded-md", variant === "primary" || variant === "danger" ? "aurora-shimmer-on-action" : "aurora-shimmer")} />
       ) : Icon ? (
         <Icon className="h-4 w-4 shrink-0" />
       ) : null}

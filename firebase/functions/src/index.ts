@@ -269,8 +269,11 @@ async function sendToDevice(
 ): Promise<void> {
   const message: Message = {
     token,
+    notification: { title, body },
     data: { ...data, title, body },
-    android: { priority: "high" },
+    android: {
+      priority: "high",
+    },
     apns: {
       headers: { "apns-priority": "10" },
       payload: {
@@ -302,6 +305,9 @@ async function sendToTopic(
 
   const message: Message = {
     topic,
+    // notification block ensures Android/iOS show a system notification
+    // even when the app is fully killed — no reliance on background isolate.
+    notification: { title, body },
     data: { ...data, title, body },
     android: { priority: "high" },
     apns: {
@@ -412,6 +418,47 @@ async function getUserFcmToken(uid: string): Promise<string | null> {
     return null;
   }
 }
+// ── Broker attribution for trade/order notifications ─────────────────────────
+const BROKER_LABEL_NAMES: Record<string, string> = {
+  angel_one:  "Angel One",
+  upstox:     "Upstox",
+  dhan:       "Dhan",
+  alice_blue: "Alice Blue",
+  kotak_neo:  "Kotak Neo",
+  mstock:     "mStock",
+  shoonya:    "Shoonya",
+  zerodha:    "Zerodha",
+  fyers:      "Fyers",
+  groww:      "Groww",
+  paper:      "Paper",
+};
+function brokerName(brokerId: string | null | undefined): string | null {
+  if (!brokerId) return null;
+  return BROKER_LABEL_NAMES[brokerId] ?? brokerId;
+}
+// Per-invocation cache so position-monitor loops don't re-read broker docs
+// for every strategy of the same user.
+const _brokerIdCache = new Map<string, string | null>();
+/** Resolves the broker that executes this user's orders ("paper" for paper trades). */
+async function brokerIdForUser(userId: string, paper?: boolean): Promise<string | null> {
+  if (paper) return "paper";
+  if (_brokerIdCache.has(userId)) return _brokerIdCache.get(userId) ?? null;
+  let id: string | null = null;
+  try {
+    const creds = await getBrokerCredentials(userId);
+    id = creds?.broker_id ?? null;
+  } catch {
+    id = null;
+  }
+  _brokerIdCache.set(userId, id);
+  return id;
+}
+/** Appends "· via <Broker>" to a notification body when a broker is known. */
+function withBrokerSuffix(body: string, brokerId: string | null | undefined): string {
+  const name = brokerName(brokerId);
+  if (!name || brokerId === "paper") return body; // paper bodies already say so
+  return `${body} · via ${name}`;
+}
 
 async function callPlaceOrder(payload: PlaceOrderPayload): Promise<PlaceOrderResult> {
   const serviceSecret = process.env.PRICE_SERVER_SECRET ?? "";
@@ -475,6 +522,7 @@ async function writeOrderDoc(
     productType?: string;
     validity?: string;
     paperTrade?: boolean;
+    brokerId?: string;
   }
 ): Promise<void> {
   const db = getFirestore();
@@ -500,6 +548,9 @@ async function writeOrderDoc(
     rejection_reason: params.rejectionReason ?? null,
     order_role:       params.orderRole ?? "entry",
     paper_trade:      params.paperTrade ?? false,
+    // Executing broker — only written when known, so merge:true never wipes
+    // the broker field the price server already stamped on this order doc.
+    ...(params.brokerId ? { broker: params.brokerId } : {}),
     placed_at:        now,
     updated_at:       now,
   }, { merge: true });
@@ -808,20 +859,28 @@ async function _persistNotification(params: {
   body:       string;
   type:       string;
   strategyId?: string;
+  signalId?:   string;
+  orderId?:    string;
   symbol?:    string;
   pnl?:       number;
+  brokerId?:  string;
+  planId?:    string;
 }): Promise<void> {
   try {
+    const body = withBrokerSuffix(params.body, params.brokerId);
     await getFirestore().collection("notifications").add({
       user_id:     params.userId,
       title:       params.title,
-      body:        params.body,
+      body,
       type:        params.type,
       strategy_id: params.strategyId ?? null,
+      signal_id:   params.signalId   ?? null,
+      order_id:    params.orderId    ?? null,
       symbol:      params.symbol     ?? null,
       pnl:         params.pnl        ?? null,
-      plan_id:     null,   // null for personal trade alerts (not plan-broadcast)
-      signal_id:   null,
+      broker_id:   params.brokerId   ?? null,
+      broker_name: brokerName(params.brokerId),
+      plan_id:     params.planId     ?? null,   // null for personal trade alerts (not plan-broadcast)
       is_read:     false,  // unread by default; Flutter can flip to true on view
       sent_at:     Timestamp.now(),
       created_at:  Timestamp.now(),
@@ -843,8 +902,14 @@ async function getTopicsForPlanIds(
   const results: { planId: string; topic: string }[] = [];
   for (const planId of planIds) {
     const snap = await db.collection("subscription_plans").doc(planId).get();
-    if (!snap.exists) continue;
-    const topic: string | undefined = snap.data()?.fcm_topic;
+    if (!snap.exists) {
+      // Plan doc missing — use the planId itself as the topic so the
+      // notification still fires if the app subscribed to that topic name.
+      console.warn(`[getTopicsForPlanIds] subscription_plans/${planId} not found — using planId as topic fallback`);
+      results.push({ planId, topic: planId });
+      continue;
+    }
+    const topic: string = snap.data()?.fcm_topic ?? planId;
     if (!topic) continue;
     results.push({ planId, topic });
   }
@@ -944,6 +1009,7 @@ export const onAlgoSignalWritten = onDocumentWritten(
             strategyId: docId, userId, symbol, exchange, action, orderType,
             quantity: lotSize, price: entryPrice, angelOrderId: null,
             status: "rejected", rejectionReason: `Auto-execute failed: ${reason}`,
+            brokerId: brokerCreds?.broker_id,
           });
           failCount++;
           continue;
@@ -953,16 +1019,35 @@ export const onAlgoSignalWritten = onDocumentWritten(
           strategyId: docId, userId, symbol, exchange, action, orderType,
           quantity: lotSize, price: entryPrice,
           angelOrderId: result.angelOrderId, status: result.status ?? "complete",
+          brokerId: brokerCreds?.broker_id,
         });
 
+        const signalBrokerId = brokerCreds?.broker_id ?? null;
+        const placedTitle = `📈 Order Placed: ${action} ${symbol}`;
+        const placedBody   = withBrokerSuffix(
+          `${lotSize} × ${symbol} @ ₹${entryPrice} — order ${result.status}`,
+          signalBrokerId
+        );
         const token = await getUserFcmToken(userId);
         if (token) {
-          await sendToDevice(token,
-            `📈 Order Placed: ${action} ${symbol}`,
-            `${lotSize} × ${symbol} @ ₹${entryPrice} — order ${result.status}`,
-            { type: "order_placed", strategy_id: docId, symbol }
-          );
+          await sendToDevice(token, placedTitle, placedBody, {
+            type: "order_placed", strategy_id: docId, signal_id: docId, symbol,
+            ...(signalBrokerId && { broker_id: signalBrokerId }),
+            ...(signalBrokerId && { broker_name: brokerName(signalBrokerId) ?? signalBrokerId }),
+          });
         }
+        // Persist a per-user "order placed" record so the notification history
+        // screen can show and deep-link the auto-executed entry.
+        await _persistNotification({
+          userId,
+          title:      placedTitle,
+          body:       placedBody,
+          type:       "order_placed",
+          strategyId: docId,
+          signalId:   docId,
+          symbol,
+          ...(signalBrokerId && { brokerId: signalBrokerId }),
+        });
         successCount++;
       } catch (err) {
         console.error(`[AlgoSignal] ${docId}: user ${userId} error:`, err instanceof Error ? err.message : err);
@@ -1047,16 +1132,22 @@ export const onOrderStatusChanged = onDocumentWritten(
       ? (isExit ? "position_closed" : "order_filled")
       : "order_rejected";
 
+    // Executing broker, stamped on the order doc by the price server.
+    const brokerId = (after.broker ?? before?.broker) as string | undefined;
+    const notifBody = withBrokerSuffix(body, brokerId);
+
     // ── 1. Persist to notifications collection ───────────────────────────
     // Always write to Firestore first — this is what the notification history
     // screen reads. FCM is best-effort on top of this durable record.
     await _persistNotification({
       userId,
       title,
-      body,
+      body:       notifBody,
       type:       notifType,
       strategyId: strategyId ?? undefined,
+      orderId,
       symbol,
+      ...(brokerId && { brokerId }),
     });
 
     // ── 2a. Entry order rejected → pause the strategy ───────────────────
@@ -1127,12 +1218,14 @@ export const onOrderStatusChanged = onDocumentWritten(
     // ── 3. Send FCM push — best-effort on top of the durable Firestore write ──
     const token = await getUserFcmToken(userId);
     if (token) {
-      await sendToDevice(token, title, body, {
+      await sendToDevice(token, title, notifBody, {
         type:        notifType,
         order_id:    orderId,
         symbol,
         action,
         ...(strategyId && { strategy_id: strategyId }),
+        ...(brokerId && { broker_id: brokerId }),
+        ...(brokerId && { broker_name: brokerName(brokerId) ?? brokerId }),
       });
     }
 
@@ -1571,15 +1664,31 @@ export const onStrategyEntryCheck = onSchedule(
             "trade.current_price": ltp,
             manual_entry_required: true,
           });
+          const manualBrokerId = await brokerIdForUser(w.userId);
+          const manualTitle = `📋 Entry Condition Met: ${symbol}`;
+          const manualBody   = withBrokerSuffix(
+            `${w.strategy.stock?.name ?? symbol} has crossed your entry level at ₹${ltp.toFixed(2)} — manual order required`,
+            manualBrokerId
+          );
           const token = await getUserFcmToken(w.userId);
           if (token) {
-            const stockName = w.strategy.stock?.name ?? symbol;
-            await sendToDevice(token,
-              `📋 Entry Condition Met: ${symbol}`,
-              `${stockName} has crossed your entry level at ₹${ltp.toFixed(2)} — manual order required`,
-              { type: "manual_entry_required", strategy_id: strategyDocId, symbol }
-            );
+            await sendToDevice(token, manualTitle, manualBody, {
+              type: "manual_entry_required", strategy_id: strategyDocId, symbol,
+              ...(manualBrokerId && { broker_id: manualBrokerId }),
+              ...(manualBrokerId && { broker_name: brokerName(manualBrokerId) ?? manualBrokerId }),
+            });
           }
+          // Persist too — this is the highest-urgency personal alert and the
+          // notification history screen must surface it with a deep link.
+          await _persistNotification({
+            userId:     w.userId,
+            title:      manualTitle,
+            body:       manualBody,
+            type:       "manual_entry_required",
+            strategyId: strategyDocId,
+            symbol,
+            ...(manualBrokerId && { brokerId: manualBrokerId }),
+          });
           enteredCount++;
           continue;
         }
@@ -1596,6 +1705,8 @@ export const onStrategyEntryCheck = onSchedule(
         const triggerPrice = isSLOrder
             ? (w.strategy.trade?.trigger_price ?? entryPrice)
             : undefined;
+        // Broker attribution for the entry + bracket order docs/notifications.
+        const entryBrokerId = await brokerIdForUser(w.userId, isStrategyPaper);
 
         // Product type and validity — forwarded to the broker via price-server
         const productType = (w.strategy.product_type ?? "CNC").toUpperCase();
@@ -1631,6 +1742,7 @@ export const onStrategyEntryCheck = onSchedule(
             orderRole: "entry",
             productType,
             validity,
+            brokerId: entryBrokerId ?? undefined,
           });
           skippedCount++;
           continue;
@@ -1651,6 +1763,7 @@ export const onStrategyEntryCheck = onSchedule(
           productType,
           validity,
           paperTrade: isStrategyPaper,
+          brokerId: entryBrokerId ?? undefined,
           ...(triggerPrice !== undefined && { triggerPrice }),
         });
 
@@ -1674,6 +1787,7 @@ export const onStrategyEntryCheck = onSchedule(
                 price: slPrice, angelOrderId: slResult.angelOrderId,
                 status: slResult.status ?? "complete", orderRole: "bracket_sl",
                 productType, validity,
+                brokerId: entryBrokerId ?? undefined,
               });
               console.log(`[EntryCheck] Bracket SL order placed for ${strategyDocId}: ${slResult.firestoreOrderId}`);
             } catch (err) {
@@ -1695,6 +1809,7 @@ export const onStrategyEntryCheck = onSchedule(
                 price: targetPrice, angelOrderId: tgtResult.angelOrderId,
                 status: tgtResult.status ?? "complete", orderRole: "bracket_target",
                 productType, validity,
+                brokerId: entryBrokerId ?? undefined,
               });
               console.log(`[EntryCheck] Bracket target order placed for ${strategyDocId}: ${tgtResult.firestoreOrderId}`);
             } catch (err) {
@@ -1766,8 +1881,13 @@ export const onStrategyEntryCheck = onSchedule(
             entryTitle,
             isPaper
               ? `Paper trade entry at ₹${ltp.toFixed(2)} · ${finalQty} × ${stockName} · no real money moved`
-              : `Entry at ₹${ltp.toFixed(2)} · ${finalQty} × ${stockName} · Target & SL are being monitored`,
-            { type: isPaper ? "paper_order_placed" : "order_placed", strategy_id: strategyDocId, symbol }
+              : withBrokerSuffix(`Entry at ₹${ltp.toFixed(2)} · ${finalQty} × ${stockName} · Target & SL are being monitored`, entryBrokerId),
+            {
+              type: isPaper ? "paper_order_placed" : "order_placed",
+              strategy_id: strategyDocId, symbol,
+              ...(entryBrokerId && { broker_id: entryBrokerId }),
+              ...(entryBrokerId && { broker_name: brokerName(entryBrokerId) ?? entryBrokerId }),
+            }
           );
         }
         // Persist to notifications collection regardless of FCM token presence
@@ -1778,6 +1898,7 @@ export const onStrategyEntryCheck = onSchedule(
           type:       isPaper ? "paper_order_placed" : "order_placed",
           strategyId: strategyDocId,
           symbol,
+          ...(entryBrokerId && { brokerId: entryBrokerId }),
         });
       } catch (err) {
         console.error(
@@ -2082,6 +2203,7 @@ export const onPositionMonitor = onSchedule(
               productType: "MIS",
               validity:    "DAY",
               paperTrade:  isPosStrategyPaper,
+              brokerId:    (await brokerIdForUser(pos.userId, isPosStrategyPaper)) ?? undefined,
             });
           }
 
@@ -2110,12 +2232,15 @@ export const onPositionMonitor = onSchedule(
           const sqBody    = `MIS position squared off before market close · ${qty} × ${stockName} @ ₹${ltp.toFixed(2)} · P&L: ${isProfit ? "+" : ""}₹${pnlRs.toFixed(2)} (${pnlPct.toFixed(2)}%)`;
 
           const token = await getUserFcmToken(pos.userId);
+          const sqBrokerId = await brokerIdForUser(pos.userId, isPosStrategyPaper);
           if (token) {
-            await sendToDevice(token, sqTitle, sqBody, {
+            await sendToDevice(token, sqTitle, withBrokerSuffix(sqBody, sqBrokerId), {
               type:        "mis_squareoff",
               strategy_id: strategyId,
               symbol,
               pnl:         pnlRs.toFixed(2),
+              ...(sqBrokerId && { broker_id: sqBrokerId }),
+              ...(sqBrokerId && { broker_name: brokerName(sqBrokerId) ?? sqBrokerId }),
             });
           }
           await _persistNotification({
@@ -2126,6 +2251,7 @@ export const onPositionMonitor = onSchedule(
             strategyId,
             symbol,
             pnl:        pnlRs,
+            ...(sqBrokerId && { brokerId: sqBrokerId }),
           });
 
           closedCount++;
@@ -2294,6 +2420,7 @@ export const onPositionMonitor = onSchedule(
           productType: exitProductType,
           validity:    exitValidity,
           paperTrade:  isPosStrategyPaper,
+          brokerId:    (await brokerIdForUser(pos.userId, isPosStrategyPaper)) ?? undefined,
         });
 
         // Calculate realised P&L
@@ -2357,12 +2484,15 @@ export const onPositionMonitor = onSchedule(
         const exitBody    = `${qty} × ${stockName} closed @ ₹${ltp.toFixed(2)} · P&L: ${isProfit ? "+" : ""}₹${pnlRs.toFixed(2)} (${pnlPct.toFixed(2)}%)${isPaperExit ? " · paper trade" : ""}`;
 
         const token = await getUserFcmToken(pos.userId);
+        const exitBrokerId = await brokerIdForUser(pos.userId, isPosStrategyPaper);
         if (token) {
-          await sendToDevice(token, exitTitle, exitBody, {
+          await sendToDevice(token, exitTitle, withBrokerSuffix(exitBody, exitBrokerId), {
             type:        exitReason,
             strategy_id: strategyId,
             symbol,
             pnl:         pnlRs.toFixed(2),
+            ...(exitBrokerId && { broker_id: exitBrokerId }),
+            ...(exitBrokerId && { broker_name: brokerName(exitBrokerId) ?? exitBrokerId }),
           });
         }
         // Persist trade result to notifications collection
@@ -2374,6 +2504,7 @@ export const onPositionMonitor = onSchedule(
           strategyId,
           symbol,
           pnl:        pnlRs,
+          ...(exitBrokerId && { brokerId: exitBrokerId }),
         });
 
         // ── Re-entry logic ─────────────────────────────────────────────────
@@ -3406,5 +3537,300 @@ export const onBrokerTokenExpiredCleanup = onSchedule(
       `[BrokerCleanup] Done — ${cleanedCount} connection(s) marked disconnected, ` +
       `${notifiedCount} follow-up notification(s) sent.`
     );
+  }
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Activation Request — admin-approval flow
+//
+// submitActivationRequest  — already exists above (user-side)
+// approveActivationRequest — admin accepts, writes subscription, sends push
+// rejectActivationRequest  — admin rejects, sends push with optional reason
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Check admins/{uid} exists in Firestore. */
+async function isAdmin(uid: string): Promise<boolean> {
+  try {
+    const snap = await getFirestore().collection("admins").doc(uid).get();
+    return snap.exists;
+  } catch {
+    return false;
+  }
+}
+
+/** Send FCM + persist to notifications collection. Non-fatal on any failure. */
+async function _sendActivationNotification(params: {
+  userId:  string;
+  title:   string;
+  body:    string;
+  type:    string;   // "plan_activated" | "plan_rejected"
+  planId?: string;
+}): Promise<void> {
+  const db = getFirestore();
+  // Persist to notifications so it appears in the app's notification history.
+  try {
+    await db.collection("notifications").add({
+      user_id:     params.userId,
+      title:       params.title,
+      body:        params.body,
+      type:        params.type,
+      plan_id:     params.planId ?? null,
+      signal_id:   null,
+      strategy_id: null,
+      symbol:      null,
+      pnl:         null,
+      is_read:     false,
+      sent_at:     Timestamp.now(),
+      created_at:  Timestamp.now(),
+    });
+  } catch (e) {
+    console.warn("[ActivationNotif] Failed to persist notification:", e instanceof Error ? e.message : e);
+  }
+  // Send FCM push if the user has a token.
+  try {
+    const userDoc = await db.collection("users").doc(params.userId).get();
+    const fcmToken = userDoc.data()?.algo_fcm_token as string | undefined;
+    if (!fcmToken) {
+      console.warn(`[ActivationNotif] No FCM token for user ${params.userId} — skipping push`);
+      return;
+    }
+    const message: Message = {
+      token: fcmToken,
+      notification: { title: params.title, body: params.body },
+      data: {
+        type:    params.type,
+        title:   params.title,
+        body:    params.body,
+        plan_id: params.planId ?? "",
+      },
+      android: {
+        priority: "high",
+      },
+      apns: {
+        headers: { "apns-priority": "10" },
+        payload: {
+          aps: {
+            contentAvailable: true,
+            sound: "default",
+            alert: { title: params.title, body: params.body },
+          },
+        },
+      },
+    };
+    await getMessaging().send(message);
+    console.log(`[ActivationNotif] Push sent to user ${params.userId}: ${params.title}`);
+  } catch (e) {
+    console.error("[ActivationNotif] FCM send failed:", e instanceof Error ? e.message : e);
+  }
+}
+
+// ── approveActivationRequest ──────────────────────────────────────────────────
+interface ApproveActivationData {
+  requestId:          string;
+  /**
+   * Optional admin overrides for subscription duration.
+   * Priority: overrideExpiryDate > overrideDays (from overrideStartDate) > duration_months
+   */
+  overrideStartDate?:  string;  // "YYYY-MM-DD"
+  overrideDays?:       number;
+  overrideExpiryDate?: string;  // "YYYY-MM-DD" — sets expiry directly
+}
+
+export const approveActivationRequest = onCall(
+  { region: "us-central1" },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
+    if (!(await isAdmin(request.auth.uid))) {
+      throw new HttpsError("permission-denied", "Admins only.");
+    }
+
+    const {
+      requestId,
+      overrideStartDate,
+      overrideDays,
+      overrideExpiryDate,
+    } = request.data as ApproveActivationData;
+
+    if (!requestId) throw new HttpsError("invalid-argument", "requestId is required.");
+
+    const db     = getFirestore();
+    const reqRef = db.collection("activation_requests").doc(requestId);
+    const snap   = await reqRef.get();
+    if (!snap.exists) throw new HttpsError("not-found", "Request not found.");
+
+    const req = snap.data()!;
+    if (req.status !== "pending") {
+      throw new HttpsError("failed-precondition", `Request is already ${req.status}.`);
+    }
+
+    const userId:         string = req.user_id;
+    const planId:         string = req.plan_id ?? "";
+    const durationMonths: number = req.duration_months ?? 1;
+
+    if (!planId) throw new HttpsError("invalid-argument", "plan_id missing on activation request.");
+
+    // ── Resolve start + expiry ────────────────────────────────────────────
+    const startDate = overrideStartDate
+      ? new Date(overrideStartDate + "T00:00:00")
+      : new Date();
+
+    let expiry: Date;
+    if (overrideExpiryDate) {
+      expiry = new Date(overrideExpiryDate + "T23:59:59");
+    } else if (overrideDays != null && overrideDays > 0) {
+      expiry = new Date(startDate);
+      expiry.setDate(expiry.getDate() + overrideDays);
+    } else {
+      expiry = new Date(startDate);
+      expiry.setMonth(expiry.getMonth() + durationMonths);
+    }
+
+    const effectiveDays = Math.round(
+      (expiry.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)
+    );
+
+    // ── Write subscription ────────────────────────────────────────────────
+    const subId = `${userId}_${planId}`;
+    await db.collection("subscriptions").doc(subId).set(
+      {
+        user_id:          userId,
+        plan_id:          planId,
+        is_active:        true,
+        start_date:       Timestamp.fromDate(startDate),
+        expiry_date:      Timestamp.fromDate(expiry),
+        duration_days:    effectiveDays,
+        duration_months:  overrideExpiryDate || overrideDays ? null : durationMonths,
+        admin_overridden: !!(overrideStartDate || overrideDays || overrideExpiryDate),
+      },
+      { merge: true }
+    );
+
+    console.log(
+      `[ApproveActivation] Subscription ${subId} activated` +
+      ` from ${startDate.toISOString()} until ${expiry.toISOString()}` +
+      ` (${effectiveDays} days)`
+    );
+
+    // ── Mark request approved ─────────────────────────────────────────────
+    await reqRef.update({ status: "approved", updated_at: FieldValue.serverTimestamp() });
+
+    // ── Notify user ───────────────────────────────────────────────────────
+    const planName: string = req.plan_name ?? planId;
+    await _sendActivationNotification({
+      userId,
+      title: `✅ ${planName} Activated!`,
+      body:  "Your subscription is now active. Start exploring algo trading signals.",
+      type:  "plan_activated",
+      planId,
+    });
+
+    return { success: true };
+  }
+);
+
+// ── rejectActivationRequest ───────────────────────────────────────────────────
+interface RejectActivationData {
+  requestId:        string;
+  rejectionReason?: string;
+}
+
+export const rejectActivationRequest = onCall(
+  { region: "us-central1" },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required.");
+    if (!(await isAdmin(request.auth.uid))) {
+      throw new HttpsError("permission-denied", "Admins only.");
+    }
+
+    const { requestId, rejectionReason } = request.data as RejectActivationData;
+    if (!requestId) throw new HttpsError("invalid-argument", "requestId is required.");
+
+    const db     = getFirestore();
+    const reqRef = db.collection("activation_requests").doc(requestId);
+    const snap   = await reqRef.get();
+    if (!snap.exists) throw new HttpsError("not-found", "Request not found.");
+
+    const req = snap.data()!;
+    if (req.status !== "pending") {
+      throw new HttpsError("failed-precondition", `Request is already ${req.status}.`);
+    }
+
+    await reqRef.update({
+      status:           "rejected",
+      rejection_reason: rejectionReason ?? "",
+      updated_at:       FieldValue.serverTimestamp(),
+    });
+
+    console.log(`[RejectActivation] Request ${requestId} rejected.`);
+
+    // ── Notify user ───────────────────────────────────────────────────────
+    const planName: string = req.plan_name ?? req.plan_id ?? "your plan";
+    const reasonSuffix = rejectionReason ? ` Reason: ${rejectionReason}` : "";
+    await _sendActivationNotification({
+      userId: req.user_id,
+      title:  "❌ Subscription Request Rejected",
+      body:   `Your request for ${planName} was not approved.${reasonSuffix} Contact support for help.`,
+      type:   "plan_rejected",
+      planId: req.plan_id ?? "",
+    });
+
+    return { success: true };
+  }
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// onAdminStrategyWritten
+//
+// Fires whenever an admin_strategies doc is written.
+// When is_published flips from false → true, sends FCM notifications to all
+// subscribers of the strategy's plan_ids via FCM topics.
+// ─────────────────────────────────────────────────────────────────────────────
+export const onAdminStrategyWritten = onDocumentWritten(
+  { document: "admin_strategies/{docId}", region: "us-central1" },
+  async (event) => {
+    const before = event.data?.before?.data() as Record<string, unknown> | undefined;
+    const after  = event.data?.after?.data()  as Record<string, unknown> | undefined;
+    if (!after) return; // document deleted — nothing to do
+
+    const wasPublished = before?.is_published === true;
+    const isPublished  = after.is_published   === true;
+
+    // Only notify on the publish transition (false → true)
+    if (!isPublished || wasPublished) return;
+
+    const docId   = event.params.docId;
+    const planIds = (after.plan_ids as string[] | undefined) ?? [];
+    if (planIds.length === 0) {
+      console.log(`[AdminStrategy] ${docId}: published but no plan_ids — skipping notification`);
+      return;
+    }
+
+    const topics = await getTopicsForPlanIds(planIds);
+    if (topics.length === 0) {
+      console.log(`[AdminStrategy] ${docId}: no matching FCM topics for plans ${planIds.join(', ')}`);
+      return;
+    }
+
+    const stock     = after.stock  as { name?: string; symbol?: string } | undefined;
+    const trade     = after.trade  as { action?: string; entry_price?: number } | undefined;
+    const name      = (after.name  as string | undefined) ?? "New Strategy";
+    const symbol    = stock?.symbol ?? stock?.name ?? name;
+    const action    = (trade?.action ?? "BUY").toUpperCase();
+
+    const title = `🤖 New Strategy: ${name}`;
+    const body  = `${action} · ${symbol} — Tap to view and deploy`;
+
+    for (const { planId, topic } of topics) {
+      try {
+        await sendToTopic(topic, title, body, {
+          type:        "admin_strategy",
+          strategy_id: docId,
+          plan_id:     planId,
+        });
+        console.log(`[AdminStrategy] ${docId}: notification sent to topic ${topic}`);
+      } catch (err) {
+        console.error(`[AdminStrategy] ${docId}: FCM failed for plan ${planId}:`, err instanceof Error ? err.message : err);
+      }
+    }
   }
 );

@@ -6,6 +6,13 @@ import { AuthProvider } from '@/contexts/AuthContext'
 import App from './App'
 import './index.css'
 
+try {
+  const savedTheme = localStorage.getItem('stockara-admin-theme')
+  if (savedTheme === 'dark' || savedTheme === 'light') {
+    document.documentElement.classList.toggle('dark', savedTheme === 'dark')
+  }
+} catch { /* storage unavailable */ }
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

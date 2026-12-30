@@ -223,17 +223,24 @@ Future<BtResult?> showBacktestSheet(
       String initialRange = '3 Months',
       BtResult? existingResult,               // show a previous result immediately
     }) {
+  // The home shell uses a custom floating glass nav bar (extendBody: true).
+  // showModalBottomSheet anchors to the bottom of the screen, so we need to
+  // push the sheet content up by the nav bar height manually.
+  const double kShellNavClearance = 80.0;
+  final double extraBottomPad =
+      kShellNavClearance + MediaQuery.viewPaddingOf(context).bottom;
+
   return showModalBottomSheet<BtResult>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     barrierColor: Colors.black.withValues(alpha: 0.55),
-    useSafeArea: true,
     builder: (_) => BacktestSheet(
       strategyName:   strategyName,
       payload:        payload,
       initialRange:   initialRange,
       existingResult: existingResult,
+      extraBottomPad: extraBottomPad,
     ),
   );
 }
@@ -248,12 +255,14 @@ class BacktestSheet extends StatefulWidget {
     required this.payload,
     this.initialRange = '3 Months',
     this.existingResult,
+    this.extraBottomPad = 0,
   });
 
   final String strategyName;
   final Map<String, dynamic> payload;  // base payload — range is injected per run
   final String initialRange;
   final BtResult? existingResult;
+  final double extraBottomPad;
 
   @override
   State<BacktestSheet> createState() => _BacktestSheetState();
@@ -497,7 +506,8 @@ class _BacktestSheetState extends State<BacktestSheet>
                   Flexible(
                     child: SingleChildScrollView(
                       physics: const BouncingScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
+                      padding: EdgeInsets.fromLTRB(
+                          20, 0, 20, 32 + widget.extraBottomPad),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [

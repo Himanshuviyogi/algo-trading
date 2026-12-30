@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -10,6 +10,7 @@ import '../cubits/order_cubit.dart';
 import '../models/order.dart';
 import '../repositories/order_repository.dart';
 import '../services/order_service.dart';
+import '../services/notification_router.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Design tokens — light frosted glass palette
@@ -56,10 +57,10 @@ abstract final class _T {
       );
 
   static BoxDecoration card({Color? border}) => BoxDecoration(
-    gradient: const LinearGradient(colors: [Color(0xF5FFFFFF), Color(0xCDEAF4FA)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+    color: const Color(0xF2F9FCFC),
     boxShadow: const [BoxShadow(color: Color(0x09274A70), blurRadius: 14, offset: Offset(0, 4))],
-    borderRadius: BorderRadius.circular(r20),
-    border: Border.all(color: border ?? divider, width: 1),
+    borderRadius: BorderRadius.circular(13),
+    border: Border.all(color: border ?? Colors.white, width: 1),
   );
 }
 
@@ -91,7 +92,10 @@ class _OrderBookScreenState extends State<OrderBookScreen>
 
   void _subscribe() {
     final authState = context.read<AuthBloc>().state;
-    if (authState is! AuthAuthenticated) return;
+    if (authState is! AuthAuthenticated) {
+      setState(() { _loading = false; _error = 'Please sign in to view your orders.'; });
+      return;
+    }
     setState(() { _loading = true; _error = null; });
     _sub?.cancel();
     _sub = context.read<OrderRepository>().getUserOrders(authState.uid).listen(
@@ -140,7 +144,8 @@ class _OrderBookScreenState extends State<OrderBookScreen>
     return Scaffold(
       backgroundColor: _T.bg,
       appBar: AppBar(
-        backgroundColor: _T.bg,
+        backgroundColor: const Color(0xFFE0F3F1),
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         titleSpacing: 16,
@@ -179,24 +184,6 @@ class _OrderBookScreenState extends State<OrderBookScreen>
           ),
           const SizedBox(width: 8),
         ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(44),
-          child: TabBar(
-            controller: _tab,
-            labelColor: _T.primary,
-            unselectedLabelColor: _T.t3,
-            indicatorColor: _T.primary,
-            dividerColor: _T.divider,
-            indicatorWeight: 2.5,
-            labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-            unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 13),
-            tabs: [
-              _TabLabel(label: 'Active',    count: _active.length,    color: _T.warning),
-              _TabLabel(label: 'Filled',    count: _completed.length, color: _T.profit),
-              _TabLabel(label: 'Closed',  count: _closed.length,    color: _T.loss),
-            ],
-          ),
-        ),
       ),
       body: DecoratedBox(
         decoration: const BoxDecoration(gradient: LinearGradient(
@@ -237,57 +224,38 @@ class _OrderBookScreenState extends State<OrderBookScreen>
       ));
     }
 
-    return RefreshIndicator(
-      color: _T.primary,
-      backgroundColor: _T.surface,
-      onRefresh: () async => _subscribe(),
-      child: CustomScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          // ── Summary header ───────────────────────────────────────────
-          if (_orders.isNotEmpty)
-            SliverToBoxAdapter(
-              child: _SummaryHeader(
-                total:     _orders.length,
-                active:    _active.length,
-                filled:    _completed.length,
-                rejected:  _closed.length,
-                totalValue: _totalValue,
-                fillRate:  _fillRate,
-              ),
-            ),
-
-          // ── Tab content ──────────────────────────────────────────────
-          SliverFillRemaining(
-            hasScrollBody: true,
-            child: TabBarView(
-              controller: _tab,
-              children: [
-                _OrderList(
-                  orders: _active,
-                  emptyIcon: Icons.pending_actions_rounded,
-                  emptyTitle: 'No active orders',
-                  emptySubtitle: 'Pending and open orders will appear here.',
-                  onTap: _showOrderDetail,
-                ),
-                _OrderList(
-                  orders: _completed,
-                  emptyIcon: Icons.check_circle_outline_rounded,
-                  emptyTitle: 'No filled orders yet',
-                  emptySubtitle: 'Completed orders will show here.',
-                ),
-                _OrderList(
-                  orders: _closed,
-                  emptyIcon: Icons.cancel_outlined,
-                  emptyTitle: 'No rejected orders',
-                  emptySubtitle: 'Rejected or cancelled orders will appear here.',
-                ),
-              ],
-            ),
-          ),
-        ],
+    return Column(children: [
+      _SummaryHeader(total: _orders.length, active: _active.length,
+          filled: _completed.length, rejected: _closed.length,
+          totalValue: _totalValue, fillRate: _fillRate),
+      Container(
+        margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(color: const Color(0xEFFFFFFF),
+            borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.white),
+            boxShadow: const [BoxShadow(color: Color(0x0C14253C), blurRadius: 8, offset: Offset(0, 2))]),
+        child: TabBar(controller: _tab, indicatorSize: TabBarIndicatorSize.tab,
+            indicator: BoxDecoration(color: _T.primary, borderRadius: BorderRadius.circular(8)),
+            dividerColor: Colors.transparent, labelColor: Colors.white, unselectedLabelColor: _T.t2,
+            labelPadding: EdgeInsets.zero, labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            tabs: [
+              _TabLabel(label: 'Active', count: _active.length),
+              _TabLabel(label: 'Filled', count: _completed.length),
+              _TabLabel(label: 'Closed', count: _closed.length),
+            ]),
       ),
-    );
+      Expanded(child: RefreshIndicator(color: _T.primary, backgroundColor: _T.surface,
+          notificationPredicate: (notification) => notification.metrics.axis == Axis.vertical,
+          onRefresh: () async => _subscribe(),
+          child: TabBarView(controller: _tab, children: [
+            _OrderList(orders: _active, emptyIcon: Icons.pending_actions_rounded,
+                emptyTitle: 'No active orders', emptySubtitle: 'Pending and open orders will appear here.', onTap: _showOrderDetail),
+            _OrderList(orders: _completed, emptyIcon: Icons.check_circle_outline_rounded,
+                emptyTitle: 'No filled orders yet', emptySubtitle: 'Completed orders will show here.'),
+            _OrderList(orders: _closed, emptyIcon: Icons.cancel_outlined,
+                emptyTitle: 'No closed orders', emptySubtitle: 'Rejected or cancelled orders will appear here.'),
+          ]))),
+    ]);
   }
 
   Widget _buildShimmer() {
@@ -304,157 +272,111 @@ class _OrderBookScreenState extends State<OrderBookScreen>
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _TabLabel extends StatelessWidget {
-  const _TabLabel({required this.label, required this.count, required this.color});
+  const _TabLabel({required this.label, required this.count});
   final String label;
   final int count;
-  final Color color;
-
   @override
-  Widget build(BuildContext context) {
-    return Tab(
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Text(label),
-        if (count > 0) ...[
-          const SizedBox(width: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text('$count',
-                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: color)),
-          ),
-        ],
-      ]),
-    );
-  }
+  Widget build(BuildContext context) => Tab(height: 37,
+      child: FittedBox(fit: BoxFit.scaleDown, child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Text(label), const SizedBox(width: 5),
+        Container(padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+            decoration: BoxDecoration(color: const Color(0x1964788B), borderRadius: BorderRadius.circular(5)),
+            child: Text('$count', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800))),
+      ])));
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Summary header — light mint glass with key metrics
-// ─────────────────────────────────────────────────────────────────────────────
 
 class _SummaryHeader extends StatelessWidget {
-  const _SummaryHeader({
-    required this.total,
-    required this.active,
-    required this.filled,
-    required this.rejected,
-    required this.totalValue,
-    required this.fillRate,
-  });
+  const _SummaryHeader({required this.total, required this.active, required this.filled,
+    required this.rejected, required this.totalValue, required this.fillRate});
   final int total, active, filled, rejected, fillRate;
   final double totalValue;
+  static const _muted = Color(0xFFD3EDEB);
+  static const _colors = [Color(0xFFF2C57C), Color(0xFF8BE8CD), Color(0xFFAAC5EA), Color(0xFFCBD5E1)];
 
-  String _fmtValue(double v) {
-    if (v >= 1e7) return '₹${(v / 1e7).toStringAsFixed(2)}Cr';
-    if (v >= 1e5) return '₹${(v / 1e5).toStringAsFixed(2)}L';
-    if (v >= 1e3) return '₹${(v / 1e3).toStringAsFixed(1)}K';
-    return '₹${v.toStringAsFixed(0)}';
+  String _formatValue(double value) {
+    if (!value.isFinite) return '—';
+    final digits = value.abs().toStringAsFixed(0);
+    final groups = <String>[];
+    var end = digits.length;
+    var size = 3;
+    while (end > 0) {
+      final start = (end - size).clamp(0, end).toInt();
+      groups.insert(0, digits.substring(start, end));
+      end = start;
+      size = 2;
+    }
+    return '${value < 0 ? '−' : ''}₹${groups.join(',')}';
   }
 
   @override
   Widget build(BuildContext context) {
+    final other = (total - active - filled - rejected).clamp(0, total).toInt();
+    final counts = [active, filled, rejected, if (other > 0) other];
+    final names = ['Active', 'Filled', 'Closed', if (other > 0) 'Other'];
     return Container(
-      margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(colors: [Color(0xF5FFFFFF), Color(0xDDE0F3F1)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        border: Border.all(color: const Color(0xFFBBDCD8)),
-        borderRadius: BorderRadius.circular(_T.r20),
-        boxShadow: const [BoxShadow(color: Color(0x10274A70), blurRadius: 18, offset: Offset(0, 5))],
-      ),
-      child: Column(children: [
-        // Top row: total + fill rate
-        Row(children: [
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('$total Orders Total',
-                style: const TextStyle(fontSize: 11, color: _T.onInk2,
-                    fontWeight: FontWeight.w600)),
+          gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+              colors: [Color(0xFF073F50), Color(0xFF087F83), Color(0xFF32659D)]),
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: const [BoxShadow(color: Color(0x26087F83), blurRadius: 14, offset: Offset(0, 5))]),
+      child: ClipRRect(borderRadius: BorderRadius.circular(14), child: Stack(children: [
+        Positioned(right: -50, top: -73, child: IgnorePointer(child: Container(width: 160, height: 160,
+            decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: Colors.white12),
+                boxShadow: const [BoxShadow(color: Color(0x0AFFFFFF), spreadRadius: 20), BoxShadow(color: Color(0x08FFFFFF), spreadRadius: 40)])))),
+        Padding(padding: const EdgeInsets.fromLTRB(13, 11, 13, 11), child: Column(children: [
+          Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Filled order value', style: TextStyle(color: _muted, fontSize: 10)),
+              const SizedBox(height: 4),
+              FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+                  child: Text(_formatValue(totalValue), style: _T.mono(size: 26, weight: FontWeight.w800, color: Colors.white))),
+            ])),
+            const SizedBox(width: 10),
+            Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(color: Colors.white.withValues(alpha: .10),
+                    border: Border.all(color: Colors.white24), borderRadius: BorderRadius.circular(8)),
+                child: Column(children: [
+                  const Text('FILL RATE', style: TextStyle(color: _muted, fontSize: 8, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 3),
+                  Text('$fillRate%', style: _T.mono(size: 19, weight: FontWeight.w800, color: const Color(0xFFB5F5DF))),
+                ])),
+          ]),
+          const SizedBox(height: 9),
+          Row(children: [const Text('Order distribution', style: TextStyle(color: _muted, fontSize: 10)),
+            const Spacer(), Text('$total orders', style: const TextStyle(color: _muted, fontSize: 10))]),
+          const SizedBox(height: 6),
+          LayoutBuilder(builder: (context, constraints) {
+            final visible = [for (var i = 0; i < counts.length; i++) if (counts[i] > 0) i];
+            final gapCount = (visible.length - 1).clamp(0, 3).toInt();
+            final available = (constraints.maxWidth - 2.0 * gapCount).clamp(0.0, constraints.maxWidth).toDouble();
+            final sum = counts.fold<int>(0, (a, b) => a + b);
+            return ClipRRect(borderRadius: BorderRadius.circular(3), child: SizedBox(
+              height: 5, width: constraints.maxWidth,
+              child: Stack(children: [
+                const Positioned.fill(child: ColoredBox(color: Colors.white12)),
+                for (var j = 0; j < visible.length; j++)
+                  AnimatedPositioned(key: ValueKey(visible[j]), duration: const Duration(milliseconds: 300),
+                      curve: Curves.easeOut,
+                      left: available * visible.take(j).fold<int>(0, (a, i) => a + counts[i]) / sum + j * 2.0,
+                      width: available * counts[visible[j]] / sum, top: 0, bottom: 0,
+                      child: DecoratedBox(decoration: BoxDecoration(color: _colors[visible[j]], borderRadius: BorderRadius.circular(2.5)))),
+              ]),
+            ));
+          }),
+          const SizedBox(height: 9),
+          Row(children: [for (var i = 0; i < counts.length; i++) Expanded(child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [Container(width: 6, height: 6, decoration: BoxDecoration(color: _colors[i], shape: BoxShape.circle)),
+              const SizedBox(width: 5), Flexible(child: Text(names[i], style: const TextStyle(color: _muted, fontSize: 10)))]),
             const SizedBox(height: 4),
-            Text(_fmtValue(totalValue),
-                style: _T.mono(size: 24, weight: FontWeight.w800, color: _T.onInk1)),
-            const SizedBox(height: 2),
-            const Text('Filled order value', style: TextStyle(fontSize: 11, color: _T.onInk2)),
-          ])),
-          // Fill rate ring
-          _FillRateRing(rate: fillRate),
-        ]),
-        const SizedBox(height: 14),
-        Container(height: 1, color: _T.divider),
-        const SizedBox(height: 12),
-        // Bottom row: active / filled / rejected chips
-        Row(children: [
-          _HeaderPill(label: 'Active', value: active, color: _T.warning),
-          const SizedBox(width: 8),
-          _HeaderPill(label: 'Filled', value: filled, color: _T.profit),
-          const SizedBox(width: 8),
-          _HeaderPill(label: 'Closed', value: rejected, color: _T.loss),
-        ]),
-      ]),
+            Text(counts[i].toString().padLeft(2, '0'), style: _T.mono(size: 16, weight: FontWeight.w800, color: Colors.white)),
+          ]))]),
+        ])),
+      ])),
     );
   }
 }
-
-class _FillRateRing extends StatelessWidget {
-  const _FillRateRing({required this.rate});
-  final int rate;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 72, height: 72,
-      child: Stack(alignment: Alignment.center, children: [
-        CircularProgressIndicator(
-          value: rate / 100,
-          strokeWidth: 5,
-          backgroundColor: _T.divider,
-          valueColor: const AlwaysStoppedAnimation(_T.profit),
-          strokeCap: StrokeCap.round,
-        ),
-        Column(mainAxisSize: MainAxisSize.min, children: [
-          Text('$rate%',
-              style: _T.mono(size: 16, weight: FontWeight.w800, color: _T.onInk1)),
-          const Text('fill', style: TextStyle(fontSize: 9, color: _T.onInk2,
-              fontWeight: FontWeight.w600)),
-        ]),
-      ]),
-    );
-  }
-}
-
-class _HeaderPill extends StatelessWidget {
-  const _HeaderPill({required this.label, required this.value, required this.color});
-  final String label;
-  final int value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(_T.r12),
-        ),
-        child: Column(children: [
-          Text('$value',
-              style: _T.mono(size: 17, weight: FontWeight.w800, color: color)),
-          const SizedBox(height: 2),
-          Text(label,
-              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600,
-                  color: color.withValues(alpha: 0.75))),
-        ]),
-      ),
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Order list (used inside each tab)
-// ─────────────────────────────────────────────────────────────────────────────
 
 class _OrderList extends StatelessWidget {
   const _OrderList({
@@ -472,43 +394,46 @@ class _OrderList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (orders.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 40),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Container(
-              width: 64, height: 64,
-              decoration: BoxDecoration(
-                color: _T.surface2,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: _T.divider),
-              ),
-              child: Icon(emptyIcon, size: 28, color: _T.t3),
+      return LayoutBuilder(builder: (context, constraints) => ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [ConstrainedBox(constraints: BoxConstraints(minHeight: constraints.maxHeight), child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 40),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Container(
+                  width: 64, height: 64,
+                  decoration: BoxDecoration(
+                    color: _T.surface2,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: _T.divider),
+                  ),
+                  child: Icon(emptyIcon, size: 28, color: _T.t3),
+                ),
+                const SizedBox(height: 16),
+                Text(emptyTitle,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
+                        color: _T.t1)),
+                const SizedBox(height: 6),
+                Text(emptySubtitle,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 13, color: _T.t2, height: 1.5)),
+              ]),
             ),
-            const SizedBox(height: 16),
-            Text(emptyTitle,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
-                    color: _T.t1)),
-            const SizedBox(height: 6),
-            Text(emptySubtitle,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13, color: _T.t2, height: 1.5)),
-          ]),
-        ),
-      );
+          ))]));
     }
 
     return ListView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
       itemCount: orders.length,
       itemBuilder: (ctx, i) {
         final order = orders[i];
         return TweenAnimationBuilder<double>(
           key: ValueKey(order.id),
-          duration: Duration(milliseconds: 200 + i * 35),
+          duration: Duration(milliseconds: 200 + i.clamp(0, 6).toInt() * 35),
           tween: Tween(begin: 0.0, end: 1.0),
           builder: (_, v, child) => Opacity(
-            opacity: v.clamp(0.0, 1.0),
+            opacity: v.clamp(0.0, 1.0).toDouble(),
             child: Transform.translate(
               offset: Offset(0, 12 * (1 - v)),
               child: child,
@@ -531,8 +456,13 @@ class _OrderList extends StatelessWidget {
 // Order card
 // ─────────────────────────────────────────────────────────────────────────────
 
+
 class _OrderCard extends StatefulWidget {
-  const _OrderCard({required this.order, this.onTap});
+  const _OrderCard({
+    required this.order,
+    this.onTap,
+  });
+
   final AlgoOrder order;
   final VoidCallback? onTap;
 
@@ -542,259 +472,603 @@ class _OrderCard extends StatefulWidget {
 
 class _OrderCardState extends State<_OrderCard>
     with SingleTickerProviderStateMixin {
+
   late final AnimationController _press;
   late final Animation<double> _scale;
 
   @override
   void initState() {
     super.initState();
-    _press = AnimationController(vsync: this,
-        duration: const Duration(milliseconds: 110));
-    _scale = Tween(begin: 1.0, end: 0.975).animate(
-        CurvedAnimation(parent: _press, curve: Curves.easeOut));
+
+    _press = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 110),
+    );
+
+    _scale = Tween<double>(
+      begin: 1.0,
+      end: 0.985,
+    ).animate(
+      CurvedAnimation(
+        parent: _press,
+        curve: Curves.easeOut,
+      ),
+    );
   }
 
   @override
-  void dispose() { _press.dispose(); super.dispose(); }
+  void dispose() {
+    _press.dispose();
+    super.dispose();
+  }
 
-  // ── Status config ──────────────────────────────────────────────────────────
-  ({Color accent, Color bg, Color text, String label, IconData icon}) get _sc {
+  // ─────────────────────────────────────────────
+  // Status configuration
+  // ─────────────────────────────────────────────
+
+  ({Color color, String label}) get _status {
+
     return switch (widget.order.status) {
-      OrderStatus.complete  => (
-      accent: _T.profit, bg: _T.profitBg, text: _T.profit,
-      label: 'FILLED', icon: Icons.check_circle_rounded),
-      OrderStatus.open      => (
-      accent: _T.warning, bg: _T.warningBg, text: _T.warning,
-      label: 'OPEN', icon: Icons.radio_button_checked_rounded),
-      OrderStatus.pending   => (
-      accent: _T.warning, bg: _T.warningBg, text: _T.warning,
-      label: 'PENDING', icon: Icons.hourglass_top_rounded),
-      OrderStatus.rejected  => (
-      accent: _T.loss, bg: _T.lossBg, text: _T.loss,
-      label: 'REJECTED', icon: Icons.cancel_rounded),
+      OrderStatus.complete => (
+      color: const Color(0xFF087F59),
+      label: 'FILLED',
+      ),
+
+      OrderStatus.open => (
+      color: const Color(0xFFA36308),
+      label: 'OPEN',
+      ),
+
+      OrderStatus.pending => (
+      color: const Color(0xFFA36308),
+      label: 'PENDING',
+      ),
+
+      OrderStatus.rejected => (
+      color: const Color(0xFFC43853),
+      label: 'REJECTED',
+      ),
+
       OrderStatus.cancelled => (
-      accent: _T.neutral, bg: _T.neutralBg, text: _T.neutral,
-      label: 'CANCELLED', icon: Icons.do_not_disturb_on_rounded),
-      OrderStatus.unknown   => (
-      accent: _T.neutral, bg: _T.neutralBg, text: _T.neutral,
-      label: 'UNKNOWN', icon: Icons.help_outline_rounded),
+      color: const Color(0xFF64748B),
+      label: 'CANCELLED',
+      ),
+
+      OrderStatus.unknown => (
+      color: const Color(0xFF64748B),
+      label: 'UNKNOWN',
+      ),
     };
   }
 
-  String _timeAgo(DateTime dt) {
-    final diff = DateTime.now().difference(dt);
-    if (diff.inSeconds < 60) return 'just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24)   return '${diff.inHours}h ago';
-    if (diff.inDays < 7)     return '${diff.inDays}d ago';
-    const m = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-    return '${dt.day} ${m[dt.month - 1]}';
+  // ─────────────────────────────────────────────
+  // Indian currency formatting
+  // No additional package required
+  // ─────────────────────────────────────────────
+
+  String _formatCurrency(double amount) {
+    if (!amount.isFinite) return '—';
+
+    final parts = amount.abs().toStringAsFixed(2).split('.');
+    final whole = parts[0];
+
+    String formatted;
+
+    if (whole.length <= 3) {
+      formatted = whole;
+    } else {
+      final lastThree = whole.substring(whole.length - 3);
+      String remaining = whole.substring(0, whole.length - 3);
+
+      final groups = <String>[];
+
+      while (remaining.length > 2) {
+        groups.insert(
+          0,
+          remaining.substring(remaining.length - 2),
+        );
+
+        remaining = remaining.substring(
+          0,
+          remaining.length - 2,
+        );
+      }
+
+      if (remaining.isNotEmpty) {
+        groups.insert(0, remaining);
+      }
+
+      formatted = '${groups.join(',')},$lastThree';
+    }
+
+    return '${amount < 0 ? '−' : ''}₹$formatted.${parts[1]}';
   }
+
+  // ─────────────────────────────────────────────
+  // Relative timestamp
+  // ─────────────────────────────────────────────
+
+  String _timeAgo(DateTime date) {
+    final diff = DateTime.now().difference(date);
+
+    if (diff.inSeconds < 60) {
+      return 'Just now';
+    }
+
+    if (diff.inMinutes < 60) {
+      return '${diff.inMinutes} min ago';
+    }
+
+    if (diff.inHours < 24) {
+      return '${diff.inHours}h ago';
+    }
+
+    if (diff.inDays < 7) {
+      return '${diff.inDays}d ago';
+    }
+
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr',
+      'May', 'Jun', 'Jul', 'Aug',
+      'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+
+    return '${date.day} ${months[date.month - 1]}';
+  }
+
+  // ─────────────────────────────────────────────
+  // LEDGER PRO CARD
+  // ─────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    final o   = widget.order;
-    final sc  = _sc;
-    final buy = o.isBuy;
+    final o = widget.order;
+    final status = _status;
+
+    final sideColor = o.isBuy
+        ? const Color(0xFF087F59)
+        : const Color(0xFFC43853);
+
     final orderValue = o.price * o.quantity;
 
     return GestureDetector(
-      onTapDown:    (_) => _press.forward(),
-      onTapUp:      (_) => _press.reverse(),
-      onTapCancel:  ()  => _press.reverse(),
-      onTap:        widget.onTap,
+      behavior: HitTestBehavior.opaque,
+
+      onTapDown: widget.onTap == null
+          ? null
+          : (_) => _press.forward(),
+
+      onTapUp: widget.onTap == null
+          ? null
+          : (_) => _press.reverse(),
+
+      onTapCancel: () => _press.reverse(),
+
+      onTap: widget.onTap,
+
       child: ScaleTransition(
         scale: _scale,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(_T.r20),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: Container(
-              decoration: _T.card(
-                border: o.status.isActive ? sc.accent.withValues(alpha: 0.35) : null,
-              ),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
 
-                // ── Accent bar (active orders only) ──────────────────────
-                if (o.status.isActive)
-                  Container(
-                    height: 3,
-                    decoration: BoxDecoration(
-                      color: sc.accent,
-                      borderRadius: const BorderRadius.vertical(top: Radius.circular(_T.r20)),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(
+            13, 12, 13, 10,
+          ),
+
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color(0xFCFFFFFF),
+                Color(0xF2F5FAFB),
+                Color(0xE8E8F3F4),
+              ],
+            ),
+
+            borderRadius: BorderRadius.circular(12),
+
+            border: Border.all(
+              color: const Color(0xFFD5E3E8),
+              width: 1,
+            ),
+
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0814253C),
+                blurRadius: 10,
+                offset: Offset(0, 3),
+              ),
+            ],
+          ),
+
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+
+              // ── Symbol and order value ──────
+
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+
+                  Expanded(
+                    flex: 5,
+                    child: Column(
+                      crossAxisAlignment:
+                      CrossAxisAlignment.start,
+
+                      children: [
+                        Text(
+                          o.symbol,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF14253C),
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+
+                        const SizedBox(height: 5),
+
+                        Wrap(
+                          spacing: 5,
+                          runSpacing: 4,
+                          crossAxisAlignment:
+                          WrapCrossAlignment.center,
+
+                          children: [
+                            Text(
+                              o.action.toUpperCase(),
+
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: sideColor,
+                                letterSpacing: 0.3,
+                              ),
+                            ),
+
+                            Text(
+                              '· ${o.exchange} · ${o.orderType}',
+
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                color: Color(0xFF64748B),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+
+                            if (o.paperTrade)
+                              Container(
+                                padding:
+                                const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 2,
+                                ),
+
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFFF1D9),
+                                  borderRadius:
+                                  BorderRadius.circular(4),
+                                ),
+
+                                child: const Text(
+                                  'PAPER',
+                                  style: TextStyle(
+                                    fontSize: 8,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFFA36308),
+                                    letterSpacing: 0.3,
+                                  ),
+                                ),
+                              ),
+
+                            // Executing broker attribution.
+                            if ((o.broker ?? '').isNotEmpty)
+                              Container(
+                                padding:
+                                const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE8EEF7),
+                                  borderRadius:
+                                  BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  NotificationRoutes.brokerLabel(
+                                          o.broker)
+                                      .toUpperCase(),
+                                  style: const TextStyle(
+                                    fontSize: 8,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF087F83),
+                                    letterSpacing: 0.3,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
 
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const SizedBox(width: 10),
 
-                    // ── Row 1: avatar + symbol + status chip ──────────────
-                    Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                      // Symbol avatar
-                      Container(
-                        width: 44, height: 44,
-                        decoration: BoxDecoration(
-                          color: sc.accent.withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: sc.accent.withValues(alpha: 0.18)),
+                  Expanded(
+                    flex: 4,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+
+                        const Text(
+                          'Order value',
+
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: Color(0xFF64748B),
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
-                        child: Center(
+
+                        const SizedBox(height: 4),
+
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+
                           child: Text(
-                            o.symbol.length >= 2 ? o.symbol.substring(0, 2) : o.symbol,
-                            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13,
-                                color: sc.accent, letterSpacing: 0.5),
+                            _formatCurrency(orderValue),
+
+                            style: const TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF14253C),
+                              letterSpacing: -0.7,
+                              fontFeatures: [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
 
-                      // Symbol + exchange
-                      Expanded(child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Row(children: [
-                          Text(o.symbol,
-                              style: const TextStyle(fontSize: 15,
-                                  fontWeight: FontWeight.w800, color: _T.t1)),
-                          const SizedBox(width: 7),
-                          // BUY / SELL badge
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: buy
-                                  ? _T.profitBg
-                                  : _T.lossBg,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(o.action.toUpperCase(),
-                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900,
-                                    color: buy ? _T.profit : _T.loss, letterSpacing: 0.5)),
-                          ),
-                          if (o.paperTrade) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: _T.warningBg,
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                    color: _T.warning.withValues(alpha: 0.3)),
-                              ),
-                              child: const Text('PAPER',
-                                  style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800,
-                                      color: _T.warning, letterSpacing: 0.5)),
-                            ),
-                          ],
-                        ]),
-                        const SizedBox(height: 2),
-                        Text('${o.exchange} · ${o.orderType}',
-                            style: const TextStyle(fontSize: 11, color: _T.t3)),
-                      ])),
+              const SizedBox(height: 11),
 
-                      // Status chip
+              Container(
+                height: 1,
+                color: const Color(0xFFD5E0ED),
+              ),
+
+              const SizedBox(height: 10),
+
+              // ── Compact financial metrics ──
+
+              Row(
+                children: [
+
+                  Expanded(
+                    flex: 2,
+                    child: _inlineMetric(
+                      label: 'Qty',
+                      value: '${o.quantity}',
+                    ),
+                  ),
+
+                  const SizedBox(width: 6),
+
+                  Expanded(
+                    flex: 4,
+                    child: _inlineMetric(
+                      label: 'Price',
+                      value: _formatCurrency(o.price),
+                    ),
+                  ),
+
+                  const SizedBox(width: 8),
+
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        width: 6,
+                        height: 6,
+
                         decoration: BoxDecoration(
-                          color: sc.bg,
-                          borderRadius: BorderRadius.circular(20),
+                          color: status.color,
+                          shape: BoxShape.circle,
                         ),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Icon(sc.icon, size: 10, color: sc.text),
-                          const SizedBox(width: 4),
-                          Text(sc.label,
-                              style: TextStyle(fontSize: 10,
-                                  fontWeight: FontWeight.w800, color: sc.text,
-                                  letterSpacing: 0.3)),
-                        ]),
                       ),
-                    ]),
 
-                    const SizedBox(height: 14),
-                    Divider(height: 1, color: _T.divider),
-                    const SizedBox(height: 12),
+                      const SizedBox(width: 5),
 
-                    // ── Row 2: metrics ────────────────────────────────────
-                    Row(children: [
-                      _Metric(label: 'QTY', value: '${o.quantity}'),
-                      _vSep(),
-                      _Metric(
-                        label: 'PRICE',
-                        value: '₹${o.price.toStringAsFixed(2)}',
-                        valueColor: _T.primary,
-                      ),
-                      _vSep(),
-                      _Metric(
-                        label: 'VALUE',
-                        value: _fmtValue(orderValue),
-                        valueColor: _T.t1,
-                      ),
-                      const Spacer(),
-                      // Timestamp
-                      Row(children: [
-                        const Icon(Icons.access_time_rounded, size: 11, color: _T.t3),
-                        const SizedBox(width: 4),
-                        Text(_timeAgo(o.placedAt),
-                            style: const TextStyle(fontSize: 11, color: _T.t3)),
-                      ]),
-                    ]),
+                      Text(
+                        status.label,
 
-                    // ── Rejection reason ──────────────────────────────────
-                    if (o.rejectionReason != null && o.rejectionReason!.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                        decoration: BoxDecoration(
-                          color: _T.lossBg,
-                          borderRadius: BorderRadius.circular(_T.r12),
-                          border: Border.all(color: _T.loss.withValues(alpha: 0.2)),
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                          color: status.color,
+                          letterSpacing: 0.25,
                         ),
-                        child: Row(children: [
-                          const Icon(Icons.error_outline_rounded, size: 13, color: _T.loss),
-                          const SizedBox(width: 8),
-                          Expanded(child: Text(o.rejectionReason!,
-                              style: const TextStyle(fontSize: 12, color: _T.loss,
-                                  fontWeight: FontWeight.w500, height: 1.4))),
-                        ]),
                       ),
                     ],
+                  ),
+                ],
+              ),
 
-                    // ── "Tap to manage" hint ──────────────────────────────
-                    if (o.status.isActive && widget.onTap != null) ...[
-                      const SizedBox(height: 10),
-                      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: _T.primary.withValues(alpha: 0.07),
-                            borderRadius: BorderRadius.circular(20),
+              // ── Rejection information ───────
+
+              if (o.rejectionReason != null &&
+                  o.rejectionReason!.trim().isNotEmpty) ...[
+
+                const SizedBox(height: 10),
+
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 8,
+                  ),
+
+                  decoration: BoxDecoration(
+                    color: const Color(0x08C43853),
+
+                    borderRadius: BorderRadius.circular(6),
+
+                    border: Border.all(
+                      color: const Color(0x18C43853),
+                    ),
+                  ),
+
+                  child: Row(
+                    crossAxisAlignment:
+                    CrossAxisAlignment.start,
+
+                    children: [
+
+                      const Icon(
+                        Icons.info_outline_rounded,
+                        size: 14,
+                        color: Color(0xFFC43853),
+                      ),
+
+                      const SizedBox(width: 7),
+
+                      Expanded(
+                        child: Text(
+                          o.rejectionReason!,
+
+                          style: const TextStyle(
+                            fontSize: 11,
+                            height: 1.35,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFFC43853),
                           ),
-                          child: Row(mainAxisSize: MainAxisSize.min, children: [
-                            const Icon(Icons.touch_app_rounded, size: 12, color: _T.primary),
-                            const SizedBox(width: 5),
-                            const Text('Tap to cancel',
-                                style: TextStyle(fontSize: 11,
-                                    fontWeight: FontWeight.w700, color: _T.primary)),
-                          ]),
                         ),
-                      ]),
+                      ),
                     ],
-                  ]),
+                  ),
                 ),
-              ]),
-            ),
+              ],
+
+              const SizedBox(height: 9),
+
+              // ── Minimal action footer ───────
+
+              Row(
+                children: [
+
+                  const Icon(
+                    Icons.access_time_rounded,
+                    size: 12,
+                    color: Color(0xFF64748B),
+                  ),
+
+                  const SizedBox(width: 5),
+
+                  Text(
+                    _timeAgo(o.placedAt),
+
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: Color(0xFF64748B),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+
+                  const Spacer(),
+
+                  if (widget.onTap != null)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+
+                        Text(
+                          o.status.isActive
+                              ? 'Manage order'
+                              : 'View details',
+
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF087F83),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+
+                        const SizedBox(width: 3),
+
+                        const Icon(
+                          Icons.chevron_right_rounded,
+                          size: 15,
+                          color: Color(0xFF087F83),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
       ),
     );
   }
 
-  static String _fmtValue(double v) {
-    if (v >= 1e7) return '₹${(v / 1e7).toStringAsFixed(1)}Cr';
-    if (v >= 1e5) return '₹${(v / 1e5).toStringAsFixed(1)}L';
-    if (v >= 1e3) return '₹${(v / 1e3).toStringAsFixed(0)}K';
-    return '₹${v.toStringAsFixed(0)}';
+  // ─────────────────────────────────────────────
+  // Inline quantity / price helper
+  // ─────────────────────────────────────────────
+
+  Widget _inlineMetric({
+    required String label,
+    required String value,
+  }) {
+    return Row(
+      children: [
+
+        Text(
+          label,
+
+          style: const TextStyle(
+            fontSize: 10.5,
+            color: Color(0xFF64748B),
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+
+        const SizedBox(width: 5),
+
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+
+            child: Text(
+              value,
+
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF14253C),
+                fontFeatures: [
+                  FontFeature.tabularFigures(),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
+
 
 class _Metric extends StatelessWidget {
   const _Metric({required this.label, required this.value, this.valueColor});
@@ -807,9 +1081,9 @@ class _Metric extends StatelessWidget {
       Text(label, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700,
           color: _T.t3, letterSpacing: 0.5)),
       const SizedBox(height: 2),
-      Text(value, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800,
-          color: valueColor ?? _T.t2,
-          fontFeatures: const [FontFeature.tabularFigures()])),
+      FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+          child: Text(value, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800,
+              color: valueColor ?? _T.t1, fontFeatures: const [FontFeature.tabularFigures()]))),
     ]);
   }
 }
@@ -869,7 +1143,7 @@ class _OrderDetailSheet extends StatelessWidget {
           ),
           padding: EdgeInsets.fromLTRB(
               20, 0, 20, MediaQuery.of(ctx).padding.bottom + 24),
-          child: Column(mainAxisSize: MainAxisSize.min,
+          child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start, children: [
 
                 // Handle
@@ -941,6 +1215,12 @@ class _OrderDetailSheet extends StatelessWidget {
                         value: o.status.value.toUpperCase(),
                         valueColor: _statusColor(o.status)),
                     _divider(),
+                    _SheetRow(
+                        label: 'Broker',
+                        value: (o.broker ?? '').isEmpty
+                            ? '—'
+                            : NotificationRoutes.brokerLabel(o.broker)),
+                    _divider(),
                     _SheetRow(label: 'Quantity', value: '${o.quantity}'),
                     _divider(),
                     _SheetRow(label: 'Price',
@@ -992,8 +1272,8 @@ class _OrderDetailSheet extends StatelessWidget {
                           ? _T.loss.withValues(alpha: 0.5)
                           : _T.loss,
                       shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(16)),
-                      padding: const EdgeInsets.symmetric(vertical: 16),
+                          borderRadius: BorderRadius.circular(9)),
+                      padding: const EdgeInsets.symmetric(vertical: 13),
                     ),
                     onPressed: cancelling ? null : () {
                       if (o.angelOrderId == null || o.angelOrderId!.isEmpty) {
@@ -1007,16 +1287,15 @@ class _OrderDetailSheet extends StatelessWidget {
                       ctx.read<OrderCubit>().cancelOrder(o.angelOrderId!);
                     },
                     icon: cancelling
-                        ? const SizedBox(width: 16, height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2,
-                            color: Colors.white))
+                        ? Shimmer.fromColors(baseColor: Colors.white54, highlightColor: Colors.white,
+                        child: const Icon(Icons.hourglass_top_rounded, size: 18))
                         : const Icon(Icons.cancel_outlined, size: 18),
                     label: Text(cancelling ? 'Cancelling…' : 'Cancel Order',
                         style: const TextStyle(fontSize: 15,
                             fontWeight: FontWeight.w800)),
                   ),
                 ),
-              ]),
+              ])),
         );
       },
     );
@@ -1070,15 +1349,15 @@ class _SheetRow extends StatelessWidget {
         Text(label,
             style: const TextStyle(fontSize: 13, color: _T.t2,
                 fontWeight: FontWeight.w500)),
-        const Spacer(),
-        Text(value,
+        const SizedBox(width: 12),
+        Expanded(child: Text(value, textAlign: TextAlign.end,
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
               color: valueColor ?? _T.t1,
               fontFamily: mono ? 'monospace' : null,
               letterSpacing: mono ? -0.3 : null,
-            )),
+            ))),
       ]),
     );
   }

@@ -497,6 +497,7 @@ class _CSS extends State<CreateStrategyScreen> {
   final _lockAtCtrl       = TextEditingController(); // lock-at ₹ level
   String _timeExit        = 'Square off at 3:15 PM';
   bool   _trailSl         = false;
+  final _trailSlPctCtrl   = TextEditingController(text: '1');  // default 1 % trail
   bool   _paperTrade      = false;
 
   // ── Deploy duration — how long the strategy stays in "watching" ────────────
@@ -732,6 +733,8 @@ class _CSS extends State<CreateStrategyScreen> {
       if (lockAt  != null) _lockAtCtrl.text        = '$lockAt';
       if (lockMin != null) _lockedProfitCtrl.text  = '$lockMin';
       _trailSl    = d['trailing_sl']   as bool?   ?? _trailSl;
+      final trailPct = d['trailing_sl_value'] as num?;
+      if (trailPct != null && trailPct > 0) _trailSlPctCtrl.text = '$trailPct';
       _paperTrade = d['paper_trade']   as bool?   ?? _paperTrade;
       _timeExit   = d['time_exit']     as String? ?? _timeExit;
       _deployDuration = d['deploy_duration'] as String? ?? _deployDuration;
@@ -775,7 +778,7 @@ class _CSS extends State<CreateStrategyScreen> {
     _slCtrl.dispose(); _tgtCtrl.dispose(); _maxLossCtrl.dispose();
     _capitalCtrl.dispose(); _lotsCtrl.dispose(); _pctCapCtrl.dispose();
     _sharesCtrl.dispose(); _lockedProfitCtrl.dispose(); _lockAtCtrl.dispose();
-    _entryTriggerPriceCtrl.dispose();
+    _entryTriggerPriceCtrl.dispose(); _trailSlPctCtrl.dispose();
     super.dispose();
   }
 
@@ -944,11 +947,29 @@ class _CSS extends State<CreateStrategyScreen> {
 
     // Compute flat ₹ entry/target/SL from prefillPrice or live price
     final liveSpotValue = _liveSpot(sym);
-    final slPct    = double.tryParse(_slCtrl.text.trim());
-    final tgtPct   = double.tryParse(_tgtCtrl.text.trim());
     final entryPrice = widget.prefillPrice ?? liveSpotValue;
-    final slAbs    = (slPct  != null && entryPrice > 0) ? entryPrice * (1 - slPct  / 100) : null;
-    final tgtAbs   = (tgtPct != null && entryPrice > 0) ? entryPrice * (1 + tgtPct / 100) : null;
+
+    // Parse the raw user input (could be % or ₹ depending on _slMode/_tgtMode)
+    final slInput  = double.tryParse(_slCtrl.text.trim());
+    final tgtInput = double.tryParse(_tgtCtrl.text.trim());
+
+    // Normalise to percentage values for sl_pct / target_pct (always stored as %).
+    // When the user typed a raw ₹ amount, back-calculate the % from entryPrice.
+    final double? slPct = _slMode == '₹'
+        ? (slInput  != null && entryPrice > 0 ? (slInput  / entryPrice * 100) : null)
+        : slInput;
+    final double? tgtPct = _tgtMode == '₹'
+        ? (tgtInput != null && entryPrice > 0 ? (tgtInput / entryPrice * 100) : null)
+        : tgtInput;
+
+    // Pre-compute absolute ₹ values for analysis.stoploss / analysis.target.
+    // These are what the engine reads directly; sl_pct/target_pct are the fallback.
+    final double? slAbs = _slMode == '₹'
+        ? slInput
+        : (slPct  != null && entryPrice > 0 ? entryPrice * (1 - slPct  / 100) : null);
+    final double? tgtAbs = _tgtMode == '₹'
+        ? tgtInput
+        : (tgtPct != null && entryPrice > 0 ? entryPrice * (1 + tgtPct / 100) : null);
 
     // Entry trigger fields — what the engine evaluates every minute
     final triggerPrice = double.tryParse(_entryTriggerPriceCtrl.text.trim());
@@ -1006,7 +1027,7 @@ class _CSS extends State<CreateStrategyScreen> {
       // ── trailing SL ───────────────────────────────────────────────────────
       'trailing_sl_enabled': _trailSl,
       'trailing_sl_mode':    'pct',
-      'trailing_sl_value':   0,
+      'trailing_sl_value':   _trailSl ? (double.tryParse(_trailSlPctCtrl.text.trim()) ?? 1.0) : 0.0,
 
       // ── risk / exit fields (both flat % and computed ₹) ──────────────────
       if (isOpt)  'expiry':     _expiry,
@@ -1194,8 +1215,17 @@ class _CSS extends State<CreateStrategyScreen> {
   }
 
   bool get _readyToDeploy => _completionScore >= 80;
+
   @override
-  Widget build(BuildContext context) => PopScope(
+  Widget build(BuildContext context) {
+    // Resolve limit reason once so we can pass it down to the ActionCard and
+    // the top banner without calling context.read<> multiple times.
+    final ent = context.watch<EntitlementCubit>().state;
+    final _strategyBlockReason = _editing ? null : ent.strategyLimitReason;
+    return _buildScaffold(context, strategyBlockReason: _strategyBlockReason);
+  }
+
+  Widget _buildScaffold(BuildContext context, {required String? strategyBlockReason}) => PopScope(
     canPop: false,
     onPopInvokedWithResult: (didPop, _) { if (!didPop) _back(); },
     child: Scaffold(
@@ -1216,6 +1246,12 @@ class _CSS extends State<CreateStrategyScreen> {
               padding: const EdgeInsets.fromLTRB(16, 18, 16, 32),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
+                  // ── Subscription limit banner (create mode only) ───────────────
+                  if (strategyBlockReason != null) ...[
+                    _SubscriptionLimitBanner(reason: strategyBlockReason),
+                    const SizedBox(height: 16),
+                  ],
+
                   // ── Strategy type ──────────────────────────────────────────────
                   _TypeSelector(
                     selected: _stratType,
@@ -1307,8 +1343,9 @@ class _CSS extends State<CreateStrategyScreen> {
                     readyToDeploy: _readyToDeploy,
                     saving: _saving,
                     isEditing: _editing,
-                    onSaveDraft: _saving ? null : _saveDraft,
-                    onDeploy: _saving ? null : _deployNow,
+                    subscriptionBlockReason: strategyBlockReason,
+                    onSaveDraft: (_saving || strategyBlockReason != null) ? null : _saveDraft,
+                    onDeploy: (_saving || strategyBlockReason != null) ? null : _deployNow,
                   ),
                 ]),
               ),
@@ -1745,6 +1782,15 @@ class _CSS extends State<CreateStrategyScreen> {
               SizedBox(height: 20, child: Switch.adaptive(value: _trailSl, onChanged: (v) => setState(() => _trailSl = v), activeColor: _K.primary)),
             ]),
           ),
+          if (_trailSl) ...[
+            const SizedBox(height: 8),
+            _NumField(
+              ctrl:   _trailSlPctCtrl,
+              label:  'Trail distance',
+              hint:   '1.0',
+              suffix: '% of price',
+            ),
+          ],
         ])),
       ]),
 
@@ -1774,6 +1820,11 @@ class _CSS extends State<CreateStrategyScreen> {
           onTap:    () => setState(() => _sqOffBehaviour = 'partial'),
         )),
       ]),
+      const SizedBox(height: 6),
+      const Text(
+        '⚠ Partial exit is saved but not yet enforced by the live engine — both modes currently close all legs together.',
+        style: TextStyle(fontSize: 10, color: _K.warning, height: 1.4),
+      ),
 
       const SizedBox(height: 14),
 
@@ -2252,19 +2303,26 @@ class _ActionCard extends StatelessWidget {
     required this.isEditing,
     required this.onSaveDraft,
     required this.onDeploy,
+    this.subscriptionBlockReason,
   });
   final int score;
   final List<String> pendingItems;
   final bool readyToDeploy, saving, isEditing;
   final VoidCallback? onSaveDraft, onDeploy;
+  final String? subscriptionBlockReason;
 
   @override
   Widget build(BuildContext context) {
+    final blocked = subscriptionBlockReason != null;
     final pct = score / 100.0;
-    final statusLabel = score >= 80 ? 'Ready to deploy'
+    final statusLabel = blocked
+        ? 'Plan limit reached'
+        : score >= 80 ? 'Ready to deploy'
         : score >= 40 ? 'In progress'
         : 'Just started';
-    final statusColor = score >= 80 ? _K.profit
+    final statusColor = blocked
+        ? _K.warning
+        : score >= 80 ? _K.profit
         : score >= 40 ? _K.warning
         : _K.t3;
 
@@ -2274,14 +2332,18 @@ class _ActionCard extends StatelessWidget {
         gradient: _K.glass,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: readyToDeploy ? _K.profit.withValues(alpha: 0.35) : _K.divider,
-          width: readyToDeploy ? 1.5 : 1,
+          color: blocked
+              ? _K.warning.withValues(alpha: 0.5)
+              : readyToDeploy ? _K.profit.withValues(alpha: 0.35) : _K.divider,
+          width: (blocked || readyToDeploy) ? 1.5 : 1,
         ),
         boxShadow: [
           BoxShadow(
-            color: readyToDeploy
-                ? _K.profit.withValues(alpha: 0.10)
-                : const Color(0xFF1E3A8A).withValues(alpha: 0.06),
+            color: blocked
+                ? _K.warning.withValues(alpha: 0.08)
+                : readyToDeploy
+                    ? _K.profit.withValues(alpha: 0.10)
+                    : const Color(0xFF1E3A8A).withValues(alpha: 0.06),
             blurRadius: 16, offset: const Offset(0, 4),
           ),
         ],
@@ -2367,7 +2429,7 @@ class _ActionCard extends StatelessWidget {
           ),
         ],
 
-        if (readyToDeploy) ...[
+        if (readyToDeploy && !blocked) ...[
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -2390,64 +2452,104 @@ class _ActionCard extends StatelessWidget {
         const SizedBox(height: 16),
 
         // ── Buttons ───────────────────────────────────────────────────────────
-        // Save Draft — always available, secondary style
+        // Save Draft — disabled when plan limit is hit
         GestureDetector(
-          onTap: onSaveDraft,
+          onTap: blocked ? null : onSaveDraft,
           child: Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(vertical: 14),
             decoration: BoxDecoration(
-              color: saving ? _K.surfaceAlt : _K.surface,
+              color: (saving || blocked) ? _K.surfaceAlt : _K.surface,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _K.divider, width: 1.5),
+              border: Border.all(color: blocked ? _K.warning.withValues(alpha: 0.4) : _K.divider, width: 1.5),
             ),
             child: Center(child: saving
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: _K.t3))
                 : Row(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.save_outlined, size: 16, color: _K.t2),
+              Icon(blocked ? Icons.lock_outline_rounded : Icons.save_outlined, size: 16, color: blocked ? _K.warning : _K.t2),
               const SizedBox(width: 8),
               Text(isEditing ? 'Update Draft' : 'Save as Draft',
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: _K.t2)),
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: blocked ? _K.warning : _K.t2)),
             ]),
             ),
           ),
         ),
         const SizedBox(height: 10),
 
-        // Deploy Now — primary, glows green when ready
+        // Deploy Now — primary, glows green when ready; locked when plan limit hit
         GestureDetector(
-          onTap: readyToDeploy ? onDeploy : null,
+          onTap: (readyToDeploy && !blocked) ? onDeploy : null,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 250),
             width: double.infinity,
             padding: const EdgeInsets.symmetric(vertical: 14),
             decoration: BoxDecoration(
-              gradient: readyToDeploy
+              gradient: (readyToDeploy && !blocked)
                   ? const LinearGradient(
                 colors: [Color(0xFF16A34A), Color(0xFF15803D)],
                 begin: Alignment.topLeft, end: Alignment.bottomRight,
               )
                   : LinearGradient(colors: [_K.t4, _K.t4]),
               borderRadius: BorderRadius.circular(10),
-              boxShadow: readyToDeploy ? [
+              boxShadow: (readyToDeploy && !blocked) ? [
                 BoxShadow(color: _K.profit.withValues(alpha: 0.35), blurRadius: 16, offset: const Offset(0, 6)),
               ] : [],
             ),
             child: Center(child: saving
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                 : Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(readyToDeploy ? '🚀' : '🔒', style: const TextStyle(fontSize: 16)),
+              Text(blocked ? '🔒' : readyToDeploy ? '🚀' : '🔒', style: const TextStyle(fontSize: 16)),
               const SizedBox(width: 8),
               Text(
-                readyToDeploy ? 'Deploy Live' : 'Complete strategy to deploy',
+                blocked
+                    ? 'Plan limit reached — upgrade to deploy'
+                    : readyToDeploy ? 'Deploy Live' : 'Complete strategy to deploy',
                 style: TextStyle(
                   fontSize: 14, fontWeight: FontWeight.w800,
-                  color: readyToDeploy ? Colors.white : _K.t3,
+                  color: (readyToDeploy && !blocked) ? Colors.white : _K.t3,
                 ),
               ),
             ]),
             ),
           ),
+        ),
+      ]),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Subscription limit banner — shown at the top of the create screen when the
+// user has hit their strategy creation quota.
+// ─────────────────────────────────────────────────────────────────────────────
+class _SubscriptionLimitBanner extends StatelessWidget {
+  const _SubscriptionLimitBanner({required this.reason});
+  final String reason;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF7ED),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFFBBF24).withValues(alpha: 0.6), width: 1.5),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Icon(Icons.lock_outline_rounded, size: 20, color: Color(0xFFA36308)),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text(
+              'Strategy limit reached',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFFA36308)),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              reason,
+              style: const TextStyle(fontSize: 12, color: Color(0xFF92400E), height: 1.4),
+            ),
+          ]),
         ),
       ]),
     );

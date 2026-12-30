@@ -1,4 +1,5 @@
 export 'user_repository.dart';
+export 'dashboard_repository.dart';
 export 'plan_repository.dart';
 export 'subscription_repository.dart';
 export 'signal_repository.dart';

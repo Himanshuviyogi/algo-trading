@@ -1,3 +1,4 @@
+import { WorkspaceHeading, MetricRail, RecordWorkspace } from '@/components/ui/Workspace'
 import { useState, useEffect } from 'react'
 import {
   collection, query, orderBy, limit, onSnapshot,
@@ -78,11 +79,11 @@ function roleBadge(role?: string | null) {
   if (!role || role === 'entry') return null
   const map: Record<string, string> = {
     exit:           'bg-purple-600/15 text-purple-400',
-    bracket_sl:     'bg-red-600/15 text-red-400',
-    bracket_target: 'bg-emerald-600/15 text-emerald-400',
+    bracket_sl:     'bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]',
+    bracket_target: 'bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]',
   }
   return (
-    <span className={cn('rounded-full px-2 py-0.5 text-[9px] font-bold uppercase', map[role] ?? 'bg-gray-700 text-gray-400')}>
+    <span className={cn('rounded-full px-2 py-0.5 text-[9px] font-bold uppercase', map[role] ?? 'bg-[hsl(var(--muted))] text-[hsl(var(--muted-foreground))]')}>
       {role.replace('_', ' ')}
     </span>
   )
@@ -109,68 +110,65 @@ export default function OrdersPage() {
   return (
     <div className="space-y-5">
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-white">Orders</h1>
-          <p className="mt-0.5 text-xs text-gray-500">
-            {orders.length} shown · {counts.active} active · {counts.complete} complete · {counts.rejected} rejected/cancelled
-          </p>
-        </div>
-        <div className="flex items-center gap-1.5 rounded-lg border border-emerald-800 bg-emerald-950/30 px-3 py-1.5">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-          <span className="text-[11px] font-semibold text-emerald-400">Live stream</span>
-        </div>
-      </div>
+      <WorkspaceHeading title="Orders" description="Track broker order execution and status." icon={Layers}>
+        <span className="workspace-live">Order stream</span>
+      </WorkspaceHeading>
+      <MetricRail loading={loading} items={[
+        { label: 'Orders shown', value: orders.length },
+        { label: 'Open / pending', value: counts.active, tone: 'brand' },
+        { label: 'Complete', value: counts.complete, tone: 'positive' },
+        { label: 'Rejected / cancelled', value: counts.rejected, tone: 'negative' },
+      ]} />
 
+      <RecordWorkspace title="Execution ledger" count={orders.length} loading={loading} onReset={() => { setSearch(''); setFilterStatus('all'); setFilterAction('all') }}>
       {/* Filters */}
-      <div className="flex flex-wrap gap-2">
+      <div className="workspace-filters">
         <div className="relative min-w-[220px]">
-          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500" />
+          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
           <input value={search} onChange={e => setSearch(e.target.value)}
             placeholder="Symbol or user UID…"
-            className="w-full rounded-lg border border-gray-700 bg-gray-800 py-2 pl-9 pr-3 text-sm text-white placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+            className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] py-2 pl-9 pr-3 text-sm text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]" />
         </div>
 
         <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)}
-          className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          className="rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-3 py-2 text-sm text-[hsl(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]">
           {STATUS_OPTIONS.map(s => <option key={s} value={s}>{s === 'all' ? 'All Status' : s}</option>)}
         </select>
 
         <select value={filterAction} onChange={e => setFilterAction(e.target.value)}
-          className="rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          className="rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-3 py-2 text-sm text-[hsl(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]">
           {ACTION_OPTIONS.map(a => <option key={a} value={a}>{a === 'all' ? 'All Actions' : a}</option>)}
         </select>
       </div>
 
       {/* Error */}
       {error && (
-        <div className="flex items-center gap-2 rounded-lg border border-red-800 bg-red-950 px-4 py-3 text-sm text-red-300">
+        <div className="flex items-center gap-2 rounded-lg border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] px-4 py-3 text-sm text-[hsl(var(--loss))]">
           <AlertTriangle className="h-4 w-4 shrink-0" /> {error}
         </div>
       )}
 
       {/* Table */}
-      <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
+      <div className="record-body overflow-hidden">
         {loading ? (
           <div className="space-y-px">
             {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="h-14 animate-pulse bg-gray-800/60" style={{ opacity: 1 - i * 0.1 }} />
+              <div key={i} className="h-14 aurora-shimmer bg-[hsl(var(--muted)/0.6)]" style={{ opacity: 1 - i * 0.1 }} />
             ))}
           </div>
         ) : orders.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 py-16 text-gray-600">
+          <div className="flex flex-col items-center gap-2 py-16 text-[hsl(var(--muted-foreground))]">
             <Layers className="h-8 w-8" />
             <p className="text-sm">No orders match your filters</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table aria-label="Execution ledger" className="w-full text-sm">
               <thead>
-                <tr className="border-b border-gray-800 text-left text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                <tr className="border-b border-[hsl(var(--border))] text-left text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
                   <th className="px-4 py-3">Symbol</th>
                   <th className="px-4 py-3">User</th>
-                  <th className="px-4 py-3">Action</th>
+                  <th className="px-4 py-3">Side</th>
                   <th className="px-4 py-3">Qty × Price</th>
                   <th className="px-4 py-3">Type</th>
                   <th className="px-4 py-3">Angel ID</th>
@@ -178,47 +176,47 @@ export default function OrdersPage() {
                   <th className="px-4 py-3">Placed</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-800">
+              <tbody className="divide-y divide-[hsl(var(--border))]">
                 {orders.map(o => (
-                  <tr key={o.id} className="hover:bg-gray-800/40 transition-colors">
-                    <td className="px-4 py-3">
+                  <tr key={o.id} className="hover:bg-[hsl(var(--muted)/0.4)] transition-colors">
+                    <td data-label="Symbol" className="px-4 py-3">
                       <div>
-                        <span className="font-semibold text-white">{o.symbol}</span>
-                        <span className="ml-1.5 text-[10px] text-gray-600">{o.exchange}</span>
+                        <span className="font-semibold text-[hsl(var(--foreground))]">{o.symbol}</span>
+                        <span className="ml-1.5 text-[10px] text-[hsl(var(--muted-foreground))]">{o.exchange}</span>
                       </div>
                       {roleBadge(o.order_role)}
                     </td>
-                    <td className="px-4 py-3">
-                      <span className="font-mono text-xs text-gray-400">{o.user_id?.slice(0, 12)}…</span>
+                    <td data-label="User" className="px-4 py-3">
+                      <span className="font-mono text-xs text-[hsl(var(--muted-foreground))]">{o.user_id?.slice(0, 12)}…</span>
                     </td>
-                    <td className="px-4 py-3">
+                    <td data-label="Side" className="px-4 py-3">
                       <span className={cn(
                         'rounded px-2 py-0.5 text-xs font-bold',
-                        o.action === 'BUY' ? 'bg-emerald-600/15 text-emerald-400' : 'bg-red-600/15 text-red-400',
+                        o.action === 'BUY' ? 'bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]' : 'bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]',
                       )}>
                         {o.action}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-gray-200">
+                    <td data-label="Qty × Price" className="px-4 py-3 text-[hsl(var(--foreground))]">
                       {o.quantity} × ₹{o.price?.toFixed(2)}
                     </td>
-                    <td className="px-4 py-3 text-xs text-gray-500">{o.order_type}</td>
-                    <td className="px-4 py-3">
+                    <td data-label="Type" className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))]">{o.order_type}</td>
+                    <td data-label="Angel ID" className="px-4 py-3">
                       {o.angel_order_id
-                        ? <span className="font-mono text-xs text-indigo-400">{o.angel_order_id}</span>
-                        : <span className="text-xs text-gray-700">—</span>}
+                        ? <span className="font-mono text-xs text-[hsl(var(--primary))]">{o.angel_order_id}</span>
+                        : <span className="text-xs text-[hsl(var(--muted-foreground))]">—</span>}
                     </td>
-                    <td className="px-4 py-3">
+                    <td data-label="Status" className="px-4 py-3">
                       <div className="space-y-1">
                         {statusBadge(o.status)}
                         {o.rejection_reason && (
-                          <p className="text-[10px] text-red-400 max-w-[180px] truncate" title={o.rejection_reason}>
+                          <p className="text-[10px] text-[hsl(var(--loss))] max-w-[180px] truncate" title={o.rejection_reason}>
                             {o.rejection_reason}
                           </p>
                         )}
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-xs text-gray-500 whitespace-nowrap">
+                    <td data-label="Placed" className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))] whitespace-nowrap">
                       {fmtDate(o.placed_at as Parameters<typeof fmtDate>[0])}
                     </td>
                   </tr>
@@ -228,6 +226,8 @@ export default function OrdersPage() {
           </div>
         )}
       </div>
+      </RecordWorkspace>
+
     </div>
   )
 }

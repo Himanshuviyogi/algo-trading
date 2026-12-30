@@ -1,75 +1,57 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper function to check if user is authenticated
+
     function isAuthenticated() {
       return request.auth != null;
     }
-    
-    // Helper function to check if user is admin
+
+    // Admin check: uid must exist as a doc in the admins collection.
+    // No custom claim required.
     function isAdmin() {
-      return isAuthenticated() && request.auth.token.admin == true;
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
-    
-    // Admins collection — a signed-in user may GET (probe) a single doc so the
-    // client-side admin gate can check their own entry without the custom
-    // claim; listing (enumerating all admins) and writes stay admin-only.
+
+    // Admins collection — any signed-in user may read their own doc (self-check).
+    // Listing and writes are admin-only.
     match /admins/{adminId} {
       allow get:   if isAuthenticated();
       allow list:  if isAdmin();
       allow write: if isAdmin();
     }
 
-    // Users collection — users can only read their own profile
+    // Users collection
     match /users/{userId} {
-      allow read: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+      allow read:  if isAuthenticated() && (request.auth.uid == userId || isAdmin());
       allow write: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
 
-      // Broker connections — each user can only read/write their own credentials
       match /broker_connections/{brokerId} {
         allow read:  if isAuthenticated() && request.auth.uid == userId;
         allow write: if isAuthenticated() && request.auth.uid == userId;
       }
 
-      // Strategies — each user reads/creates/updates/deletes their own only.
-      // Firebase Functions and the price server write via Admin SDK (bypasses rules),
-      // so the engine can update status, pnl, entry/exit fields without client auth.
       match /strategies/{strategyId} {
-        // Read: only the owner
         allow read:   if isAuthenticated() && request.auth.uid == userId;
-
-        // Create: owner only, and the user_id field must match their uid
         allow create: if isAuthenticated()
                       && request.auth.uid == userId
                       && request.resource.data.user_id == request.auth.uid;
-
-        // Update: owner can edit their own strategy
-        // (engine updates via Admin SDK so this rule only affects Flutter client)
         allow update: if isAuthenticated() && request.auth.uid == userId;
-
-        // Delete: owner only
         allow delete: if isAuthenticated() && request.auth.uid == userId;
       }
 
-      // Usage tracking (backtest quota, feature counters) — owner-only.
-      // Doc: users/{uid}/usage/subscription  { period, backtests, ... }
       match /usage/{usageDocId} {
         allow read:  if isAuthenticated() && request.auth.uid == userId;
         allow write: if isAuthenticated() && request.auth.uid == userId;
       }
     }
-    
-    // Subscriptions collection
-    // TEMPORARY direct-activation model: users may create and update their OWN
-    // subscription doc (activate / extend / cancel). Later this will be
-    // replaced by admin-approved activation requests, at which point the
-    // update rules below are removed again.
+
+    // Subscriptions
     match /subscriptions/{subscriptionId} {
       allow read: if isAuthenticated()
                   && (resource == null
                       || resource.data.user_id == request.auth.uid
                       || isAdmin());
-      // Doc id convention: {userId}_{planId} — owner-scoped.
       allow create: if isAuthenticated()
                     && request.resource.data.user_id == request.auth.uid
                     && subscriptionId == request.auth.uid + '_' + request.resource.data.plan_id;
@@ -79,87 +61,87 @@ service cloud.firestore {
                     && request.resource.data.plan_id == resource.data.plan_id;
       allow delete: if false;
     }
-    
-    // Plans collection
+
     match /plans/{planId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    
-    // WhatsApp message logs collection
-    match /whatsapp_message_logs/{logId} {
-      allow read: if isAdmin();
-      allow write: if isAdmin();
-    }
-    
-    // Recommendations collection
-    match /recommendations/{recommendationId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    
-    // Trades collection
-    match /trades/{tradeId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    
-    // Stocks collection
-    match /stocks/{stockId} {
-      allow read: if isAuthenticated();
+      allow read:  if isAuthenticated();
       allow write: if isAdmin();
     }
 
-    // Socket reconnect logs — each user writes only to their own doc
+    match /whatsapp_message_logs/{logId} {
+      allow read:  if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /recommendations/{recommendationId} {
+      allow read:  if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /trades/{tradeId} {
+      allow read:  if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    match /stocks/{stockId} {
+      allow read:  if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
     match /socket_logs/{userId} {
       allow read:  if isAdmin();
       allow write: if isAuthenticated() && request.auth.uid == userId;
     }
 
-    // App config — read by all authenticated users, write by admin only
     match /app_config/{docId} {
-      allow read: if isAuthenticated();
+      allow read:  if isAuthenticated();
       allow write: if isAdmin();
     }
 
-    // Subscription plans
     match /subscription_plans/{planId} {
-      allow read: if isAuthenticated();
+      allow read:  if isAuthenticated();
       allow write: if isAdmin();
     }
 
-    // Instrument tokens (price feed symbols)
     match /instrument_tokens/{tokenId} {
-      allow read: if isAuthenticated();
+      allow read:  if isAuthenticated();
       allow write: if isAdmin();
     }
 
-    // Daily updates
     match /daily_updates/{updateId} {
-      allow read: if isAuthenticated();
+      allow read:  if isAuthenticated();
       allow write: if isAdmin();
     }
 
-    // Notifications history
-    // Personal trade alerts (user_id set) are readable only by their owner or
-    // an admin. Broadcast notifications (no user_id field) stay readable by
-    // all signed-in users.
     match /notifications/{notifId} {
       allow read: if isAuthenticated()
                   && (resource == null
                       || !('user_id' in resource.data)
                       || resource.data.user_id == request.auth.uid
                       || isAdmin());
-      // Users may only mark their own notifications read (flip is_read).
-      // All other writes (create, delete, any other field) remain admin-only.
       allow update: if isAuthenticated()
-                    && resource.data.user_id == request.auth.uid
                     && request.resource.data.diff(resource.data).affectedKeys()
-                         .hasOnly(['is_read']);
+                         .hasOnly(['is_read', 'read_by'])
+                    && (
+                      // Personal notification — owner flips is_read.
+                      (resource.data.user_id == request.auth.uid
+                        && request.resource.data.get('read_by', resource.data.get('read_by', []))
+                            == resource.data.get('read_by', []))
+                      ||
+                      // Plan broadcast (no owner) — the user may only append
+                      // their own uid to read_by; nothing else may change.
+                      ((!('user_id' in resource.data)) || resource.data.user_id == null)
+                        && request.resource.data.get('is_read', resource.data.get('is_read', false))
+                            == resource.data.get('is_read', false)
+                        && (
+                             request.resource.data.get('read_by', [])
+                               == resource.data.get('read_by', []).concat([request.auth.uid])
+                             || request.resource.data.get('read_by', [])
+                               == resource.data.get('read_by', [])
+                           )
+                    );
       allow write: if isAdmin();
     }
 
-    // Payment orders (Razorpay) — users can only create/read their own orders
     match /payment_orders/{orderId} {
       allow read:   if isAuthenticated() && (resource.data.user_id == request.auth.uid || isAdmin());
       allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
@@ -167,26 +149,21 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Price stale alerts — written by price server via Admin SDK, read by admin
     match /price_alerts/{symbol} {
       allow read:  if isAdmin();
-      allow write: if false;  // price server uses Admin SDK — bypasses rules
+      allow write: if false;
     }
 
-    // Market data (FII/DII, daily summary) — read by all authenticated users
-    // Written only by Firebase Functions (service account) or admin
     match /market_data/{docId} {
-      allow read: if isAuthenticated();
+      allow read:  if isAuthenticated();
       allow write: if isAdmin();
     }
 
-    // Screeners — pre-computed daily by Firebase Function, read by all users
     match /screeners/{screenerId} {
-      allow read: if isAuthenticated();
+      allow read:  if isAuthenticated();
       allow write: if isAdmin();
     }
 
-    // Activation requests — users create their own, admin reads/writes all
     match /activation_requests/{requestId} {
       allow read:   if isAuthenticated()
                     && (resource == null
@@ -197,52 +174,49 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // IP pool — admin-managed list of static IPs available for assignment.
-    // Users have no direct access; reads/writes go through admin SDK or admin panel.
     match /ip_pool/{ipId} {
-      allow read:   if isAdmin();
-      allow write:  if isAdmin();
+      allow read:  if isAdmin();
+      allow write: if isAdmin();
     }
 
-    // IP requests — users submit one request; admin approves/rejects.
     match /ip_requests/{requestId} {
-      // User can read their own request docs; admin reads all.
-      // The rule must be evaluable for queries — check auth uid directly.
       allow read:   if isAuthenticated()
-                    && (request.auth.uid == resource.data.user_id
-                        || isAdmin());
-      // User creates their own request (user_id must match uid)
+                    && (request.auth.uid == resource.data.user_id || isAdmin());
       allow create: if isAuthenticated()
                     && request.resource.data.user_id == request.auth.uid;
-      // Only admin can update (approve / reject)
       allow update: if isAdmin();
       allow delete: if isAdmin();
     }
 
-    // AI chat coins — each user reads/writes only their own daily coin balance
     match /ai_coins/{userId} {
       allow read:  if isAuthenticated() && request.auth.uid == userId;
       allow write: if isAuthenticated() && request.auth.uid == userId;
     }
 
-    // Algo signals — readable by all authenticated users; write by admin/Functions only
+    match /admin_strategies/{strategyId} {
+      allow read:   if isAuthenticated();
+      allow write:  if isAdmin();
+      // Any authenticated user may increment copy_count when copying a strategy.
+      allow update: if isAuthenticated()
+                    && request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['copy_count']);
+    }
+
     match /algo_signals/{signalId} {
       allow read:  if isAuthenticated();
       allow write: if isAdmin();
     }
 
-    // Orders — users read/create their own; price server (Admin SDK) updates status
     match /orders/{orderId} {
       allow read:   if isAuthenticated() && resource.data.user_id == request.auth.uid;
       allow create: if isAuthenticated() && request.resource.data.user_id == request.auth.uid;
-      allow update: if isAdmin();  // price server uses Admin SDK — effectively bypasses rules
+      allow update: if isAdmin();
       allow delete: if false;
     }
 
-    // Positions — users read their own; price server writes via Admin SDK
     match /positions/{positionId} {
       allow read:  if isAuthenticated() && resource.data.user_id == request.auth.uid;
-      allow write: if false;  // price server + Functions write via Admin SDK only
+      allow write: if false;
     }
   }
 }

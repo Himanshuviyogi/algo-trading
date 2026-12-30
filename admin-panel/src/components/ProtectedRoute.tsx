@@ -3,25 +3,23 @@ import { useAuth } from '@/contexts/AuthContext'
 
 interface Props {
   children: React.ReactNode
-  /** If true, also requires the admin custom claim. Default: true */
-  requireAdmin?: boolean
 }
 
 /**
  * Wraps any route that requires authentication.
  * Redirects unauthenticated users to /login.
- * Redirects non-admin users to /not-authorized.
+ * Redirects non-admin users (not in admins collection) to /not-authorized.
  */
-export default function ProtectedRoute({ children, requireAdmin = true }: Props) {
+export default function ProtectedRoute({ children }: Props) {
   const { user, loading, isAdmin } = useAuth()
   const location = useLocation()
 
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-gray-950">
+      <div className="aurora-auth flex h-screen items-center justify-center">
         <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent" />
-          <span className="text-sm text-gray-400">Loading session…</span>
+          <div className="h-5 w-28 rounded-md aurora-shimmer" />
+          <span className="text-sm text-[hsl(var(--muted-foreground))]">Loading session…</span>
         </div>
       </div>
     )
@@ -31,7 +29,7 @@ export default function ProtectedRoute({ children, requireAdmin = true }: Props)
     return <Navigate to="/login" state={{ from: location }} replace />
   }
 
-  if (requireAdmin && !isAdmin) {
+  if (!isAdmin) {
     return <Navigate to="/not-authorized" replace />
   }
 

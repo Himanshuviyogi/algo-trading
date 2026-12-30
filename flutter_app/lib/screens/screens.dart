@@ -25,4 +25,5 @@ export 'screeners_screen.dart';
 export 'signal_detail_screen.dart';
 export 'splash_screen.dart';
 export 'strategy_detail_screen.dart';
+export 'strategy_deep_link_screen.dart';
 export 'stock_chart_screen.dart';

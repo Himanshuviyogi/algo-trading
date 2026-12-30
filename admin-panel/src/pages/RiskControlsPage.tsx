@@ -1,3 +1,4 @@
+import { WorkspaceHeading, MetricRail } from '@/components/ui/Workspace'
 import { useState } from 'react'
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -59,11 +60,11 @@ function FieldGroup({ label, hint, children }: { label: string; hint?: string; c
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-2">
-        <label className="block text-[11px] font-semibold uppercase tracking-wider text-gray-400">{label}</label>
+        <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">{label}</label>
         {hint && (
           <span className="group relative">
-            <Info className="h-3 w-3 text-gray-600 cursor-help" />
-            <span className="absolute bottom-5 left-0 z-10 hidden w-48 rounded-lg border border-gray-700 bg-gray-800 p-2 text-[11px] text-gray-300 shadow-lg group-hover:block">
+            <Info className="h-3 w-3 text-[hsl(var(--muted-foreground))] cursor-help" />
+            <span className="absolute bottom-5 left-0 z-10 hidden w-48 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] p-2 text-[11px] text-[hsl(var(--foreground))] shadow-lg group-hover:block">
               {hint}
             </span>
           </span>
@@ -79,15 +80,15 @@ function NumberInput({ value, onChange, prefix, suffix, step = 1, min = 0 }: {
   prefix?: string; suffix?: string; step?: number; min?: number;
 }) {
   return (
-    <div className="flex items-center overflow-hidden rounded-lg border border-gray-700 bg-gray-800 focus-within:ring-2 focus-within:ring-indigo-500">
-      {prefix && <span className="border-r border-gray-700 bg-gray-750 px-3 py-2.5 text-sm text-gray-400">{prefix}</span>}
+    <div className="flex items-center overflow-hidden rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] focus-within:ring-2 focus-within:ring-[hsl(var(--ring))]">
+      {prefix && <span className="border-r border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-3 py-2.5 text-sm text-[hsl(var(--muted-foreground))]">{prefix}</span>}
       <input
         type="number" step={step} min={min}
         value={value}
         onChange={e => onChange(parseFloat(e.target.value) || 0)}
-        className="flex-1 bg-transparent px-3 py-2.5 text-sm text-white focus:outline-none"
+        className="flex-1 bg-transparent px-3 py-2.5 text-sm text-[hsl(var(--foreground))] focus:outline-none"
       />
-      {suffix && <span className="border-l border-gray-700 px-3 py-2.5 text-sm text-gray-400">{suffix}</span>}
+      {suffix && <span className="border-l border-[hsl(var(--border))] px-3 py-2.5 text-sm text-[hsl(var(--muted-foreground))]">{suffix}</span>}
     </div>
   )
 }
@@ -96,15 +97,15 @@ function Toggle({ checked, onChange, label, sub }: {
   checked: boolean; onChange: (v: boolean) => void; label: string; sub?: string;
 }) {
   return (
-    <div className="flex items-center justify-between rounded-xl border border-gray-800 bg-gray-800/50 px-4 py-3">
+    <div className="flex items-center justify-between rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.5)] px-4 py-3">
       <div>
-        <p className="text-sm font-semibold text-white">{label}</p>
-        {sub && <p className="mt-0.5 text-[11px] text-gray-500">{sub}</p>}
+        <p className="text-sm font-semibold text-[hsl(var(--foreground))]">{label}</p>
+        {sub && <p className="mt-0.5 text-[11px] text-[hsl(var(--muted-foreground))]">{sub}</p>}
       </div>
       <button type="button" onClick={() => onChange(!checked)}
         className={cn('relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
-          checked ? 'bg-indigo-600' : 'bg-gray-700')}>
-        <span className={cn('inline-block h-4 w-4 rounded-full bg-white shadow transition-transform',
+          checked ? 'bg-[hsl(var(--action))]' : 'bg-[hsl(var(--control))]')}>
+        <span className={cn('inline-block h-4 w-4 rounded-full bg-[#ffffff] shadow transition-transform',
           checked ? 'translate-x-6' : 'translate-x-1')} />
       </button>
     </div>
@@ -166,7 +167,7 @@ export default function RiskControlsPage() {
     return (
       <div className="space-y-4">
         {Array.from({ length: 4 }).map((_, i) => (
-          <div key={i} className="h-20 animate-pulse rounded-xl bg-gray-800" />
+          <div key={i} className="h-20 aurora-shimmer rounded-xl bg-[hsl(var(--muted))]" />
         ))}
       </div>
     )
@@ -175,32 +176,31 @@ export default function RiskControlsPage() {
   return (
     <form onSubmit={handleSubmit(v => save.mutate(v))} className="space-y-6">
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-white">Risk Controls</h1>
-          <p className="mt-0.5 text-xs text-gray-500">
-            app_config/algo_risk · Last saved: {fmtDate(risk?.updated_at as Parameters<typeof fmtDate>[0])}
-          </p>
-        </div>
-        <Button type="submit" icon={Save} loading={save.isPending} disabled={!isDirty}>
-          Save Changes
-        </Button>
-      </div>
+      <WorkspaceHeading title="Risk Controls" description={<>Last saved: {fmtDate(risk?.updated_at as Parameters<typeof fmtDate>[0])}</>} icon={ShieldCheck}>
+        <Button type="submit" icon={Save} loading={save.isPending} disabled={!isDirty}>Save Changes</Button>
+      </WorkspaceHeading>
+      <MetricRail items={[
+        { label: 'Engine (form)', value: watch('algo_enabled') ? 'Enabled' : 'Disabled', tone: watch('algo_enabled') ? 'positive' : 'negative' },
+        { label: 'Execution mode (form)', value: watch('paper_trading') ? 'Paper' : 'Live', tone: 'brand' },
+        { label: 'Capital (form)', value: '₹' + capital.toLocaleString('en-IN') },
+        { label: 'Daily loss cap (form)', value: '₹' + Math.round(capital * lossPct / 100).toLocaleString('en-IN'), tone: 'warning' },
+      ]} />
 
       {/* Toast */}
       {toast && (
         <div className={cn('flex items-center gap-2 rounded-lg px-4 py-3 text-sm',
-          toast.ok ? 'border border-emerald-800 bg-emerald-950 text-emerald-300'
-                   : 'border border-red-800 bg-red-950 text-red-300')}>
+          toast.ok ? 'border border-[hsl(var(--profit-border))] bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]'
+                   : 'border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]')}>
           {toast.ok ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <AlertTriangle className="h-4 w-4 shrink-0" />}
           {toast.msg}
         </div>
       )}
 
+      <div className="risk-workspace">
+        <div className="risk-fields space-y-4">
       {/* ── Engine toggles ─────────────────────────────────────────────────── */}
-      <section className="rounded-xl border border-gray-800 bg-gray-900 p-5 space-y-3">
-        <p className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-1">Engine State</p>
+      <section className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 space-y-3 aurora-surface">
+        <p className="workspace-section-title">Engine State</p>
         <Toggle
           checked={watch('algo_enabled')}
           onChange={v => setValue('algo_enabled', v, { shouldDirty: true })}
@@ -210,11 +210,11 @@ export default function RiskControlsPage() {
         <Toggle
           checked={watch('paper_trading')}
           onChange={v => setValue('paper_trading', v, { shouldDirty: true })}
-          label={<span className="flex items-center gap-1.5"><FlaskConical className="h-4 w-4 text-amber-400" />Paper Trading Mode</span> as any}
+          label={<span className="flex items-center gap-1.5"><FlaskConical className="h-4 w-4 text-[hsl(var(--warn))]" />Paper Trading Mode</span> as any}
           sub="Orders are simulated — no real trades sent to Angel One"
         />
         {watch('paper_trading') && (
-          <div className="flex items-start gap-2 rounded-lg border border-amber-800 bg-amber-950/30 px-4 py-3 text-sm text-amber-300">
+          <div className="flex items-start gap-2 rounded-lg border border-[hsl(var(--warn-border))] bg-[hsl(var(--warn-bg))] px-4 py-3 text-sm text-[hsl(var(--warn))]">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             Paper trading is ON. All orders will be simulated — no real money will move.
           </div>
@@ -222,8 +222,8 @@ export default function RiskControlsPage() {
       </section>
 
       {/* ── Capital ───────────────────────────────────────────────────────── */}
-      <section className="rounded-xl border border-gray-800 bg-gray-900 p-5 space-y-4">
-        <p className="text-xs font-bold uppercase tracking-wider text-gray-500">Capital & Position Sizing</p>
+      <section className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 space-y-4 aurora-surface">
+        <p className="workspace-section-title">Capital & Position Sizing</p>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <FieldGroup label="Total Capital"
@@ -233,7 +233,7 @@ export default function RiskControlsPage() {
               value={watch('total_capital')}
               onChange={v => setValue('total_capital', v, { shouldDirty: true })}
             />
-            {errors.total_capital && <p className="text-xs text-red-400">{errors.total_capital.message}</p>}
+            {errors.total_capital && <p className="text-xs text-[hsl(var(--loss))]">{errors.total_capital.message}</p>}
           </FieldGroup>
 
           <FieldGroup label="Position Size per Trade"
@@ -243,8 +243,8 @@ export default function RiskControlsPage() {
               value={watch('position_size_pct')}
               onChange={v => setValue('position_size_pct', v, { shouldDirty: true })}
             />
-            {errors.position_size_pct && <p className="text-xs text-red-400">{errors.position_size_pct.message}</p>}
-            <p className="text-[11px] text-gray-600">
+            {errors.position_size_pct && <p className="text-xs text-[hsl(var(--loss))]">{errors.position_size_pct.message}</p>}
+            <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
               = ₹{Math.round(capital * watch('position_size_pct') / 100).toLocaleString('en-IN')} per trade
             </p>
           </FieldGroup>
@@ -252,8 +252,8 @@ export default function RiskControlsPage() {
       </section>
 
       {/* ── Order limits ──────────────────────────────────────────────────── */}
-      <section className="rounded-xl border border-gray-800 bg-gray-900 p-5 space-y-4">
-        <p className="text-xs font-bold uppercase tracking-wider text-gray-500">Order Limits</p>
+      <section className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 space-y-4 aurora-surface">
+        <p className="workspace-section-title">Order Limits</p>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <FieldGroup label="Max Open Positions"
@@ -263,7 +263,7 @@ export default function RiskControlsPage() {
               value={watch('max_open_positions')}
               onChange={v => setValue('max_open_positions', v, { shouldDirty: true })}
             />
-            {errors.max_open_positions && <p className="text-xs text-red-400">{errors.max_open_positions.message}</p>}
+            {errors.max_open_positions && <p className="text-xs text-[hsl(var(--loss))]">{errors.max_open_positions.message}</p>}
           </FieldGroup>
 
           <FieldGroup label="Max Order Value"
@@ -273,14 +273,14 @@ export default function RiskControlsPage() {
               value={watch('max_order_value')}
               onChange={v => setValue('max_order_value', v, { shouldDirty: true })}
             />
-            {errors.max_order_value && <p className="text-xs text-red-400">{errors.max_order_value.message}</p>}
+            {errors.max_order_value && <p className="text-xs text-[hsl(var(--loss))]">{errors.max_order_value.message}</p>}
           </FieldGroup>
         </div>
       </section>
 
       {/* ── Daily loss limit ───────────────────────────────────────────────── */}
-      <section className="rounded-xl border border-gray-800 bg-gray-900 p-5 space-y-4">
-        <p className="text-xs font-bold uppercase tracking-wider text-gray-500">Daily Loss Limit</p>
+      <section className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 space-y-4 aurora-surface">
+        <p className="workspace-section-title">Daily Loss Limit</p>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <FieldGroup label="Daily Loss Limit %"
@@ -293,8 +293,8 @@ export default function RiskControlsPage() {
           </FieldGroup>
 
           <FieldGroup label="Computed ₹ Limit (auto)" hint="Derived from capital × pct. Saved automatically.">
-            <div className="flex items-center rounded-lg border border-gray-700 bg-gray-800/50 px-3 py-2.5">
-              <span className="text-sm font-bold text-indigo-400">
+            <div className="flex items-center rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.5)] px-3 py-2.5">
+              <span className="text-sm font-bold text-[hsl(var(--primary))]">
                 ₹{Math.round(capital * lossPct / 100).toLocaleString('en-IN')}
               </span>
               <Badge variant="muted" className="ml-auto">auto</Badge>
@@ -302,13 +302,16 @@ export default function RiskControlsPage() {
           </FieldGroup>
         </div>
 
-        {/* Risk summary */}
-        <div className="rounded-lg bg-gray-800/40 border border-gray-800 p-4">
+      </section>
+        </div>
+        <aside className="risk-aside">
+        {/* Computed risk summary */}
+        <div className="risk-preview rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 aurora-surface">
           <div className="flex items-center gap-2 mb-2">
-            <ShieldCheck className="h-4 w-4 text-indigo-400" />
-            <span className="text-xs font-semibold text-gray-300">Risk Summary</span>
+            <ShieldCheck className="h-4 w-4 text-[hsl(var(--primary))]" />
+            <span className="text-xs font-semibold text-[hsl(var(--foreground))]">Risk Summary</span>
           </div>
-          <div className="grid grid-cols-2 gap-2 text-xs">
+          <div className="risk-preview-values space-y-3 text-sm">
             {[
               ['Capital', `₹${(watch('total_capital') || 0).toLocaleString('en-IN')}`],
               ['Per trade', `₹${Math.round((watch('total_capital') || 0) * (watch('position_size_pct') || 0) / 100).toLocaleString('en-IN')}`],
@@ -318,18 +321,20 @@ export default function RiskControlsPage() {
               ['Max order', `₹${(watch('max_order_value') || 0).toLocaleString('en-IN')}`],
             ].map(([l, v]) => (
               <div key={l} className="flex justify-between">
-                <span className="text-gray-500">{l}</span>
-                <span className="font-semibold text-white">{v}</span>
+                <span className="text-[hsl(var(--muted-foreground))]">{l}</span>
+                <span className="font-semibold text-[hsl(var(--foreground))]">{v}</span>
               </div>
             ))}
           </div>
         </div>
-      </section>
+                <div className="risk-notice"><ShieldCheck size={16} /><p>These values reflect the current form. Changes take effect only after saving.</p></div>
+        </aside>
+      </div>
 
       {/* Unsaved changes banner */}
       {isDirty && (
-        <div className="sticky bottom-4 flex items-center justify-between rounded-xl border border-amber-800 bg-amber-950/80 px-5 py-3 shadow-xl backdrop-blur">
-          <div className="flex items-center gap-2 text-sm text-amber-300">
+        <div className="sticky z-10 bottom-4 flex flex-wrap gap-3 items-center justify-between rounded-xl border border-[hsl(var(--warn-border))] bg-[hsl(var(--warn-bg))] px-5 py-3 shadow-xl backdrop-blur">
+          <div className="flex items-center gap-2 text-sm text-[hsl(var(--warn))]">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             You have unsaved changes
           </div>

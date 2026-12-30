@@ -1,15 +1,28 @@
-import { Menu, LogOut, User } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Menu, LogOut, User, Sun, Moon } from 'lucide-react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
-import { cn } from '@/lib/utils'
 
-interface Props {
-  onMenuClick: () => void
+interface Props { onMenuClick: () => void; sidebarOpen?: boolean }
+
+const TITLES: Record<string, string> = {
+  '/dashboard': 'Dashboard', '/signals': 'Signals', '/users': 'Users',
+  '/subs': 'Subscriptions', '/activation': 'Activation requests', '/risk': 'Risk controls',
+  '/orders': 'Orders', '/positions': 'Positions', '/ip-pool': 'IP pool', '/strategies': 'Strategies',
 }
 
-export default function Topbar({ onMenuClick }: Props) {
+export default function Topbar({ onMenuClick, sidebarOpen }: Props) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const [dark, setDark] = useState(() => {
+    try { return localStorage.getItem('stockara-admin-theme') === 'dark' || (localStorage.getItem('stockara-admin-theme') === null && document.documentElement.classList.contains('dark')) }
+    catch { return document.documentElement.classList.contains('dark') }
+  })
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark)
+    try { localStorage.setItem('stockara-admin-theme', dark ? 'dark' : 'light') } catch { /* storage unavailable */ }
+  }, [dark])
 
   const handleLogout = async () => {
     await logout()
@@ -17,43 +30,21 @@ export default function Topbar({ onMenuClick }: Props) {
   }
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-gray-800 bg-gray-900 px-4">
-      {/* Left — hamburger */}
-      <button
-        onClick={onMenuClick}
-        className="rounded-md p-1.5 text-gray-400 hover:bg-gray-800 hover:text-white"
-        aria-label="Toggle sidebar"
-      >
-        <Menu className="h-5 w-5" />
-      </button>
-
-      {/* Right — user info + logout */}
-      <div className="flex items-center gap-3">
-        {/* Admin badge */}
-        <span className="hidden rounded bg-indigo-600/20 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-indigo-400 sm:block">
-          Admin
-        </span>
-
-        {/* User email */}
-        <div className="flex items-center gap-2 rounded-lg border border-gray-800 bg-gray-800/50 px-3 py-1.5">
-          <User className="h-3.5 w-3.5 text-gray-400" />
-          <span className="max-w-[180px] truncate text-xs text-gray-300">
-            {user?.email ?? '—'}
-          </span>
+    <header className="aurora-topbar flex h-[68px] shrink-0 items-center justify-between gap-3 px-4 sm:px-6 xl:px-8">
+      <div className="flex min-w-0 items-center gap-3">
+        <button type="button" onClick={onMenuClick} className="aurora-icon-btn" aria-label="Toggle sidebar" aria-expanded={sidebarOpen}><Menu className="h-5 w-5" /></button>
+        <div className="hidden min-w-0 items-center gap-2 text-xs sm:flex">
+          <span className="text-[hsl(var(--muted-foreground))]">Workspace</span><span className="text-[hsl(var(--muted-foreground))]">/</span><span className="truncate font-semibold">{TITLES[pathname] ?? 'Dashboard'}</span>
         </div>
-
-        {/* Logout */}
-        <button
-          onClick={handleLogout}
-          className={cn(
-            'flex items-center gap-1.5 rounded-lg border border-gray-700 px-3 py-1.5',
-            'text-xs text-gray-400 hover:border-red-800 hover:bg-red-950 hover:text-red-300',
-            'transition-colors',
-          )}
-        >
-          <LogOut className="h-3.5 w-3.5" />
-          <span className="hidden sm:block">Sign out</span>
-        </button>
+      </div>
+      <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+        <button type="button" className="aurora-icon-btn" onClick={() => setDark(v => !v)} aria-label={dark ? 'Switch to light theme' : 'Switch to dark theme'} title={dark ? 'Light theme' : 'Dark theme'}>{dark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}</button>
+        <div className="hidden h-8 w-px bg-[hsl(var(--border))] sm:block" />
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[hsl(var(--muted))] text-[hsl(var(--primary))]"><User className="h-[17px] w-[17px]" /></div>
+          <div className="hidden min-w-0 sm:block"><div className="max-w-[180px] truncate text-xs font-semibold">{user?.email ?? '—'}</div><div className="text-[10px] text-[hsl(var(--muted-foreground))]">Administrator</div></div>
+        </div>
+        <button type="button" onClick={handleLogout} className="aurora-icon-btn aurora-logout" aria-label="Sign out" title="Sign out"><LogOut className="h-[18px] w-[18px]" /></button>
       </div>
     </header>
   )

@@ -2,8 +2,7 @@
  * useSignals — TanStack Query hooks for algo_signals collection.
  *
  * All writes go directly to Firestore using the Firebase Web SDK.
- * The admin user must have the { admin: true } custom claim and Firestore
- * rules must allow admin writes to algo_signals.
+ * The caller must be in the admins Firestore collection.
  */
 
 import {

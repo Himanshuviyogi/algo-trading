@@ -377,6 +377,9 @@ GoRouter createAppRouter({
                   orderRepository: ctx.read<OrderRepository>(),
                   orderService: OrderService.instance,
                   userId: userId,
+                  activeBroker: ctx.read<BrokerCubit>().state is BrokerLoaded
+                      ? (ctx.read<BrokerCubit>().state as BrokerLoaded).intendedActiveBroker
+                      : null,
                 ),
                 child: RecommendationDetailScreen(id: id),
               ),
@@ -384,14 +387,32 @@ GoRouter createAppRouter({
           );
         },
       ),
-      // /broker-setup — broker credential setup & management
+      // /broker-setup — broker credential setup & management.
+      // Optional ?broker={broker_id} opens the reconnect editor for that
+      // broker directly — used by the broker-expired push notification.
       GoRoute(
         path: '/broker-setup',
-        builder: (context, state) => const BrokerSetupScreen(),
+        builder: (context, state) => BrokerSetupScreen(
+          initialReconnectBrokerId:
+              state.uri.queryParameters['broker'],
+        ),
       ),
       GoRoute(
         path: '/notifications',
         builder: (context, state) => const NotificationHistoryScreen(),
+      ),
+      // /strategy-detail-link — deep-linkable strategy detail loader.
+      // Query params: id (docId), uid (owner), source (own|admin).
+      GoRoute(
+        path: '/strategy-detail-link',
+        builder: (context, state) {
+          final q = state.uri.queryParameters;
+          return StrategyDeepLinkScreen(
+            docId: q['id'] ?? '',
+            uid: q['uid'],
+            source: q['source'] ?? 'own',
+          );
+        },
       ),
       // /orders — canonical deep-link path for OrderBookScreen
       GoRoute(

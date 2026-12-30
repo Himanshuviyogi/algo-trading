@@ -70,6 +70,18 @@ final class BrokerLoaded extends BrokerState {
     );
   }
 
+  /// The broker the user explicitly selected, whether or not it is currently
+  /// connected. Use this to show the right error when [activeBroker] is null
+  /// because the selected broker expired — without silently falling back to
+  /// another broker the user never chose.
+  BrokerConnection? get intendedActiveBroker {
+    if (activeBrokerId == null || activeBrokerId!.isEmpty) return activeBroker;
+    return _connections.cast<BrokerConnection?>().firstWhere(
+          (c) => c?.brokerId == activeBrokerId,
+          orElse: () => null,
+        ) ?? activeBroker;
+  }
+
   /// Returns the connection for [broker], or null if not configured.
   BrokerConnection? connectionFor(BrokerType broker) =>
       _connections.cast<BrokerConnection?>().firstWhere(

@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show FontFeature;
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:shimmer/shimmer.dart';
 
 import '../blocs/auth_bloc.dart';
+import '../cubits/broker_cubit.dart';
 import '../cubits/live_price_cubit.dart';
 import '../cubits/order_cubit.dart';
 import '../cubits/position_cubit.dart';
@@ -213,6 +214,7 @@ class _PositionsViewState extends State<_PositionsView> {
               totalPnl:        state.totalPnl,
               totalPnlPercent: state.totalPnlPercent,
               positionCount:   state.positions.length,
+              positions: state.positions,
             ),
           ),
 
@@ -256,6 +258,9 @@ class _PositionsViewState extends State<_PositionsView> {
                             orderRepository: ctx.read<OrderRepository>(),
                             orderService:    OrderService.instance,
                             userId:          auth.uid,
+                            activeBroker: ctx.read<BrokerCubit>().state is BrokerLoaded
+                                ? (ctx.read<BrokerCubit>().state as BrokerLoaded).intendedActiveBroker
+                                : null,
                           ),
                           child: _PositionCard(position: pos),
                         ),
@@ -364,98 +369,106 @@ class _PositionsViewState extends State<_PositionsView> {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class _PnlHeader extends StatelessWidget {
-  const _PnlHeader({
-    required this.totalPnl,
-    required this.totalPnlPercent,
-    required this.positionCount,
-  });
+  const _PnlHeader({required this.totalPnl, required this.totalPnlPercent,
+    required this.positionCount, required this.positions});
   final double totalPnl, totalPnlPercent;
   final int positionCount;
+  final List<AlgoPosition> positions;
 
   @override
   Widget build(BuildContext context) {
-    final profit = totalPnl >= 0;
-    final sign   = profit ? '+' : '';
-    final pnlCol = profit ? _T.profit : _T.loss;
-
-    return Container(
-      margin:  const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(colors: [const Color(0xF5FFFFFF), profit ? const Color(0xDDE0F3EB) : const Color(0xDDFBE6EB)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-        border: Border.all(color: pnlCol.withValues(alpha: 0.2)),
-        borderRadius: BorderRadius.circular(_T.r20),
-      ),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-
-        // Left: big P&L number
-        Expanded(child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Unrealised P&L',
-              style: TextStyle(fontSize: 11, color: _T.onInk2,
-                  fontWeight: FontWeight.w600)),
-          const SizedBox(height: 6),
-          TweenAnimationBuilder<double>(
-            duration: const Duration(milliseconds: 700),
-            curve:    Curves.easeOutCubic,
-            tween:    Tween(begin: 0, end: totalPnl),
-            builder:  (_, v, __) => Text(
-              '${v < 0 ? '-' : '+'}₹${v.abs().toStringAsFixed(2)}',
-              style: _T.mono(size: 28, weight: FontWeight.w900,
-                  color: pnlCol),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: pnlCol.withValues(alpha: 0.18),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(
-                  profit
-                      ? Icons.arrow_upward_rounded
-                      : Icons.arrow_downward_rounded,
-                  size: 10, color: pnlCol,
-                ),
-                const SizedBox(width: 3),
-                Text('$sign${totalPnlPercent.toStringAsFixed(2)}%',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800,
-                        color: pnlCol)),
-              ]),
-            ),
-            const SizedBox(width: 10),
-            Text(
-              '$positionCount position${positionCount == 1 ? '' : 's'} open',
-              style: const TextStyle(fontSize: 11, color: _T.onInk2),
-            ),
-          ]),
-        ])),
-
-        // Right: trend icon
-        Container(
-          width: 52, height: 52,
-          decoration: BoxDecoration(
-            color: pnlCol.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Icon(
-            profit
-                ? Icons.trending_up_rounded
-                : Icons.trending_down_rounded,
-            color: pnlCol, size: 26,
-          ),
+    return BlocBuilder<LivePriceCubit, LivePriceState>(builder: (context, prices) {
+      double grossProfit = 0, grossLoss = 0, basis = 0;
+      int winners = 0;
+      for (final p in positions) {
+        final price = prices.ltp(p.symbol) ?? p.currentPrice;
+        final pnl = (price - p.avgPrice) * p.quantity *
+            (p.action.toUpperCase() == 'BUY' ? 1 : -1);
+        basis += p.avgPrice * p.quantity;
+        if (pnl > 0) { grossProfit += pnl; winners++; }
+        else { grossLoss -= pnl; }
+      }
+      final net = grossProfit - grossLoss;
+      final pct = basis > 0 ? net / basis * 100 : 0.0;
+      final color = net >= 0 ? const Color(0xFFB5F5DF) : const Color(0xFFFFD2D8);
+      final sum = grossProfit + grossLoss;
+      return Container(
+        margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        padding: const EdgeInsets.all(13),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+              colors: [Color(0xFF073F50), Color(0xFF087F83), Color(0xFF32659D)]),
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: const [BoxShadow(color: Color(0x24087F83), blurRadius: 14, offset: Offset(0, 5))],
         ),
-      ]),
-    );
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Total unrealised P&L', style: TextStyle(fontSize: 11, color: Color(0xFFD3EDEB))),
+              const SizedBox(height: 5),
+              FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+                  child: Text(_posMoney(net, signed: true), style: _T.mono(size: 27, weight: FontWeight.w800, color: color))),
+            ])),
+            const SizedBox(width: 12),
+            Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(color: Colors.white.withValues(alpha: .10),
+                    borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.white24)),
+                child: Column(children: [
+                  const Text('RETURN', style: TextStyle(color: Color(0xFFD3EDEB), fontSize: 9)),
+                  const SizedBox(height: 3),
+                  Text('${pct > 0 ? '+' : ''}${pct.toStringAsFixed(2)}%', style: _T.mono(size: 17, weight: FontWeight.w800, color: color)),
+                ])),
+          ]),
+          const SizedBox(height: 9),
+          Row(children: [const Expanded(child: Text('P&L distribution by amount', style: TextStyle(fontSize: 10, color: Color(0xFFD3EDEB)))),
+            Text('$positionCount open', style: const TextStyle(fontSize: 10, color: Color(0xFFD3EDEB)))]),
+          const SizedBox(height: 5),
+          ClipRRect(borderRadius: BorderRadius.circular(3), child: LayoutBuilder(builder: (context, constraints) {
+            return SizedBox(height: 5, child: Stack(children: [
+              Container(color: Colors.white24),
+              if (sum > 0) ...[
+                Container(color: const Color(0xFFF2A0B0)),
+                AnimatedContainer(duration: const Duration(milliseconds: 220), curve: Curves.easeOut,
+                    width: constraints.maxWidth * grossProfit / sum, color: const Color(0xFF8BE8CD)),
+              ],
+            ]));
+          })),
+          const SizedBox(height: 9),
+          Row(children: [
+            Expanded(flex: 4, child: _metric('Gross profit', _posMoney(grossProfit), const Color(0xFFB5F5DF))),
+            const SizedBox(width: 8),
+            Expanded(flex: 4, child: _metric('Gross loss', _posMoney(grossLoss), const Color(0xFFFFD2D8))),
+            const SizedBox(width: 8),
+            Expanded(flex: 3, child: _metric('Profitable', '$winners/$positionCount', Colors.white)),
+          ]),
+        ]),
+      );
+    });
   }
+  Widget _metric(String label, String value, Color color) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Text(label, style: const TextStyle(fontSize: 10, color: Color(0xFFD3EDEB))),
+    const SizedBox(height: 4),
+    FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+        child: Text(value, style: _T.mono(size: 15, weight: FontWeight.w800, color: color))),
+  ]);
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Position card
-// ─────────────────────────────────────────────────────────────────────────────
+String _posMoney(double value, {bool signed = false}) {
+  if (!value.isFinite) return '—';
+  final parts = value.abs().toStringAsFixed(2).split('.');
+  var digits = parts.first;
+  if (digits.length > 3) {
+    var prefix = digits.substring(0, digits.length - 3);
+    final groups = <String>[digits.substring(digits.length - 3)];
+    while (prefix.length > 2) {
+      groups.insert(0, prefix.substring(prefix.length - 2));
+      prefix = prefix.substring(0, prefix.length - 2);
+    }
+    if (prefix.isNotEmpty) groups.insert(0, prefix);
+    digits = groups.join(',');
+  }
+  return "${value < 0 ? '−' : signed && value > 0 ? '+' : ''}₹$digits.${parts.last}";
+}
 
 class _PositionCard extends StatefulWidget {
   const _PositionCard({required this.position});
@@ -465,24 +478,21 @@ class _PositionCard extends StatefulWidget {
   State<_PositionCard> createState() => _PositionCardState();
 }
 
-class _PositionCardState extends State<_PositionCard>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _press;
-  late final Animation<double> _scale;
-
-  @override
-  void initState() {
-    super.initState();
-    _press = AnimationController(vsync: this,
-        duration: const Duration(milliseconds: 110));
-    _scale = Tween(begin: 1.0, end: 0.975).animate(
-        CurvedAnimation(parent: _press, curve: Curves.easeOut));
-  }
-
-  @override
-  void dispose() { _press.dispose(); super.dispose(); }
+class _PositionCardState extends State<_PositionCard> {
+  bool _submitting = false;
+  bool _closeSubmitted = false;
 
   Future<void> _confirmClose(BuildContext context, double livePrice) async {
+    if (_submitting || _closeSubmitted) return;
+    setState(() => _submitting = true);
+    try {
+      await _submitClose(context, livePrice);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _submitClose(BuildContext context, double livePrice) async {
     final pos         = widget.position;
     final closePrice  = livePrice;
 
@@ -495,7 +505,9 @@ class _PositionCardState extends State<_PositionCard>
     if (confirmed != true || !context.mounted) return;
 
     final closeAction = pos.action.toUpperCase() == 'BUY' ? 'SELL' : 'BUY';
-    final authState = context.read<AuthBloc>().state as AuthAuthenticated;
+    final authState = context.read<AuthBloc>().state;
+    if (authState is! AuthAuthenticated) return;
+    final repository = context.read<OrderRepository>();
 
     try {
       final result = await OrderService.instance.placeOrder(
@@ -508,8 +520,9 @@ class _PositionCardState extends State<_PositionCard>
         quantity:  pos.quantity,
         price:     closePrice,
       );
+      if (mounted) setState(() => _closeSubmitted = true);
       final now = DateTime.now();
-      await context.read<OrderRepository>().createOrder(
+      await repository.createOrder(
         AlgoOrder(
           id:           result.firestoreOrderId,
           signalId:     pos.signalId,
@@ -540,7 +553,7 @@ class _PositionCardState extends State<_PositionCard>
     } on OrderServerException catch (e) {
       _snack(context, e.message, error: true);
     } catch (e) {
-      _snack(context, e.toString(), error: true);
+      _snack(context, _closeSubmitted ? 'Close request submitted; local order record failed. Check broker before retrying.' : e.toString(), error: true);
     }
   }
 
@@ -558,320 +571,63 @@ class _PositionCardState extends State<_PositionCard>
   @override
   Widget build(BuildContext context) {
     return BlocBuilder<LivePriceCubit, LivePriceState>(
-      buildWhen: (prev, curr) =>
-      prev.prices[widget.position.symbol]?.ltp !=
-          curr.prices[widget.position.symbol]?.ltp,
-      builder: (ctx, priceState) {
-        final pos    = widget.position;
-        final ltp    = priceState.ltp(pos.symbol) ?? pos.currentPrice;
-        final isBuy  = pos.action.toUpperCase() == 'BUY';
-
-        // Live P&L
-        final livePnl    = isBuy
-            ? (ltp - pos.avgPrice) * pos.quantity
-            : (pos.avgPrice - ltp) * pos.quantity;
-        final costBasis  = pos.avgPrice * pos.quantity;
-        final livePnlPct = costBasis > 0 ? (livePnl / costBasis) * 100 : 0.0;
-        final isProfit   = livePnl >= 0;
-        final pnlColor   = isProfit ? _T.profit : _T.loss;
-        final pnlBg      = isProfit ? _T.profitBg : _T.lossBg;
-        final sign       = isProfit ? '+' : '';
-
-        // Progress bar: where is ltp between SL and target?
-        // Not available on AlgoPosition model — shown on strategy card instead.
-
-        return GestureDetector(
-          onTapDown:   (_) => _press.forward(),
-          onTapUp:     (_) => _press.reverse(),
-          onTapCancel: ()  => _press.reverse(),
-          child: ScaleTransition(
-            scale: _scale,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(_T.r20),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                child: Container(
-                  decoration: _T.card(
-                    borderColor: isProfit
-                        ? _T.profit.withValues(alpha: 0.25)
-                        : _T.loss.withValues(alpha: 0.25),
-                  ),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-
-                        // ── Colour accent bar on top ──────────────────────────
-                        Container(
-                          height: 3,
-                          decoration: BoxDecoration(
-                            color: pnlColor,
-                            borderRadius: const BorderRadius.vertical(
-                                top: Radius.circular(_T.r20)),
-                          ),
-                        ),
-
-                        Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start, children: [
-
-                            // ── Row 1: avatar + symbol + P&L chip ──────────────
-                            Row(children: [
-                              // Symbol avatar
-                              Container(
-                                width: 44, height: 44,
-                                decoration: BoxDecoration(
-                                  color: pnlColor.withValues(alpha: 0.08),
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(
-                                      color: pnlColor.withValues(alpha: 0.2)),
-                                ),
-                                child: Center(child: Text(
-                                  pos.symbol.length >= 2
-                                      ? pos.symbol.substring(0, 2)
-                                      : pos.symbol,
-                                  style: TextStyle(fontWeight: FontWeight.w900,
-                                      fontSize: 13, color: pnlColor,
-                                      letterSpacing: 0.5),
-                                )),
-                              ),
-                              const SizedBox(width: 12),
-
-                              // Symbol + exchange
-                              Expanded(child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Row(children: [
-                                  Text(pos.symbol,
-                                      style: const TextStyle(fontSize: 15,
-                                          fontWeight: FontWeight.w800, color: _T.t1)),
-                                  const SizedBox(width: 7),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 7, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: isBuy ? _T.profitBg : _T.lossBg,
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(pos.action.toUpperCase(),
-                                        style: TextStyle(fontSize: 10,
-                                            fontWeight: FontWeight.w900,
-                                            color: isBuy ? _T.profit : _T.loss,
-                                            letterSpacing: 0.5)),
-                                  ),
-                                ]),
-                                const SizedBox(height: 2),
-                                Text('${pos.exchange} · ${pos.quantity} qty',
-                                    style: const TextStyle(
-                                        fontSize: 11, color: _T.t3)),
-                              ])),
-
-                              // P&L % chip
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: pnlBg,
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Text('$sign${livePnlPct.toStringAsFixed(2)}%',
-                                    style: _T.mono(
-                                        size: 12, weight: FontWeight.w800,
-                                        color: pnlColor)),
-                              ),
-                            ]),
-
-                            const SizedBox(height: 14),
-                            Divider(height: 1, color: _T.divider),
-                            const SizedBox(height: 12),
-
-                            // ── Row 2: avg price / live price / P&L ₹ ──────────
-                            Row(children: [
-                              _Stat(label: 'AVG',
-                                  value: '₹${pos.avgPrice.toStringAsFixed(2)}'),
-                              _vSep(),
-                              _LivePriceWidget(
-                                  symbol: pos.symbol, fallback: pos.currentPrice,
-                                  avgPrice: pos.avgPrice),
-                              const Spacer(),
-                              Column(crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    const Text('P&L',
-                                        style: TextStyle(fontSize: 9,
-                                            fontWeight: FontWeight.w700, color: _T.t3,
-                                            letterSpacing: 0.5)),
-                                    const SizedBox(height: 2),
-                                    Text('${isProfit ? '+' : '-'}₹${livePnl.abs().toStringAsFixed(2)}',
-                                        style: _T.mono(size: 15, weight: FontWeight.w800,
-                                            color: pnlColor)),
-                                  ]),
-                            ]),
-
-                            // ── Progress bar: not available on position model ──
-
-                            const SizedBox(height: 14),
-
-                            // ── Action row: close button ───────────────────────
-                            BlocBuilder<OrderCubit, OrderState>(
-                              builder: (ctx, orderState) {
-                                final placing = orderState is OrderPlacing;
-                                final placed  = orderState is OrderPlaced;
-                                return SizedBox(
-                                  width: double.infinity,
-                                  child: FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: placed
-                                          ? _T.profit
-                                          : _T.loss.withValues(alpha: placing ? 0.5 : 1.0),
-                                      shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(14)),
-                                      padding: const EdgeInsets.symmetric(vertical: 13),
-                                    ),
-                                    onPressed: (placing || placed) ? null
-                                        : () => _confirmClose(ctx, ltp),
-                                    icon: placing
-                                        ? const SizedBox(width: 15, height: 15,
-                                        child: CircularProgressIndicator(
-                                            strokeWidth: 2, color: Colors.white))
-                                        : Icon(
-                                        placed
-                                            ? Icons.check_rounded
-                                            : Icons.close_rounded,
-                                        size: 16),
-                                    label: Text(
-                                      placing ? 'Placing order…'
-                                          : placed ? 'Order placed'
-                                          : 'Close Position',
-                                      style: const TextStyle(
-                                          fontSize: 13, fontWeight: FontWeight.w800),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ]),
-                        ),
-                      ]),
-                ),
-              ),
-            ),
+      buildWhen: (prev, curr) => prev.prices[widget.position.symbol]?.ltp != curr.prices[widget.position.symbol]?.ltp,
+      builder: (ctx, prices) {
+        final pos = widget.position;
+        final ltp = prices.ltp(pos.symbol) ?? pos.currentPrice;
+        final isBuy = pos.action.toUpperCase() == 'BUY';
+        final pnl = (ltp - pos.avgPrice) * pos.quantity * (isBuy ? 1 : -1);
+        final basis = pos.avgPrice * pos.quantity;
+        final pct = basis > 0 ? pnl / basis * 100 : 0.0;
+        final color = pnl >= 0 ? _T.profit : _T.loss;
+        return Container(
+          padding: const EdgeInsets.fromLTRB(13, 12, 13, 4),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight,
+                colors: [Color(0xFCFFFFFF), Color(0xF2F5FAFB), Color(0xE8E8F3F4)]),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFD5E3E8)),
+            boxShadow: const [BoxShadow(color: Color(0x0814253C), blurRadius: 10, offset: Offset(0, 3))],
           ),
-        );
-      },
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Stat label + value column
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _Stat extends StatelessWidget {
-  const _Stat({required this.label, required this.value});
-  final String label, value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(label, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700,
-          color: _T.t3, letterSpacing: 0.5)),
-      const SizedBox(height: 2),
-      Text(value, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
-          color: _T.t2,
-          fontFeatures: const [FontFeature.tabularFigures()])),
-    ]);
-  }
-}
-
-Widget _vSep() => Container(
-    width: 1, height: 32,
-    margin: const EdgeInsets.symmetric(horizontal: 8),
-    color: _T.divider);
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Live price widget with flash animation
-// ─────────────────────────────────────────────────────────────────────────────
-
-class _LivePriceWidget extends StatefulWidget {
-  const _LivePriceWidget({
-    required this.symbol,
-    required this.fallback,
-    required this.avgPrice,
-  });
-  final String symbol;
-  final double fallback, avgPrice;
-
-  @override
-  State<_LivePriceWidget> createState() => _LivePriceWidgetState();
-}
-
-class _LivePriceWidgetState extends State<_LivePriceWidget>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _flash;
-  late Animation<Color?> _flashColor;
-  double? _prev;
-
-  @override
-  void initState() {
-    super.initState();
-    _flash = AnimationController(vsync: this,
-        duration: const Duration(milliseconds: 400));
-    _flashColor = ColorTween(
-        begin: Colors.transparent, end: Colors.transparent).animate(_flash);
-  }
-
-  @override
-  void dispose() { _flash.dispose(); super.dispose(); }
-
-  void _tick(double ltp) {
-    if (_prev == null) { _prev = ltp; return; }
-    if (ltp == _prev) return;
-    final up = ltp > _prev!;
-    _prev = ltp;
-    _flashColor = ColorTween(
-      begin: up
-          ? _T.profit.withValues(alpha: 0.2)
-          : _T.loss.withValues(alpha: 0.2),
-      end: Colors.transparent,
-    ).animate(CurvedAnimation(parent: _flash, curve: Curves.easeOut));
-    _flash.forward(from: 0);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return BlocBuilder<LivePriceCubit, LivePriceState>(
-      buildWhen: (prev, curr) =>
-      prev.prices[widget.symbol]?.ltp != curr.prices[widget.symbol]?.ltp,
-      builder: (_, state) {
-        final tick = state.prices[widget.symbol];
-        final ltp  = tick?.ltp ?? widget.fallback;
-        if (tick != null) _tick(ltp);
-
-        final isUp    = ltp >= widget.avgPrice;
-        final col     = isUp ? _T.profit : _T.loss;
-
-        return AnimatedBuilder(
-          animation: _flash,
-          builder: (_, child) => Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-            decoration: BoxDecoration(
-              color: _flashColor.value,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: child,
-          ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('LIVE',
-                style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700,
-                    color: _T.t3, letterSpacing: 0.5)),
-            const SizedBox(height: 2),
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              Text('₹${ltp.toStringAsFixed(2)}',
-                  style: _T.mono(size: 14, weight: FontWeight.w700, color: col)),
-              const SizedBox(width: 2),
-              Icon(
-                isUp
-                    ? Icons.arrow_drop_up_rounded
-                    : Icons.arrow_drop_down_rounded,
-                size: 18, color: col,
+          child: Column(children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(flex: 5, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(pos.symbol, maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: _T.t1)),
+                const SizedBox(height: 5),
+                Wrap(spacing: 5, runSpacing: 3, children: [
+                  Text(pos.action.toUpperCase(), style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: isBuy ? _T.profit : _T.loss)),
+                  Text('· ${pos.exchange} · Qty ${pos.quantity}', style: const TextStyle(fontSize: 11, color: _T.t3)),
+                ]),
+              ])),
+              const SizedBox(width: 8),
+              Expanded(flex: 4, child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerRight,
+                    child: Text(_posMoney(pnl, signed: true), style: _T.mono(size: 19, weight: FontWeight.w800, color: color))),
+                const SizedBox(height: 5),
+                Text('${pct > 0 ? '+' : ''}${pct.toStringAsFixed(2)}%', style: _T.mono(size: 11, weight: FontWeight.w700, color: color)),
+              ])),
+            ]),
+            const SizedBox(height: 10),
+            const Divider(height: 1, color: _T.divider),
+            const SizedBox(height: 7),
+            Row(children: [
+              Expanded(child: _inlinePrice('Avg', _posMoney(pos.avgPrice), _T.t1)),
+              const SizedBox(width: 10),
+              Expanded(child: _LedgerLivePrice(symbol: pos.symbol, fallback: pos.currentPrice, avgPrice: pos.avgPrice)),
+            ]),
+            Row(children: [
+              const Icon(Icons.circle, size: 6, color: _T.primary),
+              const SizedBox(width: 5),
+              const Expanded(child: Text('Open position', style: TextStyle(fontSize: 10, color: _T.t3))),
+              TextButton.icon(
+                onPressed: _submitting || _closeSubmitted ? null : () => _confirmClose(ctx, ltp),
+                style: TextButton.styleFrom(foregroundColor: _T.loss, padding: const EdgeInsets.symmetric(horizontal: 6),
+                    minimumSize: const Size(0, 40), tapTargetSize: MaterialTapTargetSize.padded),
+                icon: _submitting ? Shimmer.fromColors(baseColor: _T.t3, highlightColor: _T.divider,
+                    child: const Icon(Icons.sync_rounded, size: 15)) : Icon(_closeSubmitted ? Icons.check_rounded : Icons.logout_rounded, size: 15),
+                label: Text(_submitting ? 'Submitting…' : _closeSubmitted ? 'Close requested' : 'Close position',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
               ),
             ]),
           ]),
@@ -881,9 +637,32 @@ class _LivePriceWidgetState extends State<_LivePriceWidget>
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Close confirmation bottom sheet
-// ─────────────────────────────────────────────────────────────────────────────
+Widget _inlinePrice(String label, String value, Color color) => Row(children: [
+  Text(label, style: const TextStyle(fontSize: 11, color: _T.t3)),
+  const SizedBox(width: 5),
+  Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
+      child: Text(value, style: _T.mono(size: 13, weight: FontWeight.w700, color: color)))),
+]);
+
+class _LedgerLivePrice extends StatefulWidget {
+  const _LedgerLivePrice({required this.symbol, required this.fallback, required this.avgPrice});
+  final String symbol;
+  final double fallback, avgPrice;
+  @override
+  State<_LedgerLivePrice> createState() => _LedgerLivePriceState();
+}
+class _LedgerLivePriceState extends State<_LedgerLivePrice> {
+  @override
+  Widget build(BuildContext context) {
+    return BlocBuilder<LivePriceCubit, LivePriceState>(builder: (context, state) {
+      final ltp = state.ltp(widget.symbol) ?? widget.fallback;
+      return TweenAnimationBuilder<double>(key: ValueKey(ltp), tween: Tween(begin: 1.0, end: 0.0),
+          duration: const Duration(milliseconds: 400), builder: (context, v, child) => Container(
+              decoration: BoxDecoration(color: _T.primary.withValues(alpha: v * .10), borderRadius: BorderRadius.circular(5)),
+              child: child), child: _inlinePrice('LTP', _posMoney(ltp), ltp >= widget.avgPrice ? _T.profit : _T.loss));
+    });
+  }
+}
 
 class _CloseSheet extends StatelessWidget {
   const _CloseSheet({required this.position, required this.closePrice});
@@ -1033,7 +812,7 @@ class _ShimmerCard extends StatelessWidget {
       highlightColor: const Color(0xFFF4F7FC),
       child: Container(
         margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
           color: _T.surface,
           borderRadius: BorderRadius.circular(_T.r20),

@@ -7,24 +7,23 @@ export default function NotAuthorizedPage() {
   const navigate   = useNavigate()
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-gray-950 text-center px-4">
-      <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-red-950 border border-red-800">
-        <ShieldOff className="h-8 w-8 text-red-400" />
+    <div className="flex aurora-auth min-h-screen items-center justify-center px-4 py-8">
+      <div className="access-deck text-center">
+      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))]">
+        <ShieldOff className="h-8 w-8 text-[hsl(var(--loss))]" />
       </div>
-      <h1 className="text-xl font-bold text-white">Not Authorized</h1>
-      <p className="max-w-sm text-sm text-gray-400">
-        Your account does not have the <strong className="text-gray-200">admin</strong> custom
-        claim. Ask the project owner to run:
+      <h1 className="text-xl font-bold text-[hsl(var(--foreground))]">Access not authorized</h1>
+      <p className="mx-auto max-w-sm text-sm text-[hsl(var(--muted-foreground))]">
+        Your account is not listed as an admin. Contact the project owner to add your
+        user ID to the <strong className="text-[hsl(var(--primary))]">admins</strong> collection in Firestore.
       </p>
-      <pre className="rounded-lg bg-gray-900 border border-gray-800 px-4 py-3 text-xs text-indigo-300">
-        {'// Firebase Admin SDK\nauth.setCustomUserClaims(uid, { admin: true })'}
-      </pre>
       <button
         onClick={() => { logout().then(() => navigate('/login')) }}
-        className="mt-2 rounded-lg bg-gray-800 px-6 py-2.5 text-sm font-semibold text-white hover:bg-gray-700"
+        className="mt-2 rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] px-6 py-2.5 text-sm font-semibold text-[hsl(var(--muted-foreground))] shadow-sm hover:bg-[hsl(var(--info-bg))] hover:text-[hsl(var(--primary))] transition-colors"
       >
         Sign out
       </button>
+      </div>
     </div>
   )
 }

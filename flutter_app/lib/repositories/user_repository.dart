@@ -9,6 +9,13 @@ abstract class UserRepository {
   Future<void> markOnboardingSkipped(String uid);
   Future<void> updateFcmToken(String uid, String token);
   Future<void> clearFcmToken(String uid);
+
+  /// Persists which broker should be used for order execution.
+  /// Pass [brokerId] matching [BrokerType.id] (e.g. "angel_one" / "upstox").
+  Future<void> setActiveBroker(String uid, String brokerId);
+
+  /// Returns a real-time stream of the user's active_broker_id field.
+  Stream<String?> watchActiveBrokerId(String uid);
 }
 
 class UserRepositoryImpl implements UserRepository {
@@ -63,5 +70,19 @@ class UserRepositoryImpl implements UserRepository {
     return _firestore.collection('users').doc(uid).set({
       'algo_fcm_token': null,
     }, SetOptions(merge: true));
+  }
+
+  @override
+  Future<void> setActiveBroker(String uid, String brokerId) {
+    return _firestore.collection('users').doc(uid).set({
+      'active_broker_id': brokerId,
+    }, SetOptions(merge: true));
+  }
+
+  @override
+  Stream<String?> watchActiveBrokerId(String uid) {
+    return _firestore.collection('users').doc(uid).snapshots().map(
+          (snap) => snap.data()?['active_broker_id'] as String?,
+        );
   }
 }

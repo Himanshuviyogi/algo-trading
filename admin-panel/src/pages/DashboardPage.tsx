@@ -1,3 +1,4 @@
+import { WorkspaceHeading } from '@/components/ui/Workspace'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { doc, getDoc, setDoc } from 'firebase/firestore'
 import {
@@ -133,66 +134,57 @@ export default function DashboardPage() {
   return (
     <div className="space-y-6">
 
-      {/* ── Page header ─────────────────────────────────────────────────── */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-white">Dashboard</h1>
-          <p className="mt-0.5 text-xs text-gray-500">
-            Last updated: {fmtDate(s?.updated_at)}
-          </p>
-        </div>
-        <Button variant="ghost" size="sm" icon={RefreshCw} onClick={refreshAll}
-          loading={stats.isFetching}>
-          Refresh
-        </Button>
-      </div>
+      <WorkspaceHeading title="Dashboard" description={<>Trading operations · last updated {fmtDate(s?.updated_at)}</>} icon={Activity}>
+        <Button variant="outline" size="sm" icon={RefreshCw} onClick={refreshAll} loading={stats.isFetching}>Refresh</Button>
+      </WorkspaceHeading>
 
       {/* ── Status strip ────────────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="aurora-command-strip command-deck grid grid-cols-2 gap-2 sm:grid-cols-4">
 
         {/* Algo engine toggle */}
-        <div className="col-span-2 flex items-center justify-between rounded-xl border border-gray-800 bg-gray-900 p-4 sm:col-span-1">
+        <div className="col-span-2 flex items-center justify-between aurora-status-cell rounded-xl p-4 sm:col-span-1">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Algo Engine</p>
-            <p className={cn('mt-1 text-sm font-bold', algoEnabled ? 'text-emerald-400' : 'text-red-400')}>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Algo Engine</p>
+            <p className={cn('mt-1 text-sm font-bold', algoEnabled ? 'text-[hsl(var(--profit))]' : 'text-[hsl(var(--loss))]')}>
               {algoEnabled ? 'Running' : 'Stopped'}
             </p>
           </div>
           <button
             onClick={() => toggleAlgo.mutate(!algoEnabled)}
             disabled={toggleAlgo.isPending || risk.isLoading}
+            type="button" role="switch" aria-label="Algo engine" aria-checked={algoEnabled}
             className={cn(
               'relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
-              'focus:outline-none focus:ring-2 focus:ring-indigo-500',
+              'focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]',
               'disabled:opacity-50',
-              algoEnabled ? 'bg-emerald-600' : 'bg-gray-700',
+              algoEnabled ? 'bg-emerald-600' : 'bg-[hsl(var(--control))]',
             )}
           >
             <span className={cn(
-              'inline-block h-4 w-4 rounded-full bg-white shadow transition-transform',
+              'inline-block h-4 w-4 rounded-full bg-[#ffffff] shadow transition-transform',
               algoEnabled ? 'translate-x-6' : 'translate-x-1',
             )} />
           </button>
         </div>
 
         {/* Price server health */}
-        <div className="flex items-center justify-between rounded-xl border border-gray-800 bg-gray-900 p-4">
+        <div className="flex items-center justify-between aurora-status-cell rounded-xl p-4">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Price Server</p>
-            <p className={cn('mt-1 text-sm font-bold', serverReach ? 'text-emerald-400' : 'text-red-400')}>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Price Server</p>
+            <p className={cn('mt-1 text-sm font-bold', serverReach ? 'text-[hsl(var(--profit))]' : 'text-[hsl(var(--loss))]')}>
               {health.isLoading ? 'Checking…' : serverReach ? 'Reachable' : 'Unreachable'}
             </p>
           </div>
           {serverReach
-            ? <Wifi className="h-5 w-5 text-emerald-400" />
-            : <WifiOff className="h-5 w-5 text-red-400" />}
+            ? <Wifi className="h-5 w-5 text-[hsl(var(--profit))]" />
+            : <WifiOff className="h-5 w-5 text-[hsl(var(--loss))]" />}
         </div>
 
         {/* Broker WebSocket */}
-        <div className="flex items-center justify-between rounded-xl border border-gray-800 bg-gray-900 p-4">
+        <div className="flex items-center justify-between aurora-status-cell rounded-xl p-4">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Broker Feed</p>
-            <p className={cn('mt-1 text-sm font-bold', brokerOnline ? 'text-emerald-400' : 'text-amber-400')}>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Broker Feed</p>
+            <p className={cn('mt-1 text-sm font-bold', brokerOnline ? 'text-[hsl(var(--profit))]' : 'text-[hsl(var(--warn))]')}>
               {health.isLoading ? '—' : brokerOnline ? 'Live' : 'Offline'}
             </p>
           </div>
@@ -202,25 +194,25 @@ export default function DashboardPage() {
         </div>
 
         {/* Cached symbols */}
-        <div className="flex items-center justify-between rounded-xl border border-gray-800 bg-gray-900 p-4">
+        <div className="flex items-center justify-between aurora-status-cell rounded-xl p-4">
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Symbols Cached</p>
-            <p className="mt-1 text-sm font-bold text-white">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Symbols Cached</p>
+            <p className="mt-1 text-sm font-bold text-[hsl(var(--foreground))]">
               {h?.cachedSymbols ?? '—'}
             </p>
           </div>
-          <BarChart2 className="h-5 w-5 text-gray-500" />
+          <BarChart2 className="h-5 w-5 text-[hsl(var(--muted-foreground))]" />
         </div>
       </div>
 
       {/* ── Key metrics grid ─────────────────────────────────────────────── */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Deployed Strategies"
           value={s?.deployed_strategies ?? 0}
           icon={Activity}
-          iconColor="text-indigo-400"
-          iconBg="bg-indigo-600/15"
+          iconColor="text-[hsl(var(--primary))]"
+          iconBg="bg-[hsl(var(--accent))]"
           loading={stats.isLoading}
         />
         <StatCard
@@ -228,8 +220,8 @@ export default function DashboardPage() {
           value={s?.active_bots ?? 0}
           sub={`${s?.watching_bots ?? 0} watching`}
           icon={Bot}
-          iconColor="text-emerald-400"
-          iconBg="bg-emerald-600/15"
+          iconColor="text-[hsl(var(--profit))]"
+          iconBg="bg-[hsl(var(--profit-bg))]"
           loading={stats.isLoading}
         />
         <StatCard
@@ -237,43 +229,43 @@ export default function DashboardPage() {
           value={s ? fmtRs(s.today_pnl) : '—'}
           sub={`${s?.total_trades_today ?? 0} trades · ${s?.win_rate_today ?? 0}% win rate`}
           icon={s?.today_pnl !== undefined && s.today_pnl >= 0 ? TrendingUp : TrendingDown}
-          iconColor={s?.today_pnl !== undefined && s.today_pnl >= 0 ? 'text-emerald-400' : 'text-red-400'}
-          iconBg={s?.today_pnl !== undefined && s.today_pnl >= 0 ? 'bg-emerald-600/15' : 'bg-red-600/15'}
+          iconColor={s?.today_pnl !== undefined && s.today_pnl >= 0 ? 'text-[hsl(var(--profit))]' : 'text-[hsl(var(--loss))]'}
+          iconBg={s?.today_pnl !== undefined && s.today_pnl >= 0 ? 'bg-[hsl(var(--profit-bg))]' : 'bg-[hsl(var(--loss-bg))]'}
           loading={stats.isLoading}
         />
         <StatCard
           label="Overall P&L"
           value={s ? fmtRs(s.overall_pnl) : '—'}
           icon={TrendingUp}
-          iconColor="text-sky-400"
-          iconBg="bg-sky-600/15"
+          iconColor="text-[hsl(var(--info))]"
+          iconBg="bg-[hsl(var(--info-bg))]"
           loading={stats.isLoading}
         />
       </div>
 
       {/* ── Charts + controls row ────────────────────────────────────────── */}
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid dashboard-split gap-4 lg:grid-cols-3">
 
         {/* Equity curve sparkline */}
-        <div className="col-span-2 rounded-xl border border-gray-800 bg-gray-900 p-5">
-          <p className="mb-4 text-xs font-bold uppercase tracking-wider text-gray-500">
-            Overall P&L trend (indicative)
+        <div className="lg:col-span-2 min-w-0 rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 aurora-surface">
+          <p className="mb-4 text-xs font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+            Overall P&L trend — illustrative, not historical
           </p>
           {stats.isLoading ? (
-            <div className="h-40 animate-pulse rounded-lg bg-gray-800" />
+            <div className="h-40 aurora-shimmer rounded-lg bg-[hsl(var(--muted))]" />
           ) : (
-            <ResponsiveContainer width="100%" height={160}>
+            <ResponsiveContainer width="100%" height={220}>
               <LineChart data={equitySpark}>
-                <CartesianGrid stroke="#1f2937" strokeDasharray="3 3" />
-                <XAxis dataKey="t" tick={{ fill: '#6b7280', fontSize: 11 }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fill: '#6b7280', fontSize: 11 }} axisLine={false} tickLine={false}
+                <CartesianGrid stroke="hsl(var(--border))" strokeDasharray="3 3" />
+                <XAxis dataKey="t" tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} axisLine={false} tickLine={false}
                   tickFormatter={(v: number) => fmtRs(v)} />
                 <Tooltip
-                  contentStyle={{ background: '#111827', border: '1px solid #374151', borderRadius: 8 }}
-                  labelStyle={{ color: '#9ca3af', fontSize: 11 }}
+                  contentStyle={{ background: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', color: 'hsl(var(--foreground))', borderRadius: 8 }}
+                  labelStyle={{ color: 'hsl(var(--muted-foreground))', fontSize: 11 }}
                   formatter={(v: number) => [fmtRs(v), 'P&L']}
                 />
-                <Line type="monotone" dataKey="pnl" stroke="#6366f1"
+                <Line type="monotone" dataKey="pnl" stroke="hsl(var(--primary))"
                   strokeWidth={2} dot={false} activeDot={{ r: 4 }} />
               </LineChart>
             </ResponsiveContainer>
@@ -281,23 +273,23 @@ export default function DashboardPage() {
         </div>
 
         {/* Price server controls */}
-        <div className="rounded-xl border border-gray-800 bg-gray-900 p-5 space-y-4">
-          <p className="text-xs font-bold uppercase tracking-wider text-gray-500">
+        <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 space-y-4 aurora-surface">
+          <p className="text-xs font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
             Server Controls
           </p>
 
           {/* Uptime */}
           {h && (
-            <div className="rounded-lg bg-gray-800 px-3 py-2.5 text-xs space-y-1">
-              <div className="flex justify-between text-gray-400">
+            <div className="rounded-lg bg-[hsl(var(--muted))] px-3 py-2.5 text-xs space-y-1">
+              <div className="flex justify-between text-[hsl(var(--muted-foreground))]">
                 <span>Uptime</span>
-                <span className="text-white font-semibold">
+                <span className="text-[hsl(var(--foreground))] font-semibold">
                   {Math.floor((h.uptime ?? 0) / 3600)}h {Math.floor(((h.uptime ?? 0) % 3600) / 60)}m
                 </span>
               </div>
-              <div className="flex justify-between text-gray-400">
+              <div className="flex justify-between text-[hsl(var(--muted-foreground))]">
                 <span>Status</span>
-                <span className="text-emerald-400 font-semibold">{h.status}</span>
+                <span className="text-[hsl(var(--profit))] font-semibold">{h.status}</span>
               </div>
             </div>
           )}
@@ -327,14 +319,14 @@ export default function DashboardPage() {
           </div>
 
           {reloadSym.isSuccess && (
-            <div className="flex items-center gap-1.5 text-xs text-emerald-400">
+            <div className="flex items-center gap-1.5 text-xs text-[hsl(var(--profit))]">
               <CheckCircle2 className="h-3.5 w-3.5" />
               {(reloadSym.data as { count?: number })?.count ?? 0} symbols reloaded
             </div>
           )}
 
           {(brokerStart.isError || brokerStop.isError) && (
-            <div className="flex items-center gap-1.5 text-xs text-red-400">
+            <div className="flex items-center gap-1.5 text-xs text-[hsl(var(--loss))]">
               <AlertTriangle className="h-3.5 w-3.5" />
               Action failed — check server logs
             </div>
@@ -343,17 +335,17 @@ export default function DashboardPage() {
       </div>
 
       {/* ── Risk config summary ──────────────────────────────────────────── */}
-      <div className="rounded-xl border border-gray-800 bg-gray-900 p-5">
+      <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 aurora-surface">
         <div className="mb-4 flex items-center justify-between">
-          <p className="text-xs font-bold uppercase tracking-wider text-gray-500">
-            Risk Config <span className="text-gray-700">(app_config/algo_risk)</span>
+          <p className="text-xs font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+            Risk Config <span className="text-[hsl(var(--muted-foreground))]">(app_config/algo_risk)</span>
           </p>
           <Badge variant="muted">Read-only in Phase 1</Badge>
         </div>
         {risk.isLoading ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="h-12 animate-pulse rounded-lg bg-gray-800" />
+              <div key={i} className="h-12 aurora-shimmer rounded-lg bg-[hsl(var(--muted))]" />
             ))}
           </div>
         ) : (
@@ -364,15 +356,15 @@ export default function DashboardPage() {
               { label: 'Max Order Value',    value: fmtRs(r?.max_order_value ?? 0) },
               { label: 'Daily Loss Limit',   value: fmtRs(r?.daily_loss_limit ?? 0) },
             ].map(({ label, value }) => (
-              <div key={label} className="rounded-lg bg-gray-800 px-3 py-2.5">
-                <p className="text-[10px] text-gray-500">{label}</p>
-                <p className="mt-1 text-sm font-bold text-white">{value}</p>
+              <div key={label} className="rounded-lg bg-[hsl(var(--muted))] px-3 py-2.5">
+                <p className="text-[10px] text-[hsl(var(--muted-foreground))]">{label}</p>
+                <p className="mt-1 text-sm font-bold text-[hsl(var(--foreground))]">{value}</p>
               </div>
             ))}
           </div>
         )}
-        <p className="mt-3 text-[11px] text-gray-600">
-          Edit these values in <strong className="text-gray-500">Risk Controls</strong> (Phase 2) or directly in Firebase Console → app_config/algo_risk.
+        <p className="mt-3 text-[11px] text-[hsl(var(--muted-foreground))]">
+          Edit these values in <strong className="text-[hsl(var(--muted-foreground))]">Risk Controls</strong> (Phase 2) or directly in Firebase Console → app_config/algo_risk.
         </p>
       </div>
 

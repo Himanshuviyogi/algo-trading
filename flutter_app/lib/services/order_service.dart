@@ -173,6 +173,7 @@ class OrderService {
     required int quantity,
     required double price,
     double? triggerPrice,
+    String productType = 'CNC',
   }) async {
     const endpoint = '/place-order';
     debugPrint(
@@ -192,6 +193,7 @@ class OrderService {
       'quantity':     quantity,
       'price':        price,
       'triggerPrice': triggerPrice ?? 0,
+      'productType':  productType,
     };
 
     final res = await http

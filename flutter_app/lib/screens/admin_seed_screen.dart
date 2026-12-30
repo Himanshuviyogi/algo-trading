@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:shimmer/shimmer.dart';
 import 'package:http/http.dart' as http;
 
 import '../services/order_service.dart';
@@ -42,7 +43,7 @@ const _adminStrategies = <_AdminSeed>[
     planIds:     ['silver_algo', 'gold_algo'],
     tags:        ['breakout', 'momentum', 'technical'],
     description:
-        'RELIANCE has been consolidating near ₹2940 for 3 weeks — a key '
+    'RELIANCE has been consolidating near ₹2940 for 3 weeks — a key '
         'horizontal resistance that held twice. A clean close above this '
         'level on volume >1.5× avg triggers the entry. T1 at ₹3120 (prev '
         'swing high), T2 at ₹3280 (ATH zone). SL below ₹2860 (pre-breakout '
@@ -71,7 +72,7 @@ const _adminStrategies = <_AdminSeed>[
     lotSize:     25,
     tags:        ['momentum', 'intraday', 'technical'],
     description:
-        'NIFTY has held above the 20-EMA on the 15-min chart after a '
+    'NIFTY has held above the 20-EMA on the 15-min chart after a '
         'morning gap-up. Entry at market after 09:30 confirmation candle '
         'close. Target at yesterday\'s high ₹24900. MIS (intraday), '
         'square-off by 3:15 PM if not hit.',
@@ -98,7 +99,7 @@ const _adminStrategies = <_AdminSeed>[
     planIds:     ['silver_algo', 'gold_algo'],
     tags:        ['reversal', 'support-bounce', 'fundamental'],
     description:
-        'HDFCBANK has pulled back to a strong weekly demand zone at ₹1680 '
+    'HDFCBANK has pulled back to a strong weekly demand zone at ₹1680 '
         '(confluence of 200-DMA + prior breakout level). RSI at 42 — '
         'oversold on daily. SL below ₹1630 (demand zone invalidation). '
         'T1 ₹1780 / T2 ₹1860.',
@@ -125,7 +126,7 @@ const _adminStrategies = <_AdminSeed>[
     planIds:     ['gold_algo'],
     tags:        ['momentum', 'sector-play', 'technical'],
     description:
-        'MCX Gold broke above ₹72500 after a 2-week flag formation. Fed '
+    'MCX Gold broke above ₹72500 after a 2-week flag formation. Fed '
         'rate cut expectations and a weak dollar support bullish continuation. '
         'Target ₹74800 (measured move) then ₹76500 (all-time high extension). '
         'SL at ₹71200 below flag low.',
@@ -152,7 +153,7 @@ const _adminStrategies = <_AdminSeed>[
     planIds:     ['silver_algo', 'gold_algo'],
     tags:        ['BTST', 'gap-up', 'earnings-play'],
     description:
-        'TCS reported strong Q2 results after market hours. Entry on '
+    'TCS reported strong Q2 results after market hours. Entry on '
         'tomorrow\'s open near ₹4180 (pre-open session range). Expected '
         'gap-up opens — ride intraday momentum with overnight position. '
         'SL at ₹4100 (results gap fill invalidation).',
@@ -183,7 +184,7 @@ const _adminStrategies = <_AdminSeed>[
     expiryDate:  'WEEKLY',
     tags:        ['breakout', 'momentum', 'technical'],
     description:
-        'BANKNIFTY weekly CE 50500 — bullish breakout trade above '
+    'BANKNIFTY weekly CE 50500 — bullish breakout trade above '
         '50300 key resistance. Entry on LTP ₹240 with defined risk at ₹120 '
         '(50% premium loss SL). Target ₹420 at 75% gain, final target ₹600 '
         'if BANKNIFTY sustains above 50500.',
@@ -215,7 +216,7 @@ const _userTemplates = <_AdminSeed>[
     planIds:     ['silver_algo'],
     tags:        ['EMA-crossover', 'momentum', 'technical'],
     description:
-        'Enter when 9-EMA crosses above 21-EMA on daily chart with RSI > 55. '
+    'Enter when 9-EMA crosses above 21-EMA on daily chart with RSI > 55. '
         'Set entry near crossover candle close, SL below 21-EMA, T1 at '
         'nearest resistance level. Replace SYMBOL with your chosen stock.',
   ),
@@ -241,7 +242,7 @@ const _userTemplates = <_AdminSeed>[
     planIds:     ['silver_algo'],
     tags:        ['intraday', 'momentum', 'technical'],
     description:
-        'Enter long when stock dips 0.3% below VWAP and shows a reversal '
+    'Enter long when stock dips 0.3% below VWAP and shows a reversal '
         'candle on 5-min chart. SL 0.5% below VWAP. Target VWAP + 0.6% '
         '(R:R 1.2x). MIS product — auto square-off at 3:20.',
   ),
@@ -267,7 +268,7 @@ const _userTemplates = <_AdminSeed>[
     planIds:     ['silver_algo'],
     tags:        ['breakout', 'momentum', 'fundamental'],
     description:
-        'Enter on a weekly-chart breakout above multi-year resistance with '
+    'Enter on a weekly-chart breakout above multi-year resistance with '
         'volume > 2× avg. SL below breakout candle low. T1 at 10% gain, '
         'T2 at 20%. Trail SL to breakout level after T1 hit.',
   ),
@@ -1081,64 +1082,64 @@ class _AdminSeed {
   String get _badge => badge;
 
   Map<String, dynamic> toFirestore({required bool isPublished}) => {
-        'category':    category,
-        'type':        type,
-        'status':      'live',
-        'plan_ids':    planIds,
-        'is_published': isPublished,
-        'source':      'admin',
-        'auto_execute': false,
-        'posted_at':   FieldValue.serverTimestamp(),
-        'body':        description,
-        'notes':       description,
-        'tags':        tags,
-        'confidence':  confidence,
-        'stock': {
-          'name':     stockName,
-          'symbol':   stockSymbol,
-          'exchange': exchange,
-          'logo_url': null,
-        },
-        'trade': {
-          'action':        action,
-          'entry_price':   entryPrice,
-          'current_price': entryPrice,
-          'order_type':    orderType,
-          'product_type':  productType,
-          'validity':      validity,
-          'range': {'min': entryPrice * 0.995, 'max': entryPrice * 1.005},
-          'is_in_range': false,
-          if (lotSize    != null) 'lot_size':          lotSize,
-          if (optionType != null) 'option_type':       optionType,
-          if (strikePrice != null) 'strike_price':     strikePrice,
-          if (expiryDate != null && expiryDate!.isNotEmpty) 'expiry_date': expiryDate,
-        },
-        'analysis': {
-          'target':   target,
-          'target2':  target2 > 0 ? target2 : null,
-          'stoploss': stoploss,
-          'duration': duration,
-        },
-        'execution_mode':       'immediate',
-        'entry_condition_type': null,
-        'bracket_order':        false,
-        'trailing_sl_enabled':  false,
-        'product_type':         productType,
-        'validity':             validity,
-        'valid_till':           null,
-        'performance': {
-          'gain_so_far':    0.0,
-          'potential_left': (entryPrice > 0 && target > 0)
-              ? ((target - entryPrice) / entryPrice * 100).clamp(0.0, 500.0)
-              : 0.0,
-        },
-        'meta': {
-          'badge':      _badge,
-          'posted_by':  'Admin',
-          'updated_at': FieldValue.serverTimestamp(),
-        },
-        'seed_id': id,
-      };
+    'category':    category,
+    'type':        type,
+    'status':      'live',
+    'plan_ids':    planIds,
+    'is_published': isPublished,
+    'source':      'admin',
+    'auto_execute': false,
+    'posted_at':   FieldValue.serverTimestamp(),
+    'body':        description,
+    'notes':       description,
+    'tags':        tags,
+    'confidence':  confidence,
+    'stock': {
+      'name':     stockName,
+      'symbol':   stockSymbol,
+      'exchange': exchange,
+      'logo_url': null,
+    },
+    'trade': {
+      'action':        action,
+      'entry_price':   entryPrice,
+      'current_price': entryPrice,
+      'order_type':    orderType,
+      'product_type':  productType,
+      'validity':      validity,
+      'range': {'min': entryPrice * 0.995, 'max': entryPrice * 1.005},
+      'is_in_range': false,
+      if (lotSize    != null) 'lot_size':          lotSize,
+      if (optionType != null) 'option_type':       optionType,
+      if (strikePrice != null) 'strike_price':     strikePrice,
+      if (expiryDate != null && expiryDate!.isNotEmpty) 'expiry_date': expiryDate,
+    },
+    'analysis': {
+      'target':   target,
+      'target2':  target2 > 0 ? target2 : null,
+      'stoploss': stoploss,
+      'duration': duration,
+    },
+    'execution_mode':       'immediate',
+    'entry_condition_type': null,
+    'bracket_order':        false,
+    'trailing_sl_enabled':  false,
+    'product_type':         productType,
+    'validity':             validity,
+    'valid_till':           null,
+    'performance': {
+      'gain_so_far':    0.0,
+      'potential_left': (entryPrice > 0 && target > 0)
+          ? ((target - entryPrice) / entryPrice * 100).clamp(0.0, 500.0)
+          : 0.0,
+    },
+    'meta': {
+      'badge':      _badge,
+      'posted_by':  'Admin',
+      'updated_at': FieldValue.serverTimestamp(),
+    },
+    'seed_id': id,
+  };
 }
 
 class _TempUserSeed {
@@ -1226,113 +1227,113 @@ class _TempUserSeed {
   double get _targetAbs => entryPrice > 0 ? entryPrice * (1 + targetPct / 100) : 0;
 
   Map<String, dynamic> toFirestore(String uid) => {
-        // ── top-level strategy wizard fields ────────────────────────────────
-        'name':             label,
-        'strategy_type':    strategyType,
-        'market':           market,
-        'instrument_type':  _isOpt ? 'Index Options' : 'Stocks',
-        'underlying':       stockSymbol,
-        'stock_name':       _isOpt ? '' : stockName,
+    // ── top-level strategy wizard fields ────────────────────────────────
+    'name':             label,
+    'strategy_type':    strategyType,
+    'market':           market,
+    'instrument_type':  _isOpt ? 'Index Options' : 'Stocks',
+    'underlying':       stockSymbol,
+    'stock_name':       _isOpt ? '' : stockName,
 
-        // ── stock map (read by engine + StrategyCard) ────────────────────────
-        'stock': {
-          'symbol':   stockSymbol,
-          'name':     stockName,
-          'exchange': exchange,
-          'logo_url': null,
-        },
+    // ── stock map (read by engine + StrategyCard) ────────────────────────
+    'stock': {
+      'symbol':   stockSymbol,
+      'name':     stockName,
+      'exchange': exchange,
+      'logo_url': null,
+    },
 
-        // ── trade map (read by engine + StrategyCard) ────────────────────────
-        'trade': {
-          'action':       action,
-          'entry_price':  entryPrice,
-          'order_type':   orderType,
-          if (_isOpt) 'expiry': expiry ?? 'Current Week',
-          if (!_isOpt) 'product_type': productType,
-        },
+    // ── trade map (read by engine + StrategyCard) ────────────────────────
+    'trade': {
+      'action':       action,
+      'entry_price':  entryPrice,
+      'order_type':   orderType,
+      if (_isOpt) 'expiry': expiry ?? 'Current Week',
+      if (!_isOpt) 'product_type': productType,
+    },
 
-        // ── analysis map (read by position monitor) ──────────────────────────
-        'analysis': {
-          if (_targetAbs > 0) 'target':   _targetAbs,
-          if (_slAbs     > 0) 'stoploss': _slAbs,
-          'duration': timeframe,
-        },
+    // ── analysis map (read by position monitor) ──────────────────────────
+    'analysis': {
+      if (_targetAbs > 0) 'target':   _targetAbs,
+      if (_slAbs     > 0) 'stoploss': _slAbs,
+      'duration': timeframe,
+    },
 
-        // ── engine entry condition ───────────────────────────────────────────
-        'entry_condition_type':  condType ?? 'at_market',
-        if (condPrice > 0) 'entry_condition_price': condPrice,
-        'auto_execute': autoExecute,
+    // ── engine entry condition ───────────────────────────────────────────
+    'entry_condition_type':  condType ?? 'at_market',
+    if (condPrice > 0) 'entry_condition_price': condPrice,
+    'auto_execute': autoExecute,
 
-        // ── position sizing ──────────────────────────────────────────────────
-        'position_sizing':   _isOpt ? 'Fixed Lots' : 'Fixed Shares',
-        if (_isOpt)  'lots':    lots,
-        if (!_isOpt) 'shares':  shares,
-        if (_isOpt)  'lot_size': lotSize,
+    // ── position sizing ──────────────────────────────────────────────────
+    'position_sizing':   _isOpt ? 'Fixed Lots' : 'Fixed Shares',
+    if (_isOpt)  'lots':    lots,
+    if (!_isOpt) 'shares':  shares,
+    if (_isOpt)  'lot_size': lotSize,
 
-        // ── order config ─────────────────────────────────────────────────────
-        'order_type':   orderType,
-        'product_type': productType,
-        'validity':     validity,
+    // ── order config ─────────────────────────────────────────────────────
+    'order_type':   orderType,
+    'product_type': productType,
+    'validity':     validity,
 
-        // ── trailing SL ──────────────────────────────────────────────────────
-        'trailing_sl_enabled': trailingSL,
-        'trailing_sl_mode':    trailingSL ? trailingSLMode : 'pct',
-        'trailing_sl_value':   trailingSL ? trailingSLValue : 0,
+    // ── trailing SL ──────────────────────────────────────────────────────
+    'trailing_sl_enabled': trailingSL,
+    'trailing_sl_mode':    trailingSL ? trailingSLMode : 'pct',
+    'trailing_sl_value':   trailingSL ? trailingSLValue : 0,
 
-        // ── risk / exit fields ───────────────────────────────────────────────
-        if (_isOpt) 'expiry': expiry ?? 'Current Week',
-        'strategy_style':    strategyStyle,
-        'timeframe':         timeframe,
-        'sl_pct':            slPct,
-        'target_pct':        targetPct,
-        'max_loss':          null,
-        'locked_profit_at':  null,
-        'locked_profit_min': null,
-        'paper_trade':       false,
-        'time_exit':         'Square off at 3:15 PM',
-        'start_time':        '09:20 AM',
-        'end_time':          '03:00 PM',
-        'trading_days':      ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
-        're_entry':          false,
-        're_entry_mode':     'Time-based',
-        're_entry_wait_min': 30,
-        'backtest_range':    '3 Months',
-        if (_isOpt) 'opt_underlying_type': 'Cash',
+    // ── risk / exit fields ───────────────────────────────────────────────
+    if (_isOpt) 'expiry': expiry ?? 'Current Week',
+    'strategy_style':    strategyStyle,
+    'timeframe':         timeframe,
+    'sl_pct':            slPct,
+    'target_pct':        targetPct,
+    'max_loss':          null,
+    'locked_profit_at':  null,
+    'locked_profit_min': null,
+    'paper_trade':       false,
+    'time_exit':         'Square off at 3:15 PM',
+    'start_time':        '09:20 AM',
+    'end_time':          '03:00 PM',
+    'trading_days':      ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+    're_entry':          false,
+    're_entry_mode':     'Time-based',
+    're_entry_wait_min': 30,
+    'backtest_range':    '3 Months',
+    if (_isOpt) 'opt_underlying_type': 'Cash',
 
-        // ── conditions ───────────────────────────────────────────────────────
-        'entry_conditions':  entryConds,
-        'exit_conditions':   [],
-        'filter_conditions': [],
-        'advanced_options':  _isOpt
-            ? ['Open Interest (OI)', 'Put Call Ratio (PCR)', 'IV / IV Rank']
-            : [],
-        if (_isOpt)  'legs':       legs,
-        if (!_isOpt) 'stock_side': action == 'BUY' ? 'Buy' : 'Sell',
+    // ── conditions ───────────────────────────────────────────────────────
+    'entry_conditions':  entryConds,
+    'exit_conditions':   [],
+    'filter_conditions': [],
+    'advanced_options':  _isOpt
+        ? ['Open Interest (OI)', 'Put Call Ratio (PCR)', 'IV / IV Rank']
+        : [],
+    if (_isOpt)  'legs':       legs,
+    if (!_isOpt) 'stock_side': action == 'BUY' ? 'Buy' : 'Sell',
 
-        // ── metadata ─────────────────────────────────────────────────────────
-        'created_at': FieldValue.serverTimestamp(),
-        'user_id':    uid,
-        'source':     'user',
-        'status':     (condType != null && condType != 'at_market')
-            ? 'watching'
-            : 'active',
-        'category':   category,
-        'type':       type,
-        'confidence': confidence,
-        'tags':       List<String>.from(tags),
-        'body':       description,
-        'notes':      description,
-        // runtime fields written by engine
-        'entry_order_id':  null,
-        'entry_ltp':       null,
-        'entered_at':      null,
-        'exit_order_id':   null,
-        'exit_ltp':        null,
-        'exited_at':       null,
-        'realised_pnl_rs':  null,
-        'realised_pnl_pct': null,
-        'seed_id': id,
-      };
+    // ── metadata ─────────────────────────────────────────────────────────
+    'created_at': FieldValue.serverTimestamp(),
+    'user_id':    uid,
+    'source':     'user',
+    'status':     (condType != null && condType != 'at_market')
+        ? 'watching'
+        : 'active',
+    'category':   category,
+    'type':       type,
+    'confidence': confidence,
+    'tags':       List<String>.from(tags),
+    'body':       description,
+    'notes':      description,
+    // runtime fields written by engine
+    'entry_order_id':  null,
+    'entry_ltp':       null,
+    'entered_at':      null,
+    'exit_order_id':   null,
+    'exit_ltp':        null,
+    'exited_at':       null,
+    'realised_pnl_rs':  null,
+    'realised_pnl_pct': null,
+    'seed_id': id,
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1350,6 +1351,7 @@ class _AdminSeedScreenState extends State<AdminSeedScreen> {
   final Map<String, bool?> _seeding   = {};
   final Set<String>        _existing  = {};
   bool _loadingExisting = true;
+  bool _initialCheckComplete = false;
 
   // ── Firestore helpers ────────────────────────────────────────────────────
 
@@ -1399,7 +1401,10 @@ class _AdminSeedScreenState extends State<AdminSeedScreen> {
     } catch (e) {
       _snack('Check failed: $e', ok: false);
     } finally {
-      if (mounted) setState(() => _loadingExisting = false);
+      if (mounted) setState(() {
+        _loadingExisting = false;
+        _initialCheckComplete = true;
+      });
     }
   }
 
@@ -1424,8 +1429,11 @@ class _AdminSeedScreenState extends State<AdminSeedScreen> {
     }
   }
 
-  Future<void> _seedAllAdmin({required bool isPublished}) async {
-    for (final s in [..._adminStrategies, ..._userTemplates]) {
+  Future<void> _seedAllAdmin({
+    required bool isPublished,
+    required List<_AdminSeed> seeds,
+  }) async {
+    for (final s in seeds) {
       if (!_existing.contains(s.id)) {
         await _seedAdmin(s, isPublished: isPublished);
       }
@@ -1443,8 +1451,8 @@ class _AdminSeedScreenState extends State<AdminSeedScreen> {
             style: TextStyle(fontWeight: FontWeight.w700)),
         content: const Text(
             'This will permanently delete all algo_signals documents '
-            'that have a seed_id field, including any old seeds. '
-            'This cannot be undone.'),
+                'that have a seed_id field, including any old seeds. '
+                'This cannot be undone.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -1591,8 +1599,7 @@ class _AdminSeedScreenState extends State<AdminSeedScreen> {
   }
 
   // ── TEMP: Place a real order via the price server ─────────────────────────
-  // Uses the connected broker account of [uid]. LIMIT @ ₹1 is the safe
-  // default (never fills); MARKET executes immediately at LTP.
+  // Uses the connected broker account of [uid]. Both order types can execute.
 
   static const String _kServerUrl = String.fromEnvironment(
     'PRICE_SERVER_URL',
@@ -1607,21 +1614,23 @@ class _AdminSeedScreenState extends State<AdminSeedScreen> {
     required String orderType,
     required int quantity,
     required double price,
+    required String productType,
   }) async {
     try {
       final result = await OrderService.instance.placeOrder(
-        userId:    uid,
-        signalId:  'admin_live_test',
-        symbol:    symbol,
-        exchange:  exchange,
-        action:    action,
-        orderType: orderType,
-        quantity:  quantity,
-        price:     price,
+        userId:      uid,
+        signalId:    'admin_live_test',
+        symbol:      symbol,
+        exchange:    exchange,
+        action:      action,
+        orderType:   orderType,
+        quantity:    quantity,
+        price:       price,
+        productType: productType,
       );
       _snack(
-        '✅ Order placed — Angel ID: ${result.angelOrderId ?? "none"} '
-        '(order ${result.firestoreOrderId})',
+        '✅ Order placed — Order ID: ${result.angelOrderId ?? "none"} '
+            '(firestore ${result.firestoreOrderId})',
         ok: true,
       );
     } on OrderBlockedException catch (e) {
@@ -1730,7 +1739,7 @@ class _AdminSeedScreenState extends State<AdminSeedScreen> {
 
       _snack(
         '✅ Auto-trigger strategy seeded for $symbol${ltp > 0 ? " (LTP ₹${ltp.toStringAsFixed(2)})" : ""}. '
-        'Engine places the order on its next market-hours tick.',
+            'Engine places the order on its next market-hours tick.',
         ok: true,
       );
     } catch (e) {
@@ -1771,7 +1780,7 @@ class _AdminSeedScreenState extends State<AdminSeedScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFAF9F5),
+      backgroundColor: const Color(0xFFEDF5F4),
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
@@ -1805,109 +1814,136 @@ class _AdminSeedScreenState extends State<AdminSeedScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      body: _loadingExisting
-          ? const Center(
-              child: CircularProgressIndicator(color: Color(0xFF3548C7)))
-          : RefreshIndicator(
-              onRefresh: _checkExisting,
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 20, 16, 60),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+      body: SizedBox.expand(child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(begin: Alignment.topRight, end: Alignment.bottomLeft,
+              colors: [Color(0xFFD5EDE6), Color(0xFFEFF7F6), Color(0xFFE4ECFA)]),
+        ),
+        child: _loadingExisting && !_initialCheckComplete
+            ? const _SeedScreenSkeleton()
+            : RefreshIndicator(
+          onRefresh: _checkExisting,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 60),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
 
-                    // ── Info banner ──────────────────────────────────────
-                    _InfoBanner(
-                      icon:  Icons.admin_panel_settings_rounded,
-                      color: const Color(0xFF3548C7),
-                      text:  'Seed real-world strategies into Firestore. '
-                          '"Draft" saves with is_published:false — no push '
-                          'notifications sent. "Live" publishes immediately.',
-                    ),
-                    const SizedBox(height: 24),
+                // ── Info banner ──────────────────────────────────────
+                _InfoBanner(
+                  icon:  Icons.admin_panel_settings_rounded,
+                  color: const Color(0xFF3548C7),
+                  text:  'Seed real-world strategies into Firestore. '
+                      '"Draft" saves with is_published:false — no push '
+                      'notifications sent. "Live" publishes immediately.',
+                ),
+                const SizedBox(height: 24),
 
-                    // ── Admin strategies ─────────────────────────────────
+                _SeedAccordion(
+                  key: const PageStorageKey('seed-live-orders'),
+                  icon: Icons.bolt_rounded,
+                  title: 'Live Order Placement',
+                  subtitle: 'Real broker order',
+                  status: 'REAL MONEY',
+                  warning: true,
+                  expanded: true,
+                  child: _LiveOrderSection(onPlace: _placeLiveOrder),
+                ),
+                const SizedBox(height: 10),
+                _SeedAccordion(
+                  key: const PageStorageKey('seed-auto-trigger'),
+                  icon: Icons.auto_mode_rounded,
+                  title: 'Auto-Trigger Strategy',
+                  subtitle: 'Engine execution test',
+                  status: 'REAL MONEY',
+                  warning: true,
+                  expanded: true,
+                  child: _AutoTriggerSection(
+                    onSeed: _seedAutoTriggerStrategy,
+                    onDeleteAll: _deleteAutoTriggerSeeds,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _SeedAccordion(
+                  key: const PageStorageKey('seed-admin'),
+                  icon: Icons.auto_graph_rounded,
+                  title: 'Admin Algo Signals',
+                  subtitle: '${_adminStrategies.length} curated strategies',
+                  status: '${_adminStrategies.where((s) => _existing.contains(s.id)).length}/${_adminStrategies.length}',
+                  child: Column(children: [
                     _SectionHeader(
-                      title:     'Admin Algo Signals',
-                      subtitle:  '${_adminStrategies.length} curated strategies',
+                      title: 'Bulk actions',
+                      subtitle: 'Save every unseeded item in this section as a draft',
                       allSeeded: _adminStrategies.every((s) => _existing.contains(s.id)),
-                      onSeedAll: () => _seedAllAdmin(isPublished: false),
+                      onSeedAll: () => _seedAllAdmin(isPublished: false, seeds: _adminStrategies),
                     ),
                     const SizedBox(height: 12),
                     ..._adminStrategies.map((s) => Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _AdminCard(
-                        seed:          s,
-                        alreadySeeded: _existing.contains(s.id),
-                        loading:       _seeding[s.id] == true,
-                        onDraft:       () => _seedAdmin(s, isPublished: false),
-                        onLive:        () => _seedAdmin(s, isPublished: true),
-                      ),
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _AdminCard(seed: s, alreadySeeded: _existing.contains(s.id),
+                          loading: _seeding[s.id] == true,
+                          onDraft: () => _seedAdmin(s, isPublished: false),
+                          onLive: () => _seedAdmin(s, isPublished: true)),
                     )),
-
-                    const SizedBox(height: 28),
-
-                    // ── User templates ───────────────────────────────────
+                  ]),
+                ),
+                const SizedBox(height: 10),
+                _SeedAccordion(
+                  key: const PageStorageKey('seed-templates'),
+                  icon: Icons.layers_outlined,
+                  title: 'User Strategy Templates',
+                  subtitle: '${_userTemplates.length} reusable templates',
+                  status: '${_userTemplates.where((s) => _existing.contains(s.id)).length}/${_userTemplates.length}',
+                  child: Column(children: [
                     _SectionHeader(
-                      title:     'User Strategy Templates',
-                      subtitle:  '${_userTemplates.length} templates · users can copy',
+                      title: 'Bulk actions',
+                      subtitle: 'Save every unseeded template as a draft',
                       allSeeded: _userTemplates.every((s) => _existing.contains(s.id)),
-                      onSeedAll: () => _seedAllAdmin(isPublished: false),
+                      onSeedAll: () => _seedAllAdmin(isPublished: false, seeds: _userTemplates),
                     ),
                     const SizedBox(height: 12),
                     ..._userTemplates.map((s) => Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: _AdminCard(
-                        seed:          s,
-                        alreadySeeded: _existing.contains(s.id),
-                        loading:       _seeding[s.id] == true,
-                        onDraft:       () => _seedAdmin(s, isPublished: false),
-                        onLive:        () => _seedAdmin(s, isPublished: true),
-                      ),
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _AdminCard(seed: s, alreadySeeded: _existing.contains(s.id),
+                          loading: _seeding[s.id] == true,
+                          onDraft: () => _seedAdmin(s, isPublished: false),
+                          onLive: () => _seedAdmin(s, isPublished: true)),
                     )),
-
-                    const SizedBox(height: 28),
-
-                    // ── Temp user strategies ─────────────────────────────
-                    _TempUserSection(
-                      seeds:      _tempUserStrategies,
-                      existing:   _existing,
-                      seeding:    _seeding,
-                      onSeed:     _seedUserStrategy,
-                      onDeleteAll: _deleteUserSeeds,
-                    ),
-
-                    const SizedBox(height: 28),
-
-                    // ── TEMP: Live order placement ────────────────────────
-                    _LiveOrderSection(onPlace: _placeLiveOrder),
-
-                    const SizedBox(height: 28),
-
-                    // ── TEMP: Auto-trigger strategy ──────────────────────
-                    _AutoTriggerSection(
-                      onSeed:      _seedAutoTriggerStrategy,
-                      onDeleteAll: _deleteAutoTriggerSeeds,
-                    ),
-
-                    const SizedBox(height: 28),
-
-                    // ── Seed orders ──────────────────────────────────────
-                    _SeedOrdersSection(
-                      orders:     _seedOrders,
-                      existing:   _existing,
-                      seeding:    _seeding,
-                      onSeed:     _seedOrder,
-                      onSeedAll:  _seedAllOrders,
-                      onDeleteAll: _deleteOrderSeeds,
-                    ),
-
-                    const SizedBox(height: 16),
-                  ],
+                  ]),
                 ),
-              ),
+                const SizedBox(height: 10),
+                _SeedAccordion(
+                  key: const PageStorageKey('seed-user-temp'),
+                  icon: Icons.person_outline_rounded,
+                  title: 'Temp User Strategies',
+                  subtitle: '${_tempUserStrategies.length} dev/demo strategies',
+                  status: '${_tempUserStrategies.where((s) => _existing.contains(s.id)).length}/${_tempUserStrategies.length}',
+                  child: _TempUserSection(
+                    seeds: _tempUserStrategies, existing: _existing, seeding: _seeding,
+                    onSeed: _seedUserStrategy, onDeleteAll: _deleteUserSeeds,
+                  ),
+                ),
+                const SizedBox(height: 10),
+
+                _SeedAccordion(
+                  key: const PageStorageKey('seed-demo-orders'),
+                  icon: Icons.receipt_long_rounded,
+                  title: 'Seed Orders',
+                  subtitle: '${_seedOrders.length} mock order records',
+                  status: '${_seedOrders.where((o) => _existing.contains(o.id)).length}/${_seedOrders.length}',
+                  child: _SeedOrdersSection(
+                    orders: _seedOrders, existing: _existing, seeding: _seeding,
+                    onSeed: _seedOrder, onSeedAll: _seedAllOrders, onDeleteAll: _deleteOrderSeeds,
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+              ],
             ),
+          ),
+        ),
+      )),
     );
   }
 }
@@ -2126,7 +2162,7 @@ class _AdminCard extends StatelessWidget {
     if (v <= 0) return '—';
     if (v >= 1000) {
       return '₹${v.toStringAsFixed(0).replaceAllMapped(
-            RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}';
+          RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},')}';
     }
     return '₹${v.toStringAsFixed(2)}';
   }
@@ -2135,37 +2171,29 @@ class _AdminCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cat = _catColor(seed.category);
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: alreadySeeded
-              ? const Color(0xFF0E7C6B).withOpacity(0.35)
-              : const Color(0xFFE7E4DA),
-        ),
-      ),
+    return _SeedAccordion(
+      key: PageStorageKey('admin-item-${seed.id}'),
+      icon: Icons.show_chart_rounded,
+      title: seed.label,
+      subtitle: '${seed.stockSymbol} · ${seed.exchange} · ${seed.category.toUpperCase()}',
+      status: loading ? 'Saving…' : alreadySeeded ? 'Seeded' : null,
+      compact: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Top row: category chip + badge + order type + product type
-          Row(children: [
+          Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             _Chip(seed.category.toUpperCase(), cat),
-            const SizedBox(width: 6),
             _Chip(seed.action, seed.action == 'BUY'
                 ? const Color(0xFF0E7C6B)
                 : const Color(0xFFD1483F)),
-            const SizedBox(width: 6),
             _Chip(seed.orderType, const Color(0xFF5B5D66)),
-            const SizedBox(width: 6),
             _Chip(seed.productType,
                 seed.productType == 'MIS'
                     ? const Color(0xFFBF7A16)
                     : seed.productType == 'NRML'
-                        ? const Color(0xFF2C6FB0)
-                        : const Color(0xFF0E7C6B)),
-            const Spacer(),
+                    ? const Color(0xFF2C6FB0)
+                    : const Color(0xFF0E7C6B)),
             if (alreadySeeded)
               const Icon(Icons.check_circle_rounded,
                   color: Color(0xFF0E7C6B), size: 18),
@@ -2173,24 +2201,12 @@ class _AdminCard extends StatelessWidget {
 
           const SizedBox(height: 10),
 
-          // Title
-          Text(seed.label,
-              style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF14161D))),
-          const SizedBox(height: 2),
-          Text('${seed.stockSymbol}  ·  ${seed.exchange}  ·  ${seed.type.replaceAll('_', ' ')}',
-              style: const TextStyle(fontSize: 11, color: Color(0xFF9C9DA6))),
-
-          const SizedBox(height: 8),
 
           // Description
           Text(seed.description,
               style: const TextStyle(
                   fontSize: 12, color: Color(0xFF5B5D66), height: 1.45),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis),
+              softWrap: true),
 
           const SizedBox(height: 10),
 
@@ -2230,8 +2246,7 @@ class _AdminCard extends StatelessWidget {
 
           // Actions
           if (loading)
-            const Center(child: CircularProgressIndicator(
-                strokeWidth: 2, color: Color(0xFF3548C7)))
+            const _SeedShimmer(height: 34)
           else if (alreadySeeded)
             Row(children: [
               const Icon(Icons.check_circle_rounded,
@@ -2308,42 +2323,34 @@ class _TempUserCard extends StatelessWidget {
     final execColor = isConditional
         ? const Color(0xFFBF7A16)
         : seed.strategyType == 'options'
-            ? const Color(0xFF7C3AED)
-            : const Color(0xFF0E7C6B);
+        ? const Color(0xFF7C3AED)
+        : const Color(0xFF0E7C6B);
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: alreadySeeded
-              ? const Color(0xFF0E7C6B).withOpacity(0.35)
-              : const Color(0xFFE7E4DA),
-        ),
-      ),
+    return _SeedAccordion(
+      key: PageStorageKey('user-item-${seed.id}'),
+      icon: Icons.analytics_outlined,
+      title: seed.label,
+      subtitle: '${seed.stockSymbol} · ${seed.strategyType.toUpperCase()}',
+      status: loading ? 'Saving…' : alreadySeeded ? 'Seeded' : null,
+      compact: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(children: [
+          Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
             _Chip(seed.strategyType.toUpperCase(),
                 seed.strategyType == 'options'
                     ? const Color(0xFF7C3AED)
                     : const Color(0xFF3548C7)),
-            const SizedBox(width: 6),
             _Chip(isConditional ? 'CONDITIONAL' : 'MARKET', execColor),
-            const SizedBox(width: 6),
             _Chip(seed.productType,
                 seed.productType == 'MIS'
                     ? const Color(0xFFBF7A16)
                     : seed.productType == 'NRML'
-                        ? const Color(0xFF2C6FB0)
-                        : const Color(0xFF0E7C6B)),
+                    ? const Color(0xFF2C6FB0)
+                    : const Color(0xFF0E7C6B)),
             if (seed.trailingSL) ...[
-              const SizedBox(width: 6),
               _Chip('TRAIL SL', const Color(0xFFBF7A16)),
             ],
-            const Spacer(),
             if (alreadySeeded)
               const Icon(Icons.check_circle_rounded,
                   color: Color(0xFF0E7C6B), size: 18),
@@ -2351,20 +2358,11 @@ class _TempUserCard extends StatelessWidget {
 
           const SizedBox(height: 10),
 
-          Text(seed.label,
-              style: const TextStyle(
-                  fontSize: 14, fontWeight: FontWeight.w700,
-                  color: Color(0xFF14161D))),
-          const SizedBox(height: 2),
-          Text('${seed.stockSymbol}  ·  ${seed.strategyType == 'options' ? '${seed.lots} lot(s) × ${seed.lotSize}' : '${seed.shares} shares'}',
-              style: const TextStyle(fontSize: 11, color: Color(0xFF9C9DA6))),
-
-          const SizedBox(height: 8),
 
           Text(seed.description,
               style: const TextStyle(
                   fontSize: 12, color: Color(0xFF5B5D66), height: 1.4),
-              maxLines: 2, overflow: TextOverflow.ellipsis),
+              softWrap: true),
 
           if (isConditional) ...[
             const SizedBox(height: 8),
@@ -2386,8 +2384,7 @@ class _TempUserCard extends StatelessWidget {
           const SizedBox(height: 12),
 
           if (loading)
-            const Center(child: CircularProgressIndicator(
-                strokeWidth: 2, color: Color(0xFF3548C7)))
+            const _SeedShimmer(height: 34)
           else if (alreadySeeded)
             Row(children: [
               const Icon(Icons.check_circle_rounded,
@@ -2448,27 +2445,27 @@ class _InfoBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.07),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: color.withOpacity(0.25)),
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: color.withOpacity(0.07),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: color.withOpacity(0.25)),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: color, size: 18),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(text,
+              style: TextStyle(
+                  fontSize: 12.5,
+                  color: color.withOpacity(0.9),
+                  height: 1.5)),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: color, size: 18),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(text,
-                  style: TextStyle(
-                      fontSize: 12.5,
-                      color: color.withOpacity(0.9),
-                      height: 1.5)),
-            ),
-          ],
-        ),
-      );
+      ],
+    ),
+  );
 }
 
 class _SectionHeader extends StatelessWidget {
@@ -2485,51 +2482,51 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+    crossAxisAlignment: CrossAxisAlignment.end,
+    children: [
+      Expanded(child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title,
-                  style: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w700,
-                      color: Color(0xFF14161D))),
-              const SizedBox(height: 2),
-              Text(subtitle,
-                  style: const TextStyle(
-                      fontSize: 11, color: Color(0xFF9C9DA6))),
-            ],
-          )),
-          if (!allSeeded)
-            TextButton.icon(
-              onPressed: onSeedAll,
-              icon: const Icon(Icons.cloud_upload_rounded, size: 15),
-              label: const Text('Seed All (draft)'),
-              style: TextButton.styleFrom(
-                  foregroundColor: const Color(0xFF3548C7),
-                  textStyle: const TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w600)),
-            )
-          else
-            Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0E7C6B).withOpacity(0.10),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.check_circle_rounded,
-                    size: 13, color: Color(0xFF0E7C6B)),
-                SizedBox(width: 5),
-                Text('All seeded',
-                    style: TextStyle(
-                        fontSize: 11, fontWeight: FontWeight.w600,
-                        color: Color(0xFF0E7C6B))),
-              ]),
-            ),
+          Text(title,
+              style: const TextStyle(
+                  fontSize: 15, fontWeight: FontWeight.w700,
+                  color: Color(0xFF14161D))),
+          const SizedBox(height: 2),
+          Text(subtitle,
+              style: const TextStyle(
+                  fontSize: 11, color: Color(0xFF9C9DA6))),
         ],
-      );
+      )),
+      if (!allSeeded)
+        TextButton.icon(
+          onPressed: onSeedAll,
+          icon: const Icon(Icons.cloud_upload_rounded, size: 15),
+          label: const Text('Seed All (draft)'),
+          style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFF3548C7),
+              textStyle: const TextStyle(
+                  fontSize: 12, fontWeight: FontWeight.w600)),
+        )
+      else
+        Container(
+          padding:
+          const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0E7C6B).withOpacity(0.10),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: const Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.check_circle_rounded,
+                size: 13, color: Color(0xFF0E7C6B)),
+            SizedBox(width: 5),
+            Text('All seeded',
+                style: TextStyle(
+                    fontSize: 11, fontWeight: FontWeight.w600,
+                    color: Color(0xFF0E7C6B))),
+          ]),
+        ),
+    ],
+  );
 }
 
 class _Chip extends StatelessWidget {
@@ -2539,17 +2536,17 @@ class _Chip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.10),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Text(label,
-            style: TextStyle(
-                fontSize: 9.5,
-                fontWeight: FontWeight.w700,
-                color: color)),
-      );
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    decoration: BoxDecoration(
+      color: color.withOpacity(0.10),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Text(label,
+        style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w700,
+            color: color)),
+  );
 }
 
 class _PChip extends StatelessWidget {
@@ -2559,32 +2556,32 @@ class _PChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding:
-            const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.07),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: color.withOpacity(0.20)),
+    padding:
+    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+    decoration: BoxDecoration(
+      color: color.withOpacity(0.07),
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(color: color.withOpacity(0.20)),
+    ),
+    child: RichText(
+      text: TextSpan(children: [
+        TextSpan(
+          text: '$label  ',
+          style: TextStyle(
+              fontSize: 9.5,
+              color: color.withOpacity(0.7),
+              fontWeight: FontWeight.w500),
         ),
-        child: RichText(
-          text: TextSpan(children: [
-            TextSpan(
-              text: '$label  ',
-              style: TextStyle(
-                  fontSize: 9.5,
-                  color: color.withOpacity(0.7),
-                  fontWeight: FontWeight.w500),
-            ),
-            TextSpan(
-              text: value,
-              style: TextStyle(
-                  fontSize: 11.5,
-                  color: color,
-                  fontWeight: FontWeight.w700),
-            ),
-          ]),
+        TextSpan(
+          text: value,
+          style: TextStyle(
+              fontSize: 11.5,
+              color: color,
+              fontWeight: FontWeight.w700),
         ),
-      );
+      ]),
+    ),
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -2798,7 +2795,7 @@ class _SeedOrdersSectionState extends State<_SeedOrdersSection> {
             SizedBox(width: 8),
             Expanded(child: Text(
               'Writes fake orders to the global orders collection so OrderBookScreen '
-              'shows all three groups (Active · Completed · Rejected).',
+                  'shows all three groups (Active · Completed · Rejected).',
               style: TextStyle(fontSize: 11.5, color: Color(0xFF3548C7), height: 1.45),
             )),
           ]),
@@ -2893,110 +2890,99 @@ class _SeedOrdersSectionState extends State<_SeedOrdersSection> {
             _           => const Color(0xFF9CA3AF),
           };
 
-          return Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: seeded
-                    ? const Color(0xFF0E7C6B).withOpacity(0.35)
-                    : const Color(0xFFE7E4DA),
-              ),
-            ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              // Row 1: symbol + action + status + role
-              Row(children: [
-                _Chip(o.symbol, const Color(0xFF3548C7)),
-                const SizedBox(width: 6),
-                _Chip(o.action,
-                    o.action == 'BUY' ? const Color(0xFF16A34A) : const Color(0xFFDC2626)),
-                const SizedBox(width: 6),
-                _Chip(o.orderRole.toUpperCase().replaceAll('_', ' '), const Color(0xFF5B5D66)),
-                const Spacer(),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: statusColor.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(20),
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _SeedAccordion(
+              key: PageStorageKey('order-item-${o.id}'),
+              icon: Icons.receipt_long_rounded,
+              title: '${o.symbol} · ${o.action}',
+              subtitle: '${o.orderRole.replaceAll('_', ' ')} · ${o.status.toUpperCase()}',
+              status: loading ? 'Saving…' : seeded ? 'Seeded' : null,
+              compact: true,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                // Row 1: symbol + action + status + role
+                Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  _Chip(o.symbol, const Color(0xFF3548C7)),
+                  _Chip(o.action,
+                      o.action == 'BUY' ? const Color(0xFF16A34A) : const Color(0xFFDC2626)),
+                  _Chip(o.orderRole.toUpperCase().replaceAll('_', ' '), const Color(0xFF5B5D66)),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: statusColor.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(o.status.toUpperCase(),
+                        style: TextStyle(
+                            fontSize: 9.5, fontWeight: FontWeight.w800, color: statusColor)),
                   ),
-                  child: Text(o.status.toUpperCase(),
-                      style: TextStyle(
-                          fontSize: 9.5, fontWeight: FontWeight.w800, color: statusColor)),
-                ),
-                if (seeded) ...[
-                  const SizedBox(width: 8),
-                  const Icon(Icons.check_circle_rounded, color: Color(0xFF0E7C6B), size: 16),
-                ],
-              ]),
-              const SizedBox(height: 8),
-              // Row 2: qty + price + exchange
-              Row(children: [
-                _PChip('QTY',   '${o.quantity}',           const Color(0xFF374151)),
-                const SizedBox(width: 6),
-                _PChip('₹',    o.price.toStringAsFixed(2), const Color(0xFF3548C7)),
-                const SizedBox(width: 6),
-                _PChip('MKT',  o.exchange,                 const Color(0xFF9CA3AF)),
-                const SizedBox(width: 6),
-                _PChip('TYPE', o.orderType,                const Color(0xFF9CA3AF)),
-                const Spacer(),
-                Text('${o.minutesAgo}m ago',
-                    style: const TextStyle(fontSize: 10, color: Color(0xFF9CA3AF))),
-              ]),
-              if (o.rejectionReason != null) ...[
-                const SizedBox(height: 8),
-                Row(children: [
-                  const Icon(Icons.info_outline_rounded, size: 12, color: Color(0xFFDC2626)),
-                  const SizedBox(width: 6),
-                  Expanded(child: Text(o.rejectionReason!,
-                      style: const TextStyle(fontSize: 11, color: Color(0xFFDC2626)))),
+                  if (seeded) ...[
+                    const Icon(Icons.check_circle_rounded, color: Color(0xFF0E7C6B), size: 16),
+                  ],
                 ]),
-              ],
-              const SizedBox(height: 10),
-              const Divider(height: 1, color: Color(0xFFEFEDE8)),
-              const SizedBox(height: 10),
-              // Seed button
-              if (loading)
-                const Center(child: SizedBox(width: 20, height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF3548C7))))
-              else if (seeded)
-                Row(children: [
-                  const Icon(Icons.check_circle_rounded, color: Color(0xFF0E7C6B), size: 15),
-                  const SizedBox(width: 6),
-                  const Text('Seeded', style: TextStyle(fontSize: 12, color: Color(0xFF0E7C6B))),
-                  const Spacer(),
-                  TextButton(
-                    onPressed: uid.isNotEmpty ? () => widget.onSeed(o, uid) : null,
-                    style: TextButton.styleFrom(
-                        foregroundColor: const Color(0xFF3548C7),
-                        textStyle: const TextStyle(fontSize: 12)),
-                    child: const Text('Reseed'),
-                  ),
-                ])
-              else
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: uid.isNotEmpty ? () => widget.onSeed(o, uid) : null,
-                    icon: const Icon(Icons.receipt_long_rounded, size: 15),
-                    label: Text(uid.isNotEmpty ? 'Seed Order' : 'Enter UID above first'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: uid.isNotEmpty
-                          ? statusColor
-                          : Colors.grey.shade300,
-                      foregroundColor: Colors.white,
-                      disabledForegroundColor: Colors.grey.shade500,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
-                      textStyle: const TextStyle(
-                          fontSize: 13, fontWeight: FontWeight.w600),
-                      padding: const EdgeInsets.symmetric(vertical: 9),
+                const SizedBox(height: 8),
+                // Row 2: qty + price + exchange
+                Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  _PChip('QTY',   '${o.quantity}',           const Color(0xFF374151)),
+                  _PChip('₹',    o.price.toStringAsFixed(2), const Color(0xFF3548C7)),
+                  _PChip('MKT',  o.exchange,                 const Color(0xFF9CA3AF)),
+                  _PChip('TYPE', o.orderType,                const Color(0xFF9CA3AF)),
+                  Text('${o.minutesAgo}m ago',
+                      style: const TextStyle(fontSize: 10, color: Color(0xFF9CA3AF))),
+                ]),
+                if (o.rejectionReason != null) ...[
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    const Icon(Icons.info_outline_rounded, size: 12, color: Color(0xFFDC2626)),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text(o.rejectionReason!,
+                        style: const TextStyle(fontSize: 11, color: Color(0xFFDC2626)))),
+                  ]),
+                ],
+                const SizedBox(height: 10),
+                const Divider(height: 1, color: Color(0xFFEFEDE8)),
+                const SizedBox(height: 10),
+                // Seed button
+                if (loading)
+                  const _SeedShimmer(height: 34)
+                else if (seeded)
+                  Row(children: [
+                    const Icon(Icons.check_circle_rounded, color: Color(0xFF0E7C6B), size: 15),
+                    const SizedBox(width: 6),
+                    const Text('Seeded', style: TextStyle(fontSize: 12, color: Color(0xFF0E7C6B))),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: uid.isNotEmpty ? () => widget.onSeed(o, uid) : null,
+                      style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFF3548C7),
+                          textStyle: const TextStyle(fontSize: 12)),
+                      child: const Text('Reseed'),
+                    ),
+                  ])
+                else
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: uid.isNotEmpty ? () => widget.onSeed(o, uid) : null,
+                      icon: const Icon(Icons.receipt_long_rounded, size: 15),
+                      label: Text(uid.isNotEmpty ? 'Seed Order' : 'Enter UID above first'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: uid.isNotEmpty
+                            ? statusColor
+                            : Colors.grey.shade300,
+                        foregroundColor: Colors.white,
+                        disabledForegroundColor: Colors.grey.shade500,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
+                        textStyle: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600),
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                      ),
                     ),
                   ),
-                ),
-            ]),
+              ]),
+            ),
           );
         }),
       ],
@@ -3007,7 +2993,7 @@ class _SeedOrdersSectionState extends State<_SeedOrdersSection> {
 // ─────────────────────────────────────────────────────────────────────────────
 // TEMP — _LiveOrderSection: place a REAL order directly from the admin screen
 // Routes through the price server using the connected broker account of the
-// given uid. LIMIT @ ₹1 is safe (never fills); MARKET executes at LTP.
+// given uid. Both LIMIT and MARKET orders can execute.
 // Remove this section before public release.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -3015,13 +3001,14 @@ class _LiveOrderSection extends StatefulWidget {
   const _LiveOrderSection({required this.onPlace});
 
   final Future<void> Function({
-    required String uid,
-    required String symbol,
-    required String exchange,
-    required String action,
-    required String orderType,
-    required int quantity,
-    required double price,
+  required String uid,
+  required String symbol,
+  required String exchange,
+  required String action,
+  required String orderType,
+  required int quantity,
+  required double price,
+  required String productType,
   }) onPlace;
 
   @override
@@ -3030,15 +3017,16 @@ class _LiveOrderSection extends StatefulWidget {
 
 class _LiveOrderSectionState extends State<_LiveOrderSection> {
   final _uidCtrl   = TextEditingController();
-  final _priceCtrl = TextEditingController(text: '1');
+  final _priceCtrl = TextEditingController();
 
   static const _stocks = <String>[
     'SBIN', 'RELIANCE', 'TCS', 'HDFCBANK', 'INFY', 'ICICIBANK', 'WIPRO', 'AXISBANK',
   ];
 
-  String _symbol   = 'SBIN';
-  String _action   = 'BUY';
+  String _symbol    = 'SBIN';
+  String _action    = 'BUY';
   String _orderType = 'LIMIT';
+  String _product   = 'CNC';
   int    _qty       = 1;
   bool   _placing   = false;
 
@@ -3064,23 +3052,27 @@ class _LiveOrderSectionState extends State<_LiveOrderSection> {
     }
 
     final isMarket = _orderType == 'MARKET';
-    final price = isMarket ? 0.0 : (double.tryParse(_priceCtrl.text) ?? 1.0);
+    final parsedPrice = isMarket ? 0.0 : double.tryParse(_priceCtrl.text.trim());
+    if (parsedPrice == null || !parsedPrice.isFinite || (!isMarket && parsedPrice <= 0)) {
+      _toast('Enter a valid positive limit price.');
+      return;
+    }
+    final price = parsedPrice;
 
-    // Real money confirmation — MARKET orders fill immediately.
+    // Real money confirmation — either order type can execute.
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Text(
-          isMarket ? '⚠️ Place REAL market order?' : 'Place order?',
+          isMarket ? 'Place REAL market order?' : 'Place REAL limit order?',
           style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
         ),
         content: Text(
           isMarket
-              ? '$_action $_qty × $_symbol as MARKET — this executes instantly '
-                  'at LTP on the broker account of the entered UID.'
+              ? '$_action $_qty × $_symbol as MARKET. This may execute on the connected broker account at the available market price.'
               : '$_action $_qty × $_symbol as LIMIT @ ₹${price.toStringAsFixed(2)}. '
-                  'A ₹1 limit price will sit open and never fill — safe for testing.',
+              'This real limit order can execute if market conditions permit.',
           style: const TextStyle(fontSize: 13, height: 1.5),
         ),
         actions: [
@@ -3097,13 +3089,14 @@ class _LiveOrderSectionState extends State<_LiveOrderSection> {
 
     setState(() => _placing = true);
     await widget.onPlace(
-      uid:       uid,
-      symbol:    _symbol,
-      exchange:  'NSE',
-      action:    _action,
-      orderType: _orderType,
-      quantity:  _qty,
-      price:     price,
+      uid:         uid,
+      symbol:      _symbol,
+      exchange:    'NSE',
+      action:      _action,
+      orderType:   _orderType,
+      quantity:    _qty,
+      price:       price,
+      productType: _product,
     );
     if (mounted) setState(() => _placing = false);
   }
@@ -3150,7 +3143,7 @@ class _LiveOrderSectionState extends State<_LiveOrderSection> {
           const SizedBox(height: 4),
           const Text(
             'Places a real order via the price server using the broker '
-            'account connected for the UID below. LIMIT @ ₹1 never fills (safe).',
+                'account connected for the UID below. Do not treat any limit price as a guaranteed non-executing test.',
             style: TextStyle(fontSize: 11, color: Color(0xFF9C9DA6), height: 1.5),
           ),
           const SizedBox(height: 14),
@@ -3179,7 +3172,7 @@ class _LiveOrderSectionState extends State<_LiveOrderSection> {
           // Row 2: order type + qty
           Row(children: [
             Expanded(child: _picker('Order Type', const ['LIMIT', 'MARKET'], _orderType,
-                (v) => setState(() => _orderType = v!))),
+                    (v) => setState(() => _orderType = v!))),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -3199,13 +3192,16 @@ class _LiveOrderSectionState extends State<_LiveOrderSection> {
               ),
             ),
           ]),
+          const SizedBox(height: 12),
+          _picker('Product', const ['CNC', 'MIS', 'NRML'], _product,
+                  (v) => setState(() => _product = v!)),
           if (_orderType == 'LIMIT') ...[
             const SizedBox(height: 12),
             TextField(
               controller: _priceCtrl,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
-                labelText: 'Limit price (₹1 = safe, never fills)',
+                labelText: 'Limit price (₹)',
                 labelStyle: const TextStyle(fontSize: 12),
                 isDense: true,
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
@@ -3220,8 +3216,7 @@ class _LiveOrderSectionState extends State<_LiveOrderSection> {
             child: ElevatedButton.icon(
               onPressed: _placing ? null : _place,
               icon: _placing
-                  ? const SizedBox(width: 15, height: 15,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  ? const _SeedShimmer(height: 14, width: 14)
                   : const Icon(Icons.send_rounded, size: 16),
               label: Text(_placing ? 'Placing…' : 'Place Live Order',
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
@@ -3335,8 +3330,21 @@ class _AutoTriggerSectionState extends State<_AutoTriggerSection> {
       ));
       return;
     }
+    final symbol = _symbol;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Enable real auto-trading?'),
+        content: Text('This creates an auto-executing strategy for $symbol on the connected broker account of the entered UID. It may place a real order.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Confirm')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _busy) return;
     setState(() => _busy = true);
-    await widget.onSeed(uid, _symbol);
+    await widget.onSeed(uid, symbol);
     if (mounted) setState(() => _busy = false);
   }
 
@@ -3380,8 +3388,8 @@ class _AutoTriggerSectionState extends State<_AutoTriggerSection> {
           const SizedBox(height: 4),
           const Text(
             'Seeds a "watching" at-market strategy (1 share, MIS, SL −1% / target +2%). '
-            'The engine places the entry order automatically on its next market-hours '
-            'minute tick — full auto-execution path.',
+                'The engine places the entry order automatically on its next market-hours '
+                'minute tick — full auto-execution path.',
             style: TextStyle(fontSize: 11, color: Color(0xFF9C9DA6), height: 1.5),
           ),
           const SizedBox(height: 14),
@@ -3429,8 +3437,7 @@ class _AutoTriggerSectionState extends State<_AutoTriggerSection> {
               child: ElevatedButton.icon(
                 onPressed: _busy ? null : _seed,
                 icon: _busy
-                    ? const SizedBox(width: 15, height: 15,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    ? const _SeedShimmer(height: 14, width: 14)
                     : const Icon(Icons.rocket_launch_rounded, size: 16),
                 label: const Text('Seed & Auto-Trade',
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
@@ -3460,4 +3467,136 @@ class _AutoTriggerSectionState extends State<_AutoTriggerSection> {
       ),
     );
   }
+}
+
+// ── Aurora collapsible panels ──────────────────────────────────────────────
+class _SeedAccordion extends StatelessWidget {
+  const _SeedAccordion({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.child,
+    this.status,
+    this.warning = false,
+    this.compact = false,
+    this.expanded = false
+  });
+
+  final IconData icon;
+  final String title, subtitle;
+  final String? status;
+  final Widget child;
+  final bool warning, compact,expanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = warning ? const Color(0xFFB84A43) : const Color(0xFF147C7D);
+    final strong = warning ? const Color(0xFFFFEAE6) : const Color(0xFFDDEEEB);
+    final radius = BorderRadius.circular(compact ? 12 : 17);
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(compact ? .75 : .90),
+        border: Border.all(color: warning ? const Color(0xFFEED4D0) : const Color(0xFFDFEBE9)),
+        borderRadius: radius,
+        boxShadow: compact ? null : const [
+          BoxShadow(color: Color(0x0D245B5F), blurRadius: 14, offset: Offset(0, 4)),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          // Keep text controllers, selected symbols and running actions alive
+          // while closed. PageStorageKey also preserves expansion on scrolling.
+          key: PageStorageKey('expansion-${key.toString()}'),
+          maintainState: true,
+          initiallyExpanded: expanded,
+          tilePadding: EdgeInsets.symmetric(horizontal: compact ? 12 : 14, vertical: 2),
+          childrenPadding: EdgeInsets.fromLTRB(compact ? 12 : 10, 0, compact ? 12 : 10, 12),
+          backgroundColor: Colors.transparent,
+          collapsedBackgroundColor: Colors.transparent,
+          iconColor: tint,
+          collapsedIconColor: const Color(0xFF78949B),
+          shape: const Border(),
+          collapsedShape: const Border(),
+          onExpansionChanged: (expanded) {
+            if (!expanded) FocusManager.instance.primaryFocus?.unfocus();
+          },
+          leading: Container(
+            width: compact ? 33 : 40,
+            height: compact ? 33 : 40,
+            decoration: BoxDecoration(color: strong, borderRadius: BorderRadius.circular(11)),
+            alignment: Alignment.center,
+            child: Icon(icon, color: tint, size: compact ? 17 : 20),
+          ),
+          title: Text(title, style: TextStyle(
+            fontSize: compact ? 12.5 : 14, fontWeight: FontWeight.w700,
+            color: const Color(0xFF18313D),
+          )),
+          subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const SizedBox(height: 3),
+            Text(subtitle, style: const TextStyle(fontSize: 11, color: Color(0xFF627C84))),
+            if (status != null) ...[
+              const SizedBox(height: 5),
+              Text(status!, style: TextStyle(
+                  fontSize: 10.5, fontWeight: FontWeight.w700, color: tint)),
+            ],
+          ]),
+          children: [
+            const Divider(height: 1, color: Color(0xFFDDE8E6)),
+            const SizedBox(height: 12),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SeedShimmer extends StatelessWidget {
+  const _SeedShimmer({required this.height, this.width});
+  final double height;
+  final double? width;
+  @override
+  Widget build(BuildContext context) => Shimmer.fromColors(
+    baseColor: const Color(0xFFD3E4E2),
+    highlightColor: const Color(0xFFF8FCFB),
+    child: Container(
+      height: height,
+      width: width ?? double.infinity,
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(9)),
+    ),
+  );
+}
+
+class _SeedScreenSkeleton extends StatelessWidget {
+  const _SeedScreenSkeleton();
+  @override
+  Widget build(BuildContext context) => ListView(
+    padding: const EdgeInsets.all(16),
+    children: [
+      const _SeedShimmer(height: 66),
+      const SizedBox(height: 20),
+      for (var i = 0; i < 6; i++) ...[
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: Colors.white.withOpacity(.8),
+              borderRadius: BorderRadius.circular(17)),
+          child: const Row(children: [
+            _SeedShimmer(height: 40, width: 40),
+            SizedBox(width: 10),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _SeedShimmer(height: 13, width: 160),
+              SizedBox(height: 7),
+              _SeedShimmer(height: 10, width: 110),
+            ])),
+            SizedBox(width: 10),
+            _SeedShimmer(height: 18, width: 18),
+          ]),
+        ),
+        const SizedBox(height: 10),
+      ],
+    ],
+  );
 }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../cubits/cubits.dart';
 import '../models/models.dart';
+import '../widgets/activation_request_sheet.dart';
 import 'package:intl/intl.dart';
 
 enum PlansDesign { stripe, aurora, editorial, bento }
@@ -186,10 +187,11 @@ class _PlansScreenState extends State<PlansScreen> {
                       return SafeArea(
                         child: Column(
                           children: [
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-                              child: _buildHeader(),
-                            ),
+                            // Padding(
+                            //   padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+                            //   child: _buildHeader(),
+                            // ),
+                            SizedBox(height: 10,),
                             Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 18),
                               child: LayoutBuilder(builder: (context, constraints) {
@@ -647,33 +649,13 @@ class _ModernPlanCardState extends State<_ModernPlanCard> {
   Future<void> _handleAction() async {
     if (_loading || widget.pendingRequest != null) return;
     final duration = _selectedDuration;
-    final durationLabel = _durationLabel;
-
-    // Direct activation — no payment, no admin approval (temporary).
-    // Later this will open the activation-request sheet for admin approval.
-    setState(() => _loading = true);
-    try {
-      await context
-          .read<SubscriptionCubit>()
-          .subscribe(widget.plan.id, durationMonths: duration);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                '${widget.plan.name} activated for $durationLabel 🎉'),
-            backgroundColor: const Color(0xFF087F83),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
-        );
-      }
-    }
-    if (mounted) setState(() => _loading = false);
+    final price    = _selectedPrice;
+    await ActivationRequestSheet.show(
+      context,
+      plan:           widget.plan,
+      durationMonths: duration,
+      amount:         price,
+    );
   }
 
   /// Cancel the active subscription for this plan (direct, temporary model).
@@ -728,40 +710,19 @@ class _ModernPlanCardState extends State<_ModernPlanCard> {
     if (mounted) setState(() => _loading = false);
   }
 
-  /// Direct renewal (temporary — no admin approval): extends the current
-  /// subscription by the selected duration from the existing expiry date
-  /// (or from now when already expired).
+  /// Renewal — opens activation request sheet so admin approves the renewal.
   Future<void> _renew() async {
     if (_loading || widget.pendingRequest != null) return;
     final duration = _selectedDuration;
-    setState(() => _loading = true);
-    try {
-      final current = widget.subscription?.expiryDate ?? DateTime.now();
-      final base = current.isAfter(DateTime.now()) ? current : DateTime.now();
-      final lastDay = DateTime(base.year, base.month + duration + 1, 0).day;
-      final expiry =
-      DateTime(base.year, base.month + duration, base.day.clamp(1, lastDay).toInt(), base.hour, base.minute, base.second, base.millisecond, base.microsecond);
-      await context
-          .read<SubscriptionCubit>()
-          .subscribeUntil(widget.plan.id, expiry);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content:
-            Text('${widget.plan.name} renewed until ${expiry.day}/${expiry.month} 🎉'),
-            backgroundColor: const Color(0xFF087F83),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
-        );
-      }
-    }
-    if (mounted) setState(() => _loading = false);
+    final price    = _selectedPrice;
+    await ActivationRequestSheet.show(
+      context,
+      plan:               widget.plan,
+      durationMonths:     duration,
+      amount:             price,
+      isRenewal:          true,
+      currentExpiryDate:  widget.subscription?.expiryDate,
+    );
   }
 
   @override

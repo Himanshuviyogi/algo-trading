@@ -104,6 +104,10 @@ class NotificationConfig {
   static const String orderChannelName       = 'Order Updates';
   static const String orderChannelDesc       = 'Order filled, rejected, and placement notifications';
 
+  static const String brokerChannelId        = 'broker_session_v1';
+  static const String brokerChannelName      = 'Broker Session';
+  static const String brokerChannelDesc      = 'Alerts when a broker session expires and needs reconnecting';
+
   // ── Helpers ─────────────────────────────────────────────────────────────────
 
   /// Returns the foreground asset path for the given notification [type].
@@ -125,6 +129,7 @@ class NotificationConfig {
       case 'order_placed':
       case 'order_filled':
       case 'order_rejected':      return orderChannelId;
+      case 'broker_expired':      return brokerChannelId;
       default:                    return channelId;
     }
   }
@@ -140,6 +145,7 @@ class NotificationConfig {
       case 'order_placed':
       case 'order_filled':
       case 'order_rejected':      return orderChannelName;
+      case 'broker_expired':      return brokerChannelName;
       default:                    return channelName;
     }
   }
@@ -155,6 +161,7 @@ class NotificationConfig {
       case 'order_placed':
       case 'order_filled':
       case 'order_rejected':      return orderChannelDesc;
+      case 'broker_expired':      return brokerChannelDesc;
       default:                    return channelDesc;
     }
   }

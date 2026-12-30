@@ -1,3 +1,4 @@
+import { WorkspaceHeading, MetricRail } from '@/components/ui/Workspace'
 import { useState } from 'react'
 import {
   collection, query, getDocs, doc, updateDoc, addDoc,
@@ -218,17 +219,17 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
   })
 
   const inputCls = (err?: string) => cn(
-    'w-full rounded-lg border bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-600',
-    'focus:outline-none focus:ring-2 focus:ring-indigo-500',
-    err ? 'border-red-600' : 'border-gray-700',
+    'w-full rounded-lg border bg-[hsl(var(--muted))] px-3 py-2 text-sm text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))]',
+    'focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]',
+    err ? 'border-[hsl(var(--loss))]' : 'border-[hsl(var(--border))]',
   )
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-lg rounded-2xl border border-gray-800 bg-gray-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-gray-800 px-6 py-4">
-          <h2 className="text-base font-bold text-white">{isEdit ? 'Edit Plan' : 'New Plan'}</h2>
-          <button onClick={onClose} className="rounded-md p-1 text-gray-500 hover:text-white">
+    <div className="workspace-overlay fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/55 backdrop-blur-sm p-4">
+      <div className="max-h-[calc(100dvh-2rem)] overflow-y-auto w-full max-w-lg rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-2xl">
+        <div className="workspace-dialog-heading flex items-center justify-between border-b border-[hsl(var(--border))] px-6 py-4">
+          <h2 className="text-base font-bold text-[hsl(var(--foreground))]">{isEdit ? 'Edit Plan' : 'New Plan'}</h2>
+          <button type="button" aria-label="Close dialog" onClick={onClose} className="rounded-md p-1 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -236,8 +237,8 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
         <form onSubmit={handleSubmit(v => save.mutate(v))} className="space-y-4 px-6 py-5">
           {toast && (
             <div className={cn('flex items-center gap-2 rounded-lg px-4 py-3 text-sm',
-              toast.ok ? 'border border-emerald-800 bg-emerald-950 text-emerald-300'
-                       : 'border border-red-800 bg-red-950 text-red-300')}>
+              toast.ok ? 'border border-[hsl(var(--profit-border))] bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]'
+                       : 'border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]')}>
               {toast.ok ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
               {toast.msg}
             </div>
@@ -245,30 +246,30 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-gray-500">Plan Name</label>
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Plan Name</label>
               <input {...register('name')} placeholder="Gold Algo Plan" className={inputCls(errors.name?.message)} />
-              {errors.name && <p className="text-xs text-red-400">{errors.name.message}</p>}
+              {errors.name && <p className="text-xs text-[hsl(var(--loss))]">{errors.name.message}</p>}
             </div>
             <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-gray-500">FCM Topic</label>
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">FCM Topic</label>
               <input {...register('fcm_topic')} placeholder="algo_gold" className={inputCls(errors.fcm_topic?.message)} />
-              {errors.fcm_topic && <p className="text-xs text-red-400">{errors.fcm_topic.message}</p>}
+              {errors.fcm_topic && <p className="text-xs text-[hsl(var(--loss))]">{errors.fcm_topic.message}</p>}
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-gray-500">Category</label>
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Category</label>
             <input {...register('category')} placeholder="algo" className={inputCls()} />
           </div>
 
           <div>
-            <label className="mb-2 block text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+            <label className="mb-2 block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
               Pricing (₹ per duration)
             </label>
             <div className="grid grid-cols-4 gap-3">
               {([['price_1m','1 Month'], ['price_3m','3 Months'], ['price_6m','6 Months'], ['price_1y','1 Year']] as const).map(([field, lbl]) => (
                 <div key={field} className="space-y-1">
-                  <label className="text-[10px] text-gray-600">{lbl}</label>
+                  <label className="text-[10px] text-[hsl(var(--muted-foreground))]">{lbl}</label>
                   <input type="number" step="1" {...register(field, { valueAsNumber: true })}
                     placeholder="1999" className={inputCls()} />
                 </div>
@@ -277,7 +278,7 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
           </div>
 
           <div>
-            <label className="mb-2 block text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+            <label className="mb-2 block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
               Usage limits
             </label>
             <div className="grid grid-cols-4 gap-3">
@@ -291,7 +292,7 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
                 ['lim_brokerConnections','Broker connections'],
               ] as const).map(([field, lbl]) => (
                 <div key={field} className="space-y-1">
-                  <label className="text-[10px] text-gray-600">{lbl}</label>
+                  <label className="text-[10px] text-[hsl(var(--muted-foreground))]">{lbl}</label>
                   <input type="number" step="1" {...register(field, { valueAsNumber: true })}
                     placeholder="0" className={inputCls()} />
                 </div>
@@ -300,40 +301,40 @@ function PlanModal({ plan, onClose }: { plan?: Plan; onClose: () => void }) {
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
               Features (comma separated)
             </label>
             <input {...register('features')} placeholder="Auto execution, F&O signals, Risk management"
               className={inputCls()} />
           </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-gray-800 bg-gray-800/50 px-4 py-3">
+          <div className="flex items-center justify-between rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.5)] px-4 py-3">
             <div>
-              <p className="text-sm font-semibold text-white">Active</p>
-              <p className="text-[11px] text-gray-500">Visible and purchasable in the app</p>
+              <p className="text-sm font-semibold text-[hsl(var(--foreground))]">Active</p>
+              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">Visible and purchasable in the app</p>
             </div>
             <button type="button" onClick={() => setValue('is_active', !watch('is_active'))}
               className={cn('relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
-                watch('is_active') ? 'bg-indigo-600' : 'bg-gray-700')}>
-              <span className={cn('inline-block h-4 w-4 rounded-full bg-white shadow transition-transform',
+                watch('is_active') ? 'bg-[hsl(var(--action))]' : 'bg-[hsl(var(--control))]')}>
+              <span className={cn('inline-block h-4 w-4 rounded-full bg-[#ffffff] shadow transition-transform',
                 watch('is_active') ? 'translate-x-6' : 'translate-x-1')} />
             </button>
           </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-gray-800 bg-gray-800/50 px-4 py-3">
+          <div className="flex items-center justify-between rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.5)] px-4 py-3">
             <div>
-              <p className="text-sm font-semibold text-white">Recommended</p>
-              <p className="text-[11px] text-gray-500">Highlighted as the default choice in the app</p>
+              <p className="text-sm font-semibold text-[hsl(var(--foreground))]">Recommended</p>
+              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">Highlighted as the default choice in the app</p>
             </div>
             <button type="button" onClick={() => setValue('is_recommended', !watch('is_recommended'))}
               className={cn('relative inline-flex h-6 w-11 items-center rounded-full transition-colors',
-                watch('is_recommended') ? 'bg-amber-600' : 'bg-gray-700')}>
-              <span className={cn('inline-block h-4 w-4 rounded-full bg-white shadow transition-transform',
+                watch('is_recommended') ? 'bg-amber-600' : 'bg-[hsl(var(--control))]')}>
+              <span className={cn('inline-block h-4 w-4 rounded-full bg-[#ffffff] shadow transition-transform',
                 watch('is_recommended') ? 'translate-x-6' : 'translate-x-1')} />
             </button>
           </div>
 
-          <div className="flex justify-end gap-3 border-t border-gray-800 pt-4">
+          <div className="flex justify-end gap-3 border-t border-[hsl(var(--border))] pt-4">
             <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
             <Button type="submit" variant="primary" loading={save.isPending}>
               {isEdit ? 'Save Changes' : 'Create Plan'}
@@ -356,15 +357,15 @@ function SubscribersDrawer({ plan, onClose }: { plan: Plan; onClose: () => void 
   const now = new Date()
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60" onClick={onClose}>
-      <div className="flex h-full w-full max-w-md flex-col overflow-y-auto border-l border-gray-800 bg-gray-900 shadow-2xl"
+    <div className="workspace-overlay fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm" onClick={onClose}>
+      <div className="flex h-full w-full max-w-md flex-col overflow-y-auto border-l border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-2xl"
         onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-gray-800 px-6 py-4">
+        <div className="workspace-dialog-heading flex items-center justify-between border-b border-[hsl(var(--border))] px-6 py-4">
           <div>
-            <p className="text-base font-bold text-white">{plan.name}</p>
-            <p className="text-xs text-gray-500">{subs.length} subscribers</p>
+            <p className="text-base font-bold text-[hsl(var(--foreground))]">{plan.name}</p>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">{subs.length} subscribers</p>
           </div>
-          <button onClick={onClose} className="rounded-md p-1.5 text-gray-400 hover:text-white">
+          <button type="button" aria-label="Close dialog" onClick={onClose} className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]">
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -372,25 +373,25 @@ function SubscribersDrawer({ plan, onClose }: { plan: Plan; onClose: () => void 
         <div className="flex-1 p-4 space-y-2">
           {isLoading
             ? Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="h-12 animate-pulse rounded-lg bg-gray-800" />
+                <div key={i} className="h-12 aurora-shimmer rounded-lg bg-[hsl(var(--muted))]" />
               ))
             : subs.length === 0
-              ? <p className="py-12 text-center text-sm text-gray-600">No subscribers yet</p>
+              ? <p className="py-12 text-center text-sm text-[hsl(var(--muted-foreground))]">No subscribers yet</p>
               : subs.map(s => {
                   const exp    = (s.expiry_date as any)?.toDate?.() as Date | undefined
                   const active = s.is_active && (!exp || exp > now)
                   const daysLeft = exp ? Math.ceil((exp.getTime() - now.getTime()) / 86_400_000) : null
                   return (
-                    <div key={s.id} className="flex items-center justify-between rounded-lg border border-gray-800 px-3 py-2.5">
+                    <div key={s.id} className="flex items-center justify-between rounded-lg border border-[hsl(var(--border))] px-3 py-2.5">
                       <div>
-                        <p className="text-sm font-mono text-gray-300">{s.user_id.slice(0, 16)}…</p>
-                        <p className="text-[11px] text-gray-600">
+                        <p className="text-sm font-mono text-[hsl(var(--foreground))]">{s.user_id.slice(0, 16)}…</p>
+                        <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
                           Expires: {exp ? exp.toLocaleDateString('en-IN') : '—'}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
                         {daysLeft !== null && daysLeft <= 7 && daysLeft > 0 && (
-                          <span className="text-[10px] font-bold text-amber-400">{daysLeft}d left</span>
+                          <span className="text-[10px] font-bold text-[hsl(var(--warn))]">{daysLeft}d left</span>
                         )}
                         <Badge variant={active ? 'success' : 'muted'}>
                           {active ? 'ACTIVE' : 'EXPIRED'}
@@ -429,75 +430,76 @@ export default function SubscriptionsPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-white">Subscriptions</h1>
-          <p className="mt-0.5 text-xs text-gray-500">
-            {plans.length} plans · {totalSubs} active subscribers
-          </p>
-        </div>
+      <WorkspaceHeading title="Subscriptions" description="Manage plan pricing, entitlements and subscribers." icon={Crown}>
         <Button icon={Plus} onClick={() => setModalPlan(undefined)}>New Plan</Button>
-      </div>
+      </WorkspaceHeading>
+      <MetricRail loading={isLoading} items={[
+        { label: 'Plans', value: plans.length },
+        { label: 'Active plans', value: plans.filter(p => p.is_active).length, tone: 'positive' },
+        { label: 'Active subscribers', value: totalSubs, tone: 'brand' },
+        { label: 'Recommended', value: plans.filter(p => p.is_recommended).length },
+      ]} />
+      <div className="flex items-center justify-between"><h2 className="workspace-section-title">Plan catalog</h2><span className="record-count">{plans.length} plans</span></div>
 
       {isLoading ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
           {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="h-48 animate-pulse rounded-xl bg-gray-800" />
+            <div key={i} className="h-48 aurora-shimmer rounded-xl bg-[hsl(var(--muted))]" />
           ))}
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
           {plans.map(p => (
-            <div key={p.id} className="flex flex-col rounded-xl border border-gray-800 bg-gray-900 p-5">
+            <div key={p.id} className={cn("plan-deck flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-5 aurora-surface", p.is_recommended && "plan-recommended")}>
               {/* Header */}
-              <div className="flex items-start justify-between">
+              <div className="plan-deck-head flex items-start justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600/15">
-                    <Crown className="h-4 w-4 text-indigo-400" />
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[hsl(var(--accent))]">
+                    <Crown className="h-4 w-4 text-[hsl(var(--primary))]" />
                   </div>
                   <div>
-                    <p className="font-bold text-white">{p.name}</p>
-                    <p className="text-[11px] text-gray-500">{p.fcm_topic}</p>
+                    <p className="font-bold text-[hsl(var(--foreground))]">{p.name}</p>
+                    <p className="text-[11px] text-[hsl(var(--muted-foreground))]">{p.fcm_topic}</p>
                   </div>
                 </div>
-                <button onClick={() => toggleActive.mutate({ id: p.id, val: !p.is_active })}>
+                <button type="button" role="switch" aria-checked={p.is_active} aria-label={"Toggle " + p.name + " plan"} onClick={() => toggleActive.mutate({ id: p.id, val: !p.is_active })}>
                   {p.is_active
-                    ? <ToggleRight className="h-6 w-6 text-emerald-400" />
-                    : <ToggleLeft  className="h-6 w-6 text-gray-600" />}
+                    ? <ToggleRight className="h-6 w-6 text-[hsl(var(--profit))]" />
+                    : <ToggleLeft  className="h-6 w-6 text-[hsl(var(--muted-foreground))]" />}
                 </button>
               </div>
 
               {/* Sub count */}
-              <div className="mt-4 flex items-center gap-2">
-                <Users className="h-4 w-4 text-gray-500" />
-                <span className="text-2xl font-bold text-white">{p.activeSubCount ?? 0}</span>
-                <span className="text-xs text-gray-500">active subscribers</span>
+              <div className="plan-subscriber mt-4 flex items-center gap-2">
+                <Users className="h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+                <span className="text-2xl font-bold text-[hsl(var(--foreground))]">{p.activeSubCount ?? 0}</span>
+                <span className="text-xs text-[hsl(var(--muted-foreground))]">active subscribers</span>
               </div>
 
               {/* Pricing */}
-              <div className="mt-3 grid grid-cols-4 gap-1.5">
+              <div className="plan-billing mt-4 grid grid-cols-2 gap-2">
                 {Object.entries(p.pricing).map(([dur, rupees]) => (
-                  <div key={dur} className="rounded-lg bg-gray-800 px-2 py-1.5 text-center">
-                    <p className="text-xs font-bold text-white">₹{rupees}</p>
-                    <p className="text-[9px] text-gray-600">{dur.replace('_', ' ')}</p>
+                  <div key={dur} className="plan-price rounded-xl border border-[hsl(var(--border))] px-3 py-3 text-left">
+                    <p className="text-base font-bold tabular-nums text-[hsl(var(--foreground))]">₹{rupees.toLocaleString("en-IN")}</p>
+                    <p className="text-[9px] text-[hsl(var(--muted-foreground))]">{dur.replace('_', ' ')}</p>
                   </div>
                 ))}
               </div>
 
-              {/* Limits */}
-              <div className="mt-3 flex flex-wrap gap-1">
-                <span className="rounded-full bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400">
-                  {p.limits.customStrategies} strategies
-                </span>
-                <span className="rounded-full bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400">
-                  {p.limits.liveDeployments} live / {p.limits.paperDeployments} paper deploys
-                </span>
-                <span className="rounded-full bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400">
-                  {p.limits.monthlyBacktests} backtests/mo
-                </span>
-                <span className="rounded-full bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400">
-                  {p.limits.maxBacktestMonths}mo history
-                </span>
+              {/* Entitlement matrix */}
+              <div className="mt-4">
+                <p className="workspace-section-label mb-2">Plan entitlements</p>
+                <dl className="plan-entitlements">
+                  {[
+                    ['Custom strategies', p.limits.customStrategies],
+                    ['Admin strategies', p.limits.adminStrategies],
+                    ['Live deployments', p.limits.liveDeployments],
+                    ['Paper deployments', p.limits.paperDeployments],
+                    ['Backtests / month', p.limits.monthlyBacktests],
+                    ['History (months)', p.limits.maxBacktestMonths],
+                    ['Broker connections', p.limits.brokerConnections],
+                  ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+                </dl>
               </div>
 
               {/* Recommended badge */}
@@ -510,12 +512,12 @@ export default function SubscriptionsPage() {
               {/* Features */}
               <div className="mt-3 flex flex-wrap gap-1">
                 {(p.features ?? []).slice(0, 3).map(f => (
-                  <span key={f} className="rounded-full bg-gray-800 px-2 py-0.5 text-[10px] text-gray-400">{f}</span>
+                  <span key={f} className="rounded-full bg-[hsl(var(--muted))] px-2 py-0.5 text-[10px] text-[hsl(var(--muted-foreground))]">{f}</span>
                 ))}
               </div>
 
               {/* Actions */}
-              <div className="mt-4 flex gap-2 border-t border-gray-800 pt-3">
+              <div className="plan-actions mt-auto flex gap-2 border-t border-[hsl(var(--border))] pt-4">
                 <Button size="sm" variant="outline" icon={Users} className="flex-1 justify-center"
                   onClick={() => setDrawerPlan(p)}>
                   Subscribers

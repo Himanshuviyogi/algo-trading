@@ -11,25 +11,20 @@ import {
   signOut,
   type User,
 } from 'firebase/auth'
-import { auth } from '@/lib/firebase'
-
-// ── Types ─────────────────────────────────────────────────────────────────────
+import { doc, getDoc } from 'firebase/firestore'
+import { auth, db } from '@/lib/firebase'
 
 interface AuthContextValue {
-  user:        User | null
-  loading:     boolean
-  isAdmin:     boolean
-  login:       (email: string, password: string) => Promise<void>
-  logout:      () => Promise<void>
-  error:       string | null
-  clearError:  () => void
+  user:       User | null
+  loading:    boolean
+  isAdmin:    boolean
+  login:      (email: string, password: string) => Promise<void>
+  logout:     () => Promise<void>
+  error:      string | null
+  clearError: () => void
 }
 
-// ── Context ───────────────────────────────────────────────────────────────────
-
 const AuthContext = createContext<AuthContextValue | undefined>(undefined)
-
-// ── Provider ──────────────────────────────────────────────────────────────────
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user,    setUser]    = useState<User | null>(null)
@@ -40,17 +35,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser)
-
       if (firebaseUser) {
-        // Check the custom claim { admin: true } on the ID token.
-        // Set this claim via Firebase Admin SDK or the Firebase console:
-        //   firebase auth:import / Admin SDK: auth.setCustomUserClaims(uid, { admin: true })
-        const tokenResult = await firebaseUser.getIdTokenResult(/* forceRefresh */ true)
-        setIsAdmin(tokenResult.claims['admin'] === true)
+        // Admin check: doc exists in admins/{uid} collection
+        try {
+          const snap = await getDoc(doc(db, 'admins', firebaseUser.uid))
+          setIsAdmin(snap.exists())
+        } catch {
+          setIsAdmin(false)
+        }
       } else {
         setIsAdmin(false)
       }
-
       setLoading(false)
     })
     return unsub
@@ -77,8 +72,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     </AuthContext.Provider>
   )
 }
-
-// ── Hook ──────────────────────────────────────────────────────────────────────
 
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext)

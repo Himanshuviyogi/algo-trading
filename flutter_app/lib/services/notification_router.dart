@@ -46,6 +46,16 @@ class NotificationRoutes {
 
   /// Returns the route to push for this notification, or null when the
   /// notification is informational only (morning summary, news, …).
+  ///
+  /// Every returned location is suffixed with a unique `_nk` nonce. Identical
+  /// locations pushed twice (deferred push racing a card tap, rapid
+  /// double-taps) otherwise create two navigator pages with the same page
+  /// key, which trips NavigatorState's duplicate-page-key assertion.
+  static String _u(String route) {
+    final sep = route.contains('?') ? '&' : '?';
+    return '$route${sep}_nk=${DateTime.now().microsecondsSinceEpoch}';
+  }
+
   static String? routeFor({
     required String type,
     String? recommendationId,
@@ -61,49 +71,52 @@ class NotificationRoutes {
     // New trade call / signal update → signal detail screen.
     if (t == 'trade' || t == 'recommendation') {
       final id = signalId ?? recommendationId;
-      if (id != null && id.isNotEmpty) return '/recommendation/$id';
+      if (id != null && id.isNotEmpty) return _u('/recommendation/$id');
       return null;
     }
 
     // Broker session expired → reconnect flow.
     if (t == 'broker_expired') {
       final b = brokerId;
-      return (b != null && b.isNotEmpty)
+      return _u((b != null && b.isNotEmpty)
           ? '/broker-setup?broker=$b'
-          : '/broker-setup';
+          : '/broker-setup');
     }
 
     // Order lifecycle → order book.
-    if (_orderBookTypes.contains(t)) return '/orders';
+    if (_orderBookTypes.contains(t)) return _u('/orders');
 
     // Strategy lifecycle → strategy detail (own strategy or admin strategy).
     if (_strategyTypes.contains(t)) {
       // Auto-executed signal orders persist strategy_id = the algo-signal doc
       // id, not a user strategy doc — those must open the signal detail, so a
       // present signal_id wins over the strategy link.
-      if ((signalId ?? '').isNotEmpty) return '/recommendation/$signalId';
+      if ((signalId ?? '').isNotEmpty) {
+        return _u('/recommendation/$signalId');
+      }
       if (strategyId != null && strategyId.isNotEmpty) {
         if (t == 'admin_strategy') {
-          return '/strategy-detail-link?id=$strategyId&source=admin';
+          return _u('/strategy-detail-link?id=$strategyId&source=admin');
         }
         final u = uid;
-        if (u == null || u.isEmpty) return '/positions';
-        return '/strategy-detail-link?id=$strategyId&uid=$u&source=own';
+        if (u == null || u.isEmpty) return _u('/positions');
+        return _u('/strategy-detail-link?id=$strategyId&uid=$u&source=own');
       }
-      return t == 'admin_strategy' ? '/home/strategies' : '/positions';
+      return _u(
+          t == 'admin_strategy' ? '/home/strategies' : '/positions');
     }
 
     // Subscription / plan lifecycle → plans screen.
-    if (_planTypes.contains(t)) return '/plans';
+    if (_planTypes.contains(t)) return _u('/plans');
     if ((planId ?? '').isNotEmpty &&
         (signalId ?? '').isEmpty &&
         (strategyId ?? '').isEmpty) {
-      return '/plans';
+      return _u('/plans');
     }
 
     // Anything carrying a recommendation/signal id still deep links.
     final id = signalId ?? recommendationId;
-    if (id != null && id.isNotEmpty) return '/recommendation/$id';
+    if (id != null && id.isNotEmpty) return _u('/recommendation/$id');
 
     // Informational (morning_summary, general alerts) — no action.
     return null;
@@ -133,7 +146,7 @@ class NotificationRoutes {
       return null;
     }
     if (trimmed.isEmpty) return null;
-    return '/recommendation/$trimmed';
+    return _u('/recommendation/$trimmed');
   }
 
   /// Display label for a broker id, mirroring the backend label map.

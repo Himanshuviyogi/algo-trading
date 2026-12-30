@@ -110,7 +110,10 @@ class _StrategyDeepLinkScreenState extends State<StrategyDeepLinkScreen> {
           // twice ("GlobalKey used multiple times"). Defer past this frame.
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
-            context.pushReplacement('/recommendation/${widget.docId}');
+            // Nonce keeps this page key distinct from any stack entry for the
+            // same recommendation, avoiding duplicate-page-key assertions.
+            context.pushReplacement(
+                '/recommendation/${widget.docId}?_nk=${DateTime.now().microsecondsSinceEpoch}');
           });
           return;
         }

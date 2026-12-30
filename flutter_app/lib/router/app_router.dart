@@ -278,7 +278,12 @@ GoRouter createAppRouter({
             routes: [
               GoRoute(
                 path: '/home/strategies',
-                builder: (context, state) => const UserStrategiesScreen(),
+                builder: (context, state) => UserStrategiesScreen(
+                  initialTab:
+                      state.uri.queryParameters['tab'] == 'admin'
+                          ? 'admin'
+                          : 'own',
+                ),
               ),
             ],
           ),

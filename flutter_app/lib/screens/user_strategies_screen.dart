@@ -111,7 +111,12 @@ extension _StatusFilterLabel on _StatusFilter {
 // ─────────────────────────────────────────────────────────────────────────────
 
 class UserStrategiesScreen extends StatefulWidget {
-  const UserStrategiesScreen({super.key});
+  /// 'own' opens the Mine tab, 'admin' opens the Admin strategies tab.
+  /// Notification deep links pass ?tab=admin so an admin-strategy publish
+  /// lands on the admin section directly.
+  const UserStrategiesScreen({super.key, this.initialTab = 'own'});
+
+  final String initialTab;
 
   @override
   State<UserStrategiesScreen> createState() => _UserStrategiesScreenState();
@@ -126,10 +131,23 @@ class _UserStrategiesScreenState extends State<UserStrategiesScreen>
   @override
   void initState() {
     super.initState();
-    _tab = TabController(length: 2, vsync: this);
+    _tab = TabController(
+      length: 2,
+      vsync: this,
+      initialIndex: widget.initialTab == 'admin' ? 1 : 0,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) context.read<LivePriceCubit>().connect();
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant UserStrategiesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The shell keeps this branch's state alive, so a fresh deep link to the
+    // same location only rebuilds the widget — retarget the tab in place.
+    final target = widget.initialTab == 'admin' ? 1 : 0;
+    if (_tab.index != target) _tab.animateTo(target);
   }
 
   @override

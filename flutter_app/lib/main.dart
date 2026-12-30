@@ -500,7 +500,14 @@ class _AppShellState extends State<_AppShell> with WidgetsBindingObserver {
       _pushAttemptScheduled = false;
       _pendingPushRoute = null;
       if (_currentLocation == route) return; // already on this screen
-      widget.router.push(route);
+      // Shell-branch locations (/home/...) must switch the active branch
+      // instead of stacking a page — pushing them duplicates the shell page
+      // key. go() performs the same navigation the bottom nav does.
+      if (route.startsWith('/home/')) {
+        widget.router.go(route);
+      } else {
+        widget.router.push(route);
+      }
     });
   }
 

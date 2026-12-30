@@ -333,7 +333,13 @@ class _NotificationHistoryScreenState extends State<NotificationHistoryScreen> {
     }
     _lastOpenedRoute = route;
     _lastOpenedAt = now;
-    context.push(route);
+    // Shell-branch locations switch the bottom-nav branch rather than
+    // stacking a page on top of the shell.
+    if (route.startsWith('/home/')) {
+      context.go(route);
+    } else {
+      context.push(route);
+    }
   }
 
   @override

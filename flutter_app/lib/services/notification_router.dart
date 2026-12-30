@@ -95,18 +95,19 @@ class NotificationRoutes {
         return _u('/recommendation/$signalId');
       }
       if (strategyId != null && strategyId.isNotEmpty) {
+        // Admin publishes land on the Admin section of the strategies page
+        // (bottom-nav shell branch), not a stacked detail page — pushing a
+        // nested /home/... location duplicates the shell page key. The shell
+        // branch is reached with go(), which swaps the active branch.
         if (t == 'admin_strategy') {
-          return _u('/strategy-detail-link?id=$strategyId&source=admin');
+          return _u('/home/strategies?tab=admin');
         }
         final u = uid;
         if (u == null || u.isEmpty) return _u('/positions');
         return _u('/strategy-detail-link?id=$strategyId&uid=$u&source=own');
       }
-      // No usable id on the notification doc. Older broadcast docs lack
-      // strategy_id; render those cards inert rather than pushing a nested
-      // shell-child location (/home/strategies), which duplicates the shell
-      // page key against the already-mounted home stack.
-      return t == 'admin_strategy' ? null : _u('/positions');
+      // No usable id on the notification doc (pre-fix broadcast docs).
+      return t == 'admin_strategy' ? _u('/home/strategies?tab=admin') : _u('/positions');
     }
     // Subscription / plan lifecycle → plans screen.
     if (_planTypes.contains(t)) return _u('/plans');

@@ -4,6 +4,14 @@ import 'package:go_router/go_router.dart';
 
 import 'strategy_detail_screen.dart';
 
+/// One candidate Firestore read while resolving a deep-linked strategy id.
+class _DocCandidate {
+  const _DocCandidate({required this.label, required this.read});
+
+  final String label;
+  final Future<DocumentSnapshot> Function() read;
+}
+
 /// Loader screen for deep links into a strategy detail.
 ///
 /// Route: `/strategy-detail-link?id=<docId>&uid=<userUid>&source=own|admin`
@@ -45,19 +53,60 @@ class _StrategyDeepLinkScreenState extends State<StrategyDeepLinkScreen> {
       _error = null;
     });
     try {
-      final isAdmin = widget.source == 'admin';
-      final snap = isAdmin
-          ? await FirebaseFirestore.instance
-              .collection('admin_strategies')
-              .doc(widget.docId)
-              .get()
-          : await FirebaseFirestore.instance
-              .collection('users')
-              .doc(widget.uid)
-              .collection('strategies')
-              .doc(widget.docId)
-              .get();
-      final raw = snap.data();
+      final fs = FirebaseFirestore.instance;
+      final isAdminSource = widget.source == 'admin';
+
+      // Candidate collections for this doc id, in priority order. Order docs
+      // created from admin signals persist strategy_id = the algo-signal doc
+      // id, and admin-strategy broadcasts carry admin_strategies ids, so the
+      // id alone does not identify the collection — try each in turn.
+      final candidates = <_DocCandidate>[
+        if (!isAdminSource && (widget.uid ?? '').isNotEmpty)
+          _DocCandidate(
+            label: 'own strategy',
+            read: () => fs
+                .collection('users')
+                .doc(widget.uid)
+                .collection('strategies')
+                .doc(widget.docId)
+                .get(),
+          ),
+        _DocCandidate(
+          label: 'admin strategy',
+          read: () =>
+              fs.collection('admin_strategies').doc(widget.docId).get(),
+        ),
+      ];
+
+      Map<String, dynamic>? raw;
+      for (final c in candidates) {
+        debugPrint('[StrategyDeepLink] trying ${c.label} ${widget.docId}');
+        final snap = await c.read();
+        final data = snap.data();
+        if (snap.exists && data != null) {
+          raw = Map<String, dynamic>.from(data as Map);
+          debugPrint(
+              '[StrategyDeepLink] hit ${c.label} ${widget.docId}');
+          break;
+        }
+      }
+
+      // Last resort: the id may belong to an algo signal (auto-executed
+      // entries). Open the signal detail instead of showing "not found".
+      if (raw == null) {
+        debugPrint(
+            '[StrategyDeepLink] no strategy doc — trying algo_signals/${widget.docId}');
+        final signalSnap =
+            await fs.collection('algo_signals').doc(widget.docId).get();
+        if (signalSnap.exists) {
+          if (!mounted) return;
+          debugPrint('[StrategyDeepLink] id is an algo signal — '
+              'opening /recommendation/${widget.docId}');
+          context.pushReplacement('/recommendation/${widget.docId}');
+          return;
+        }
+      }
+
       if (!mounted) return;
       if (raw == null) {
         setState(() {
@@ -66,11 +115,13 @@ class _StrategyDeepLinkScreenState extends State<StrategyDeepLinkScreen> {
         });
         return;
       }
+      final doc = Map<String, dynamic>.from(raw);
       setState(() {
-        _data = _flattenStrategyDoc(raw);
+        _data = _flattenStrategyDoc(doc);
         _loading = false;
       });
     } catch (e) {
+      debugPrint('[StrategyDeepLink] load error: $e');
       if (mounted) {
         setState(() {
           _loading = false;
@@ -90,6 +141,7 @@ class _StrategyDeepLinkScreenState extends State<StrategyDeepLinkScreen> {
 
     final label = (stock['name'] as String?) ??
         (d['title'] as String?) ??
+        (d['name'] as String?) ??
         '—';
     final symbol = stock['symbol'] as String? ?? '';
     final action = trade['action'] as String? ?? 'BUY';
@@ -122,7 +174,7 @@ class _StrategyDeepLinkScreenState extends State<StrategyDeepLinkScreen> {
       'label': label,
       'symbol': symbol,
       'category': d['category'] as String? ?? 'stocks',
-      'type': d['type'] as String? ?? '',
+      'type': d['type'] as String? ?? d['strategy_type'] as String? ?? '',
       'action': action,
       'entry': entry,
       'target': target,
@@ -135,7 +187,10 @@ class _StrategyDeepLinkScreenState extends State<StrategyDeepLinkScreen> {
       'isPublished': d['is_published'] as bool? ?? true,
       'confidence': d['confidence'] as String? ?? '',
       'tags': List<String>.from(d['tags'] as List? ?? []),
-      'quantity': (d['quantity'] as num?)?.toInt() ?? 1,
+      'quantity': (d['quantity'] as num?)?.toInt() ??
+          (d['shares'] as num?)?.toInt() ??
+          (d['lots'] as num?)?.toInt() ??
+          1,
       'description': d['body'] as String? ?? d['notes'] as String? ?? '',
       'orderType': orderType,
       'execMode': execMode,

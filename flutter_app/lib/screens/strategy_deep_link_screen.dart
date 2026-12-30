@@ -102,7 +102,14 @@ class _StrategyDeepLinkScreenState extends State<StrategyDeepLinkScreen> {
           if (!mounted) return;
           debugPrint('[StrategyDeepLink] id is an algo signal — '
               'opening /recommendation/${widget.docId}');
-          context.pushReplacement('/recommendation/${widget.docId}');
+          // Never navigate from inside the build frame — a cache-synchronous
+          // Firestore read can resolve during route build, and replacing the
+          // route mid-build makes the router's keyed Navigator subtree mount
+          // twice ("GlobalKey used multiple times"). Defer past this frame.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            context.pushReplacement('/recommendation/${widget.docId}');
+          });
           return;
         }
       }

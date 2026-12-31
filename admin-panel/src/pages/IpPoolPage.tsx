@@ -157,28 +157,38 @@ function parseProxyUrl(raw: string): {
 
 function AddIpModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient()
-  const [proxyUrl, setProxyUrl] = useState('')
-  const [label,    setLabel]    = useState('')
-  const [toast,    setToast]    = useState<{ ok: boolean; msg: string } | null>(null)
+  const [proxyUrl,  setProxyUrl]  = useState('')
+  const [egressIp,  setEgressIp]  = useState('')
+  const [label,     setLabel]     = useState('')
+  const [toast,     setToast]     = useState<{ ok: boolean; msg: string } | null>(null)
+
+  const isValidIp = (s: string) => /^(\d{1,3}\.){3}\d{1,3}$/.test(s) || s.includes(':')
+
+  // Auto-fill egress IP from URL when host is a plain IP
+  const preview = proxyUrl.trim() ? parseProxyUrl(proxyUrl) : null
+  const autoIp  = preview && isValidIp(preview.host) ? preview.host : ''
+
+  // Effective egress IP — manual field takes priority, then auto-filled
+  const effectiveEgressIp = egressIp.trim() || autoIp
 
   const save = useMutation({
     mutationFn: async () => {
       const parsed = parseProxyUrl(proxyUrl)
-      if (!parsed) throw new Error('Invalid proxy URL — expected format: http://user:pass@host:port')
+      if (!parsed) throw new Error('Invalid proxy URL — expected: http://user:pass@host:port')
 
-      const { protocol, username, password, host, port, egressIp } = parsed
+      const { protocol, username, password, host, port } = parsed
+      const finalIp = egressIp.trim() || autoIp
 
-      // Accept both IPv4 and IPv6
-      const isValidIp = (s: string) => /^(\d{1,3}\.){3}\d{1,3}$/.test(s) || s.includes(':')
-      if (!isValidIp(egressIp)) throw new Error(`Could not extract a valid IP from proxy URL hostname: ${egressIp}`)
+      if (!finalIp) throw new Error('Enter the Egress IP — it is the IPv6 address shown on TrueIP portal')
+      if (!isValidIp(finalIp)) throw new Error(`Invalid egress IP: ${finalIp}`)
 
       const existing = await getDocs(
-        query(collection(db, 'ip_pool'), where('ip', '==', egressIp))
+        query(collection(db, 'ip_pool'), where('ip', '==', finalIp))
       )
       if (!existing.empty) throw new Error('This IP already exists in the pool')
 
       await addDoc(collection(db, 'ip_pool'), {
-        ip:             egressIp,
+        ip:             finalIp,
         label:          label.trim() || null,
         status:         'free',
         assigned_to:    null,
@@ -204,9 +214,6 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
     'placeholder-[hsl(var(--muted-foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]',
   )
 
-  // Live parse preview
-  const preview = proxyUrl.trim() ? parseProxyUrl(proxyUrl) : null
-
   return (
     <div className="workspace-overlay fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/55 backdrop-blur-sm p-4">
       <div className="max-h-[calc(100dvh-2rem)] overflow-y-auto w-full max-w-sm rounded-2xl border border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-2xl">
@@ -229,6 +236,7 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
             </div>
           )}
 
+          {/* Field 1 — Proxy URL */}
           <div className="space-y-1.5">
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
               Proxy URL (from TrueIP) *
@@ -236,12 +244,9 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
             <input
               value={proxyUrl}
               onChange={e => setProxyUrl(e.target.value)}
-              placeholder="http://u981_1e425c1c:pass@79.182.54.71:10981"
+              placeholder="http://u981_1e425c1c:pass@host:port"
               className={inputCls}
             />
-            <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
-              Paste the full proxy URL — host, port, username and password are extracted automatically.
-            </p>
           </div>
 
           {/* Live parse preview */}
@@ -254,8 +259,7 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
             )}>
               {preview ? (
                 <>
-                  <p><span className="opacity-60">Egress IP:</span> <span className="font-mono font-bold">{preview.egressIp}</span></p>
-                  <p><span className="opacity-60">Proxy:</span> <span className="font-mono">{preview.host}:{preview.port}</span></p>
+                  <p><span className="opacity-60">Proxy host:</span> <span className="font-mono font-bold">{preview.host}:{preview.port}</span></p>
                   <p><span className="opacity-60">Protocol:</span> {preview.protocol}</p>
                   <p><span className="opacity-60">User:</span> {preview.username}</p>
                 </>
@@ -265,17 +269,46 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
             </div>
           )}
 
+          {/* Field 2 — Egress IP */}
+          <div className="space-y-1.5">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              Egress IP (whitelist this at broker) *
+            </label>
+            <input
+              value={egressIp}
+              onChange={e => setEgressIp(e.target.value)}
+              placeholder={autoIp || '2600:3c16:e001:3d::681 or 79.182.54.71'}
+              className={inputCls}
+            />
+            {autoIp && !egressIp && (
+              <p className="text-[11px] text-[hsl(var(--profit))]">
+                ✓ Auto-detected from URL: {autoIp}
+              </p>
+            )}
+            {!autoIp && (
+              <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+                Enter the Egress IP from TrueIP portal — the IPv6/IPv4 address users whitelist at their broker.
+              </p>
+            )}
+          </div>
+
+          {/* Field 3 — Label */}
           <div className="space-y-1.5">
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
               Label (optional)
             </label>
             <input value={label} onChange={e => setLabel(e.target.value)}
-              placeholder="TrueIP proxy #2" className={inputCls} />
+              placeholder="TrueIP IPv6 #1" className={inputCls} />
           </div>
 
           <div className="flex justify-end gap-3 border-t border-[hsl(var(--border))] pt-3">
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
-            <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>
+            <Button
+              variant="primary"
+              loading={save.isPending}
+              disabled={!preview || !effectiveEgressIp}
+              onClick={() => save.mutate()}
+            >
               Add IP
             </Button>
           </div>

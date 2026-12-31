@@ -20,16 +20,22 @@ import Button from '@/components/ui/Button'
 type IpStatus = 'free' | 'assigned' | 'reserved'
 
 interface IpEntry {
-  id:          string
-  ip:          string
-  label?:      string         // admin note e.g. "Hetzner VPS #2"
-  status:      IpStatus
-  assigned_to: string | null  // Firebase UID or null
-  assigned_at: unknown
-  created_at:  unknown
-  // resolved from users collection (not stored)
-  userName?:   string
-  userPhone?:  string
+  id:             string
+  ip:             string
+  label?:         string
+  status:         IpStatus
+  assigned_to:    string | null
+  assigned_at:    unknown
+  created_at:     unknown
+  // proxy credentials (from TrueIP or similar provider)
+  proxy_host?:    string
+  proxy_port?:    number
+  proxy_username?: string
+  proxy_password?: string
+  proxy_protocol?: string
+  // resolved from users collection
+  userName?:      string
+  userPhone?:     string
 }
 
 interface IpRequest {
@@ -67,13 +73,18 @@ async function fetchIpPool(): Promise<IpEntry[]> {
         } catch { /* non-critical */ }
       }
       return {
-        id:          d.id,
-        ip:          data.ip          as string,
-        label:       data.label       as string | undefined,
-        status:      data.status      as IpStatus,
-        assigned_to: data.assigned_to as string | null,
-        assigned_at: data.assigned_at,
-        created_at:  data.created_at,
+        id:             d.id,
+        ip:             data.ip             as string,
+        label:          data.label          as string | undefined,
+        status:         data.status         as IpStatus,
+        assigned_to:    data.assigned_to    as string | null,
+        assigned_at:    data.assigned_at,
+        created_at:     data.created_at,
+        proxy_host:     data.proxy_host     as string | undefined,
+        proxy_port:     data.proxy_port     as number | undefined,
+        proxy_username: data.proxy_username as string | undefined,
+        proxy_password: data.proxy_password as string | undefined,
+        proxy_protocol: data.proxy_protocol as string | undefined,
         userName,
         userPhone,
       }
@@ -131,27 +142,46 @@ async function fetchIpRequests(): Promise<IpRequest[]> {
 
 function AddIpModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient()
-  const [ip,    setIp]    = useState('')
-  const [label, setLabel] = useState('')
+  const [ip,       setIp]       = useState('')
+  const [label,    setLabel]    = useState('')
+  const [proxyHost,     setProxyHost]     = useState('')
+  const [proxyPort,     setProxyPort]     = useState('')
+  const [proxyUser,     setProxyUser]     = useState('')
+  const [proxyPass,     setProxyPass]     = useState('')
+  const [proxyProtocol, setProxyProtocol] = useState('http')
   const [toast, setToast] = useState<{ ok: boolean; msg: string } | null>(null)
 
   const ipRegex = /^(\d{1,3}\.){3}\d{1,3}$/
 
   const save = useMutation({
     mutationFn: async () => {
-      if (!ipRegex.test(ip.trim())) throw new Error('Invalid IP address format')
-      // Check for duplicate
+      const egressIp = ip.trim()
+      if (!ipRegex.test(egressIp)) throw new Error('Invalid IP address format')
       const existing = await getDocs(
-        query(collection(db, 'ip_pool'), where('ip', '==', ip.trim()))
+        query(collection(db, 'ip_pool'), where('ip', '==', egressIp))
       )
       if (!existing.empty) throw new Error('This IP already exists in the pool')
+
+      // proxy_host is required — it's the proxy endpoint (may equal the egress IP)
+      if (!proxyHost.trim() || !proxyPort.trim()) {
+        throw new Error('Proxy host and port are required')
+      }
+      if (!proxyUser.trim() || !proxyPass.trim()) {
+        throw new Error('Proxy username and password are required')
+      }
+
       await addDoc(collection(db, 'ip_pool'), {
-        ip:          ip.trim(),
-        label:       label.trim() || null,
-        status:      'free',
-        assigned_to: null,
-        assigned_at: null,
-        created_at:  serverTimestamp(),
+        ip:             egressIp,
+        label:          label.trim() || null,
+        status:         'free',
+        assigned_to:    null,
+        assigned_at:    null,
+        proxy_host:     proxyHost.trim(),
+        proxy_port:     parseInt(proxyPort.trim(), 10),
+        proxy_username: proxyUser.trim(),
+        proxy_password: proxyPass.trim(),
+        proxy_protocol: proxyProtocol,
+        created_at:     serverTimestamp(),
       })
     },
     onSuccess: () => {
@@ -188,35 +218,66 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
               {toast.msg}
             </div>
           )}
+
+          {/* Egress IP — what broker whitelists */}
           <div className="space-y-1.5">
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
-              IP Address *
+              Egress IP (whitelist this at broker) *
             </label>
-            <input
-              value={ip}
-              onChange={e => setIp(e.target.value)}
-              placeholder="31.172.87.142"
-              className={inputCls}
-            />
+            <input value={ip} onChange={e => setIp(e.target.value)}
+              placeholder="79.182.54.71" className={inputCls} />
           </div>
+
           <div className="space-y-1.5">
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
               Label (optional)
             </label>
-            <input
-              value={label}
-              onChange={e => setLabel(e.target.value)}
-              placeholder="Hetzner VPS #2"
-              className={inputCls}
-            />
+            <input value={label} onChange={e => setLabel(e.target.value)}
+              placeholder="TrueIP proxy #2" className={inputCls} />
           </div>
+
+          {/* Divider */}
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))] border-t border-[hsl(var(--border))] pt-3">
+            Proxy credentials (from TrueIP)
+          </p>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Host *</label>
+              <input value={proxyHost} onChange={e => setProxyHost(e.target.value)}
+                placeholder="79.182.54.71" className={inputCls} />
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Port *</label>
+              <input value={proxyPort} onChange={e => setProxyPort(e.target.value)}
+                placeholder="10981" className={inputCls} />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Username *</label>
+              <input value={proxyUser} onChange={e => setProxyUser(e.target.value)}
+                placeholder="u981_1e425c1c" className={inputCls} />
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Password *</label>
+              <input value={proxyPass} onChange={e => setProxyPass(e.target.value)}
+                placeholder="••••••••" type="password" className={inputCls} />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Protocol</label>
+            <select value={proxyProtocol} onChange={e => setProxyProtocol(e.target.value)} className={inputCls}>
+              <option value="http">HTTP</option>
+              <option value="socks5">SOCKS5</option>
+            </select>
+          </div>
+
           <div className="flex justify-end gap-3 border-t border-[hsl(var(--border))] pt-3">
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
-            <Button
-              variant="primary"
-              loading={save.isPending}
-              onClick={() => save.mutate()}
-            >
+            <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>
               Add IP
             </Button>
           </div>
@@ -263,10 +324,19 @@ function AssignDrawer({
         resolved_at:    serverTimestamp(),
       })
 
-      // Write assigned_ip to user's doc for quick lookup by the app
+      // Write assigned_ip + proxy credentials to user's doc.
+      // ipRouter.js reads assigned_ip_id to look up the full proxy config.
+      // The proxy fields on the user doc are a convenience copy so the
+      // price server doesn't need a second Firestore read per order.
       batch.update(doc(db, 'users', request.user_id), {
-        assigned_ip:    ipEntry.ip,
-        assigned_ip_id: selectedIpId,
+        assigned_ip:      ipEntry.ip,
+        assigned_ip_id:   selectedIpId,
+        proxy_host:       ipEntry.proxy_host     ?? null,
+        proxy_port:       ipEntry.proxy_port     ?? null,
+        proxy_username:   ipEntry.proxy_username ?? null,
+        proxy_password:   ipEntry.proxy_password ?? null,
+        proxy_protocol:   ipEntry.proxy_protocol ?? 'http',
+        proxy_ip:         ipEntry.ip,
       })
 
       await batch.commit()
@@ -427,11 +497,17 @@ function RevokeModal({
         assigned_at: null,
       })
 
-      // Remove from user doc
+      // Remove from user doc — clear all proxy fields
       if (entry.assigned_to) {
         batch.update(doc(db, 'users', entry.assigned_to), {
           assigned_ip:    deleteField(),
           assigned_ip_id: deleteField(),
+          proxy_host:     deleteField(),
+          proxy_port:     deleteField(),
+          proxy_username: deleteField(),
+          proxy_password: deleteField(),
+          proxy_protocol: deleteField(),
+          proxy_ip:       deleteField(),
         })
       }
 

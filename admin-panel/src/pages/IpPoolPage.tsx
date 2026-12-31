@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { db } from '@/lib/firebase'
 import { fmtDate, cn } from '@/lib/utils'
+import { invalidateUserCache } from '@/lib/priceServer'
 import Badge from '@/components/ui/Badge'
 import Button from '@/components/ui/Button'
 
@@ -932,6 +933,7 @@ function UserAssignDrawer({
       await batch.commit()
     },
     onSuccess: () => {
+      invalidateUserCache(user.id)
       qc.invalidateQueries({ queryKey: ['ip_pool'] })
       qc.invalidateQueries({ queryKey: ['users'] })
       setToast({ ok: true, msg: 'IP assigned successfully.' })
@@ -1095,6 +1097,7 @@ function UserChangeDrawer({
       await batch.commit()
     },
     onSuccess: () => {
+      invalidateUserCache(user.id)
       qc.invalidateQueries({ queryKey: ['ip_pool'] })
       qc.invalidateQueries({ queryKey: ['users'] })
       setToast({ ok: true, msg: 'IP changed successfully.' })
@@ -1246,6 +1249,7 @@ function UserRevokeModal({
       await batch.commit()
     },
     onSuccess: () => {
+      invalidateUserCache(user.id)
       qc.invalidateQueries({ queryKey: ['ip_pool'] })
       qc.invalidateQueries({ queryKey: ['users'] })
       setToast({ ok: true, msg: 'IP removed from user.' })
@@ -1941,6 +1945,7 @@ function PoolRowAssignDrawer({
       await batch.commit()
     },
     onSuccess: () => {
+      invalidateUserCache(uid.trim())
       qc.invalidateQueries({ queryKey: ['ip_pool'] })
       qc.invalidateQueries({ queryKey: ['users'] })
       setToast({ ok: true, msg: 'IP assigned successfully.' })

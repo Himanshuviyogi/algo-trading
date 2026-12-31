@@ -8,7 +8,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Network, Plus, X, Check, Ban, Clock,
   Copy, Trash2, UserCheck, UserX, AlertTriangle,
-  CheckCircle2, RefreshCw, Search,
+  CheckCircle2, RefreshCw, Search, ArrowLeftRight,
 } from 'lucide-react'
 import { db } from '@/lib/firebase'
 import { fmtDate, cn } from '@/lib/utils'
@@ -27,13 +27,11 @@ interface IpEntry {
   assigned_to:    string | null
   assigned_at:    unknown
   created_at:     unknown
-  // proxy credentials (from TrueIP or similar provider)
   proxy_host?:    string
   proxy_port?:    number
   proxy_username?: string
   proxy_password?: string
   proxy_protocol?: string
-  // resolved from users collection
   userName?:      string
   userPhone?:     string
 }
@@ -45,7 +43,6 @@ interface IpRequest {
   requested_at: unknown
   resolved_at:  unknown
   note?:        string
-  // resolved
   userName?:    string
   userPhone?:   string
   assignedIp?:  string
@@ -138,37 +135,47 @@ async function fetchIpRequests(): Promise<IpRequest[]> {
   )
 }
 
+// ── Proxy URL parser ──────────────────────────────────────────────────────────
+
+function parseProxyUrl(raw: string): {
+  protocol: string; username: string; password: string
+  host: string; port: number; egressIp: string
+} | null {
+  try {
+    const url = new URL(raw.trim())
+    const protocol = url.protocol.replace(':', '')
+    const username = decodeURIComponent(url.username)
+    const password = decodeURIComponent(url.password)
+    const host     = url.hostname
+    const port     = parseInt(url.port, 10)
+    if (!host || !port || !username || !password) return null
+    return { protocol, username, password, host, port, egressIp: host }
+  } catch { return null }
+}
+
 // ── Add IP Modal ──────────────────────────────────────────────────────────────
 
 function AddIpModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient()
-  const [ip,       setIp]       = useState('')
+  const [proxyUrl, setProxyUrl] = useState('')
   const [label,    setLabel]    = useState('')
-  const [proxyHost,     setProxyHost]     = useState('')
-  const [proxyPort,     setProxyPort]     = useState('')
-  const [proxyUser,     setProxyUser]     = useState('')
-  const [proxyPass,     setProxyPass]     = useState('')
-  const [proxyProtocol, setProxyProtocol] = useState('http')
-  const [toast, setToast] = useState<{ ok: boolean; msg: string } | null>(null)
-
-  const ipRegex = /^(\d{1,3}\.){3}\d{1,3}$/
+  const [toast,    setToast]    = useState<{ ok: boolean; msg: string } | null>(null)
 
   const save = useMutation({
     mutationFn: async () => {
-      const egressIp = ip.trim()
-      if (!ipRegex.test(egressIp)) throw new Error('Invalid IP address format')
+      const parsed = parseProxyUrl(proxyUrl)
+      if (!parsed) throw new Error('Invalid proxy URL — expected format: http://user:pass@host:port')
+
+      const { protocol, username, password, host, port, egressIp } = parsed
+
+      // Accept both IPv4 and IPv6
+      const isValidIp = (s: string) => /^(\d{1,3}\.){3}\d{1,3}$/.test(s) || s.includes(':')
+      if (!isValidIp(egressIp)) throw new Error(`Could not extract a valid IP from proxy URL hostname: ${egressIp}`)
+
       const existing = await getDocs(
         query(collection(db, 'ip_pool'), where('ip', '==', egressIp))
       )
       if (!existing.empty) throw new Error('This IP already exists in the pool')
-
-      // proxy_host is required — it's the proxy endpoint (may equal the egress IP)
-      if (!proxyHost.trim() || !proxyPort.trim()) {
-        throw new Error('Proxy host and port are required')
-      }
-      if (!proxyUser.trim() || !proxyPass.trim()) {
-        throw new Error('Proxy username and password are required')
-      }
 
       await addDoc(collection(db, 'ip_pool'), {
         ip:             egressIp,
@@ -176,11 +183,11 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
         status:         'free',
         assigned_to:    null,
         assigned_at:    null,
-        proxy_host:     proxyHost.trim(),
-        proxy_port:     parseInt(proxyPort.trim(), 10),
-        proxy_username: proxyUser.trim(),
-        proxy_password: proxyPass.trim(),
-        proxy_protocol: proxyProtocol,
+        proxy_host:     host,
+        proxy_port:     port,
+        proxy_username: username,
+        proxy_password: password,
+        proxy_protocol: protocol,
         created_at:     serverTimestamp(),
       })
     },
@@ -196,6 +203,9 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
     'w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-3 py-2 text-sm text-[hsl(var(--foreground))]',
     'placeholder-[hsl(var(--muted-foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]',
   )
+
+  // Live parse preview
+  const preview = proxyUrl.trim() ? parseProxyUrl(proxyUrl) : null
 
   return (
     <div className="workspace-overlay fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/55 backdrop-blur-sm p-4">
@@ -219,14 +229,41 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
             </div>
           )}
 
-          {/* Egress IP — what broker whitelists */}
           <div className="space-y-1.5">
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
-              Egress IP (whitelist this at broker) *
+              Proxy URL (from TrueIP) *
             </label>
-            <input value={ip} onChange={e => setIp(e.target.value)}
-              placeholder="79.182.54.71" className={inputCls} />
+            <input
+              value={proxyUrl}
+              onChange={e => setProxyUrl(e.target.value)}
+              placeholder="http://u981_1e425c1c:pass@79.182.54.71:10981"
+              className={inputCls}
+            />
+            <p className="text-[11px] text-[hsl(var(--muted-foreground))]">
+              Paste the full proxy URL — host, port, username and password are extracted automatically.
+            </p>
           </div>
+
+          {/* Live parse preview */}
+          {proxyUrl.trim() && (
+            <div className={cn(
+              'rounded-lg border px-3 py-2.5 text-xs space-y-0.5',
+              preview
+                ? 'border-[hsl(var(--profit-border))] bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]'
+                : 'border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]',
+            )}>
+              {preview ? (
+                <>
+                  <p><span className="opacity-60">Egress IP:</span> <span className="font-mono font-bold">{preview.egressIp}</span></p>
+                  <p><span className="opacity-60">Proxy:</span> <span className="font-mono">{preview.host}:{preview.port}</span></p>
+                  <p><span className="opacity-60">Protocol:</span> {preview.protocol}</p>
+                  <p><span className="opacity-60">User:</span> {preview.username}</p>
+                </>
+              ) : (
+                <p>Could not parse URL — check the format.</p>
+              )}
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
@@ -234,45 +271,6 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
             </label>
             <input value={label} onChange={e => setLabel(e.target.value)}
               placeholder="TrueIP proxy #2" className={inputCls} />
-          </div>
-
-          {/* Divider */}
-          <p className="text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))] border-t border-[hsl(var(--border))] pt-3">
-            Proxy credentials (from TrueIP)
-          </p>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Host *</label>
-              <input value={proxyHost} onChange={e => setProxyHost(e.target.value)}
-                placeholder="79.182.54.71" className={inputCls} />
-            </div>
-            <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Port *</label>
-              <input value={proxyPort} onChange={e => setProxyPort(e.target.value)}
-                placeholder="10981" className={inputCls} />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Username *</label>
-              <input value={proxyUser} onChange={e => setProxyUser(e.target.value)}
-                placeholder="u981_1e425c1c" className={inputCls} />
-            </div>
-            <div className="space-y-1.5">
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Password *</label>
-              <input value={proxyPass} onChange={e => setProxyPass(e.target.value)}
-                placeholder="••••••••" type="password" className={inputCls} />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">Protocol</label>
-            <select value={proxyProtocol} onChange={e => setProxyProtocol(e.target.value)} className={inputCls}>
-              <option value="http">HTTP</option>
-              <option value="socks5">SOCKS5</option>
-            </select>
           </div>
 
           <div className="flex justify-end gap-3 border-t border-[hsl(var(--border))] pt-3">
@@ -287,7 +285,7 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
   )
 }
 
-// ── Assign IP Drawer ──────────────────────────────────────────────────────────
+// ── Assign IP Drawer (from requests tab) ─────────────────────────────────────
 
 function AssignDrawer({
   request,
@@ -310,24 +308,18 @@ function AssignDrawer({
 
       const batch = writeBatch(db)
 
-      // Update ip_pool doc
       batch.update(doc(db, 'ip_pool', selectedIpId), {
         status:      'assigned',
         assigned_to: request.user_id,
         assigned_at: serverTimestamp(),
       })
 
-      // Update ip_request doc
       batch.update(doc(db, 'ip_requests', request.id), {
         status:         'approved',
         assigned_ip_id: selectedIpId,
         resolved_at:    serverTimestamp(),
       })
 
-      // Write assigned_ip + proxy credentials to user's doc.
-      // ipRouter.js reads assigned_ip_id to look up the full proxy config.
-      // The proxy fields on the user doc are a convenience copy so the
-      // price server doesn't need a second Firestore read per order.
       batch.update(doc(db, 'users', request.user_id), {
         assigned_ip:      ipEntry.ip,
         assigned_ip_id:   selectedIpId,
@@ -396,7 +388,6 @@ function AssignDrawer({
             </div>
           )}
 
-          {/* Request info */}
           <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.4)] p-4 space-y-2 text-sm">
             <Row label="User ID"    value={request.user_id} mono />
             <Row label="Phone"      value={request.userPhone ?? '—'} />
@@ -404,7 +395,6 @@ function AssignDrawer({
             {request.note && <Row label="Note" value={request.note} />}
           </div>
 
-          {/* Free IPs picker */}
           <div className="space-y-2">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
               Available IPs ({freeIps.length})
@@ -445,7 +435,6 @@ function AssignDrawer({
           </div>
         </div>
 
-        {/* Footer actions */}
         <div className="border-t border-[hsl(var(--border))] p-4 flex gap-3">
           <Button
             variant="danger"
@@ -474,6 +463,337 @@ function AssignDrawer({
   )
 }
 
+// ── Direct Assign Drawer (from IP pool tab, no request needed) ────────────────
+
+function DirectAssignDrawer({
+  entry,
+  onClose,
+}: {
+  entry:   IpEntry
+  onClose: () => void
+}) {
+  const qc = useQueryClient()
+  const [uid,       setUid]       = useState('')
+  const [userName,  setUserName]  = useState<string | null>(null)
+  const [userPhone, setUserPhone] = useState<string | null>(null)
+  const [looking,   setLooking]   = useState(false)
+  const [toast,     setToast]     = useState<{ ok: boolean; msg: string } | null>(null)
+
+  async function lookupUser() {
+    if (!uid.trim()) return
+    setLooking(true)
+    setUserName(null)
+    setUserPhone(null)
+    try {
+      const snap = await getDoc(doc(db, 'users', uid.trim()))
+      if (snap.exists()) {
+        const d = snap.data()
+        setUserName(d.name || null)
+        setUserPhone(d.phone_number || null)
+      } else {
+        setToast({ ok: false, msg: 'User not found in Firestore.' })
+      }
+    } catch (e: any) {
+      setToast({ ok: false, msg: e.message })
+    } finally {
+      setLooking(false)
+    }
+  }
+
+  const assign = useMutation({
+    mutationFn: async () => {
+      const userId = uid.trim()
+      if (!userId) throw new Error('Enter a Firebase UID')
+
+      const userSnap = await getDoc(doc(db, 'users', userId))
+      if (!userSnap.exists()) throw new Error('User not found')
+
+      const batch = writeBatch(db)
+
+      batch.update(doc(db, 'ip_pool', entry.id), {
+        status:      'assigned',
+        assigned_to: userId,
+        assigned_at: serverTimestamp(),
+      })
+
+      batch.update(doc(db, 'users', userId), {
+        assigned_ip:    entry.ip,
+        assigned_ip_id: entry.id,
+        proxy_host:     entry.proxy_host     ?? null,
+        proxy_port:     entry.proxy_port     ?? null,
+        proxy_username: entry.proxy_username ?? null,
+        proxy_password: entry.proxy_password ?? null,
+        proxy_protocol: entry.proxy_protocol ?? 'http',
+        proxy_ip:       entry.ip,
+      })
+
+      await batch.commit()
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['ip_pool'] })
+      setToast({ ok: true, msg: 'IP assigned successfully.' })
+      setTimeout(onClose, 700)
+    },
+    onError: (e: Error) => setToast({ ok: false, msg: e.message }),
+  })
+
+  const inputCls = cn(
+    'w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-3 py-2 text-sm text-[hsl(var(--foreground))]',
+    'placeholder-[hsl(var(--muted-foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]',
+  )
+
+  return (
+    <div className="workspace-overlay fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm" onClick={onClose}>
+      <div
+        className="flex h-full w-full max-w-md flex-col border-l border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-2xl"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="workspace-dialog-heading flex items-center justify-between border-b border-[hsl(var(--border))] px-6 py-4">
+          <div>
+            <p className="text-base font-bold text-[hsl(var(--foreground))]">Assign IP Directly</p>
+            <p className="font-mono text-xs text-[hsl(var(--muted-foreground))]">{entry.ip}</p>
+          </div>
+          <button type="button" aria-label="Close dialog" onClick={onClose} className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto space-y-5 p-6">
+          {toast && (
+            <div className={cn(
+              'flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm',
+              toast.ok
+                ? 'border border-[hsl(var(--profit-border))] bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]'
+                : 'border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]',
+            )}>
+              {toast.ok ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
+              {toast.msg}
+            </div>
+          )}
+
+          {/* IP info */}
+          <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.4)] p-4 space-y-2 text-sm">
+            <Row label="IP"       value={entry.ip} mono />
+            <Row label="Status"   value={entry.status.toUpperCase()} />
+            {entry.label && <Row label="Label" value={entry.label} />}
+            {entry.proxy_host && (
+              <Row label="Proxy" value={`${entry.proxy_host}:${entry.proxy_port}`} mono />
+            )}
+          </div>
+
+          {/* UID input + lookup */}
+          <div className="space-y-2">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              Firebase UID *
+            </label>
+            <div className="flex gap-2">
+              <input
+                value={uid}
+                onChange={e => { setUid(e.target.value); setUserName(null); setUserPhone(null) }}
+                onKeyDown={e => { if (e.key === 'Enter') lookupUser() }}
+                placeholder="Paste Firebase UID here"
+                className={cn(inputCls, 'flex-1')}
+              />
+              <Button variant="outline" size="sm" loading={looking} onClick={lookupUser}>
+                Lookup
+              </Button>
+            </div>
+          </div>
+
+          {/* Resolved user info */}
+          {(userName || userPhone) && (
+            <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.4)] p-4 space-y-2 text-sm">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))] mb-1">User found</p>
+              {userName  && <Row label="Name"  value={userName} />}
+              {userPhone && <Row label="Phone" value={userPhone} />}
+            </div>
+          )}
+        </div>
+
+        <div className="border-t border-[hsl(var(--border))] p-4 flex gap-3">
+          <Button variant="ghost" size="sm" onClick={onClose} className="flex-1 justify-center">
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            icon={UserCheck}
+            loading={assign.isPending}
+            disabled={!uid.trim()}
+            onClick={() => assign.mutate()}
+            className="flex-1 justify-center"
+          >
+            Assign
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── Replace IP Drawer ─────────────────────────────────────────────────────────
+
+function ReplaceDrawer({
+  entry,
+  freeIps,
+  onClose,
+}: {
+  entry:   IpEntry
+  freeIps: IpEntry[]
+  onClose: () => void
+}) {
+  const qc = useQueryClient()
+  const [selectedIpId, setSelectedIpId] = useState<string>('')
+  const [toast, setToast] = useState<{ ok: boolean; msg: string } | null>(null)
+
+  const replace = useMutation({
+    mutationFn: async () => {
+      if (!selectedIpId) throw new Error('Select a replacement IP')
+      const newIp = freeIps.find(i => i.id === selectedIpId)
+      if (!newIp) throw new Error('Selected IP not found')
+      if (!entry.assigned_to) throw new Error('Current IP has no assigned user')
+
+      const batch = writeBatch(db)
+
+      // 1. Free the old IP
+      batch.update(doc(db, 'ip_pool', entry.id), {
+        status:      'free',
+        assigned_to: null,
+        assigned_at: null,
+      })
+
+      // 2. Mark new IP as assigned
+      batch.update(doc(db, 'ip_pool', selectedIpId), {
+        status:      'assigned',
+        assigned_to: entry.assigned_to,
+        assigned_at: serverTimestamp(),
+      })
+
+      // 3. Update user doc with new proxy credentials
+      batch.update(doc(db, 'users', entry.assigned_to), {
+        assigned_ip:    newIp.ip,
+        assigned_ip_id: selectedIpId,
+        proxy_host:     newIp.proxy_host     ?? null,
+        proxy_port:     newIp.proxy_port     ?? null,
+        proxy_username: newIp.proxy_username ?? null,
+        proxy_password: newIp.proxy_password ?? null,
+        proxy_protocol: newIp.proxy_protocol ?? 'http',
+        proxy_ip:       newIp.ip,
+      })
+
+      await batch.commit()
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['ip_pool'] })
+      setToast({ ok: true, msg: 'IP replaced successfully.' })
+      setTimeout(onClose, 700)
+    },
+    onError: (e: Error) => setToast({ ok: false, msg: e.message }),
+  })
+
+  return (
+    <div className="workspace-overlay fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-sm" onClick={onClose}>
+      <div
+        className="flex h-full w-full max-w-md flex-col border-l border-[hsl(var(--border))] bg-[hsl(var(--card))] shadow-2xl"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="workspace-dialog-heading flex items-center justify-between border-b border-[hsl(var(--border))] px-6 py-4">
+          <div>
+            <p className="text-base font-bold text-[hsl(var(--foreground))]">Replace IP</p>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Current: <span className="font-mono">{entry.ip}</span>
+              {entry.userName ? ` · ${entry.userName}` : ''}
+            </p>
+          </div>
+          <button type="button" aria-label="Close dialog" onClick={onClose} className="rounded-md p-1.5 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto space-y-5 p-6">
+          {toast && (
+            <div className={cn(
+              'flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm',
+              toast.ok
+                ? 'border border-[hsl(var(--profit-border))] bg-[hsl(var(--profit-bg))] text-[hsl(var(--profit))]'
+                : 'border border-[hsl(var(--loss-border))] bg-[hsl(var(--loss-bg))] text-[hsl(var(--loss))]',
+            )}>
+              {toast.ok ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
+              {toast.msg}
+            </div>
+          )}
+
+          {/* Current assignment info */}
+          <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.4)] p-4 space-y-2 text-sm">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))] mb-1">Current assignment</p>
+            <Row label="IP"         value={entry.ip} mono />
+            {entry.userName  && <Row label="User"  value={entry.userName} />}
+            {entry.userPhone && <Row label="Phone" value={entry.userPhone} />}
+            {entry.assigned_to && <Row label="UID" value={entry.assigned_to} mono />}
+          </div>
+
+          {/* Free IPs picker */}
+          <div className="space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+              Replace with ({freeIps.length} available)
+            </p>
+            {freeIps.length === 0 ? (
+              <p className="rounded-lg border border-[hsl(var(--border))] py-6 text-center text-sm text-[hsl(var(--muted-foreground))]">
+                No free IPs available. Add more IPs first.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {freeIps.map(ip => (
+                  <label
+                    key={ip.id}
+                    className={cn(
+                      'flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2.5 transition-colors',
+                      selectedIpId === ip.id
+                        ? 'border-[hsl(var(--ring))] bg-[hsl(var(--accent))]'
+                        : 'border-[hsl(var(--border))] hover:border-[hsl(var(--border))]',
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="replace-ip"
+                      value={ip.id}
+                      checked={selectedIpId === ip.id}
+                      onChange={() => setSelectedIpId(ip.id)}
+                      className="accent-indigo-500"
+                    />
+                    <div className="flex-1">
+                      <p className="font-mono text-sm text-[hsl(var(--foreground))]">{ip.ip}</p>
+                      {ip.label && <p className="text-[11px] text-[hsl(var(--muted-foreground))]">{ip.label}</p>}
+                    </div>
+                    <Badge variant="success">FREE</Badge>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="border-t border-[hsl(var(--border))] p-4 flex gap-3">
+          <Button variant="ghost" size="sm" onClick={onClose} className="flex-1 justify-center">
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            icon={ArrowLeftRight}
+            loading={replace.isPending}
+            disabled={!selectedIpId || freeIps.length === 0}
+            onClick={() => replace.mutate()}
+            className="flex-1 justify-center"
+          >
+            Replace
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ── Revoke confirm ────────────────────────────────────────────────────────────
 
 function RevokeModal({
@@ -490,14 +810,12 @@ function RevokeModal({
     mutationFn: async () => {
       const batch = writeBatch(db)
 
-      // Free the IP
       batch.update(doc(db, 'ip_pool', entry.id), {
         status:      'free',
         assigned_to: null,
         assigned_at: null,
       })
 
-      // Remove from user doc — clear all proxy fields
       if (entry.assigned_to) {
         batch.update(doc(db, 'users', entry.assigned_to), {
           assigned_ip:    deleteField(),
@@ -638,13 +956,15 @@ function copyToClipboard(text: string) {
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function IpPoolPage() {
 
-  const [tab,          setTab]          = useState<'pool' | 'requests'>('pool')
-  const [search,       setSearch]       = useState('')
-  const [showAddModal, setShowAddModal] = useState(false)
-  const [assignReq,    setAssignReq]    = useState<IpRequest | null>(null)
-  const [revokeEntry,  setRevokeEntry]  = useState<IpEntry | null>(null)
-  const [deleteEntry,  setDeleteEntry]  = useState<IpEntry | null>(null)
-  const [copied,       setCopied]       = useState<string | null>(null)
+  const [tab,              setTab]              = useState<'pool' | 'requests'>('pool')
+  const [search,           setSearch]           = useState('')
+  const [showAddModal,     setShowAddModal]     = useState(false)
+  const [assignReq,        setAssignReq]        = useState<IpRequest | null>(null)
+  const [directAssignEntry, setDirectAssignEntry] = useState<IpEntry | null>(null)
+  const [replaceEntry,     setReplaceEntry]     = useState<IpEntry | null>(null)
+  const [revokeEntry,      setRevokeEntry]      = useState<IpEntry | null>(null)
+  const [deleteEntry,      setDeleteEntry]      = useState<IpEntry | null>(null)
+  const [copied,           setCopied]           = useState<string | null>(null)
 
   const { data: pool = [], isLoading: poolLoading, refetch: refetchPool } = useQuery({
     queryKey: ['ip_pool'],
@@ -705,211 +1025,235 @@ export default function IpPoolPage() {
         <Button variant="outline" size="sm" icon={RefreshCw} onClick={() => { refetchPool(); refetchReqs() }} loading={poolLoading || reqLoading}>Refresh</Button>
         <Button icon={Plus} size="sm" onClick={() => setShowAddModal(true)}>Add IP</Button>
       </WorkspaceHeading>
+
       <MetricRail loading={poolLoading || reqLoading} items={[
-        { label: 'Total IPs', value: pool.length, onClick: () => setTab('pool'), selected: tab === 'pool' },
-        { label: 'Available', value: freeIps.length, tone: 'positive' },
-        { label: 'Assigned', value: assignedIps.length, tone: 'brand' },
+        { label: 'Total IPs',        value: pool.length,        onClick: () => setTab('pool'),     selected: tab === 'pool' },
+        { label: 'Available',        value: freeIps.length,     tone: 'positive' },
+        { label: 'Assigned',         value: assignedIps.length, tone: 'brand' },
         { label: 'Pending requests', value: pendingReqs.length, tone: 'warning', onClick: () => setTab('requests'), selected: tab === 'requests' },
       ]} />
 
-
-      <RecordWorkspace title={tab === 'pool' ? 'IP inventory' : 'Assignment requests'} count={tab === 'pool' ? filteredPool.length : filteredReqs.length} loading={tab === 'pool' ? poolLoading : reqLoading} onReset={() => setSearch('')}>
-      {/* Tabs + Search */}
-      <div className="workspace-filters">
-        <div className="flex rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5 aurora-surface">
-          {(['pool', 'requests'] as const).map(t => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={cn(
-                'rounded-md px-4 py-1.5 text-sm font-semibold transition-colors capitalize',
-                tab === t ? 'bg-[hsl(var(--action))] text-white' : 'text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]',
-              )}
-            >
-              {t === 'requests' ? `Requests${pendingReqs.length > 0 ? ` (${pendingReqs.length})` : ''}` : 'IP Pool'}
-            </button>
-          ))}
+      <RecordWorkspace
+        title={tab === 'pool' ? 'IP inventory' : 'Assignment requests'}
+        count={tab === 'pool' ? filteredPool.length : filteredReqs.length}
+        loading={tab === 'pool' ? poolLoading : reqLoading}
+        onReset={() => setSearch('')}
+      >
+        {/* Tabs + Search */}
+        <div className="workspace-filters">
+          <div className="flex rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-0.5 aurora-surface">
+            {(['pool', 'requests'] as const).map(t => (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                className={cn(
+                  'rounded-md px-4 py-1.5 text-sm font-semibold transition-colors capitalize',
+                  tab === t ? 'bg-[hsl(var(--action))] text-white' : 'text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]',
+                )}
+              >
+                {t === 'requests' ? `Requests${pendingReqs.length > 0 ? ` (${pendingReqs.length})` : ''}` : 'IP Pool'}
+              </button>
+            ))}
+          </div>
+          <div className="relative min-w-[220px]">
+            <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
+            <input
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder="Search IP, user, label…"
+              className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] py-2 pl-9 pr-3 text-sm text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]"
+            />
+          </div>
         </div>
-        <div className="relative min-w-[220px]">
-          <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
-          <input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder="Search IP, user, label…"
-            className="w-full rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] py-2 pl-9 pr-3 text-sm text-[hsl(var(--foreground))] placeholder-[hsl(var(--muted-foreground))] focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]"
-          />
-        </div>
-      </div>
 
-      {/* ── IP Pool Tab ── */}
-      {tab === 'pool' && (
-        <div className="record-body overflow-hidden">
-          {poolLoading ? (
-            <div className="space-y-px">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="h-14 aurora-shimmer bg-[hsl(var(--muted)/0.6)]" style={{ opacity: 1 - i * 0.1 }} />
-              ))}
-            </div>
-          ) : filteredPool.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-16 text-[hsl(var(--muted-foreground))]">
-              <Network className="h-8 w-8" />
-              <p className="text-sm">{pool.length === 0 ? 'No IPs in pool yet' : 'No results'}</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table aria-label="IP inventory and requests" className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-[hsl(var(--border))] text-left text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
-                    <th className="px-4 py-3">IP Address</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Assigned To</th>
-                    <th className="px-4 py-3">Assigned At</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[hsl(var(--border))]">
-                  {filteredPool.map(entry => (
-                    <tr key={entry.id} className="hover:bg-[hsl(var(--muted)/0.4)] transition-colors">
-                      <td data-label="IP Address" className="px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-sm font-semibold text-[hsl(var(--foreground))]">{entry.ip}</span>
-                          <button
-                            onClick={() => handleCopy(entry.ip)}
-                            className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
-                            title="Copy IP"
-                          >
-                            {copied === entry.ip
-                              ? <Check className="h-3.5 w-3.5 text-[hsl(var(--profit))]" />
-                              : <Copy className="h-3.5 w-3.5" />}
-                          </button>
-                        </div>
-                        {entry.label && (
-                          <p className="text-[11px] text-[hsl(var(--muted-foreground))]">{entry.label}</p>
-                        )}
-                      </td>
-                      <td data-label="Status" className="px-4 py-3">
-                        <Badge variant={statusVariant(entry.status) as any}>
-                          {entry.status.toUpperCase()}
-                        </Badge>
-                      </td>
-                      <td data-label="Assigned To" className="px-4 py-3">
-                        {entry.assigned_to ? (
-                          <div>
-                            <p className="text-sm text-[hsl(var(--foreground))]">{entry.userName || '—'}</p>
-                            <p className="font-mono text-[11px] text-[hsl(var(--muted-foreground))]">
-                              {entry.userPhone || entry.assigned_to.slice(0, 16) + '…'}
-                            </p>
-                          </div>
-                        ) : (
-                          <span className="text-[hsl(var(--muted-foreground))]">—</span>
-                        )}
-                      </td>
-                      <td data-label="Assigned At" className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))]">
-                        {entry.assigned_at ? fmtDate(entry.assigned_at as any) : '—'}
-                      </td>
-                      <td data-label="Actions" className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {entry.status === 'assigned' && (
+        {/* ── IP Pool Tab ── */}
+        {tab === 'pool' && (
+          <div className="record-body overflow-hidden">
+            {poolLoading ? (
+              <div className="space-y-px">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <div key={i} className="h-14 aurora-shimmer bg-[hsl(var(--muted)/0.6)]" style={{ opacity: 1 - i * 0.1 }} />
+                ))}
+              </div>
+            ) : filteredPool.length === 0 ? (
+              <div className="flex flex-col items-center gap-2 py-16 text-[hsl(var(--muted-foreground))]">
+                <Network className="h-8 w-8" />
+                <p className="text-sm">{pool.length === 0 ? 'No IPs in pool yet' : 'No results'}</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table aria-label="IP inventory" className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-[hsl(var(--border))] text-left text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                      <th className="px-4 py-3">IP Address</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Assigned To</th>
+                      <th className="px-4 py-3">Assigned At</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[hsl(var(--border))]">
+                    {filteredPool.map(entry => (
+                      <tr key={entry.id} className="hover:bg-[hsl(var(--muted)/0.4)] transition-colors">
+                        <td data-label="IP Address" className="px-4 py-3">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-sm font-semibold text-[hsl(var(--foreground))]">{entry.ip}</span>
                             <button
-                              onClick={() => setRevokeEntry(entry)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[hsl(var(--border))] px-2.5 py-1.5 text-xs text-[hsl(var(--warn))] hover:bg-[hsl(var(--warn-bg))]"
-                              title="Revoke assignment"
+                              onClick={() => handleCopy(entry.ip)}
+                              className="rounded p-0.5 text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))]"
+                              title="Copy IP"
                             >
-                              <UserX className="h-3.5 w-3.5" /> Revoke
+                              {copied === entry.ip
+                                ? <Check className="h-3.5 w-3.5 text-[hsl(var(--profit))]" />
+                                : <Copy className="h-3.5 w-3.5" />}
                             </button>
+                          </div>
+                          {entry.label && (
+                            <p className="text-[11px] text-[hsl(var(--muted-foreground))]">{entry.label}</p>
                           )}
-                          <button
-                            onClick={() => setDeleteEntry(entry)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[hsl(var(--border))] px-2.5 py-1.5 text-xs text-[hsl(var(--loss))] hover:bg-[hsl(var(--loss-bg))]"
-                            title="Delete IP from pool"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
+                        </td>
+                        <td data-label="Status" className="px-4 py-3">
+                          <Badge variant={statusVariant(entry.status) as any}>
+                            {entry.status.toUpperCase()}
+                          </Badge>
+                        </td>
+                        <td data-label="Assigned To" className="px-4 py-3">
+                          {entry.assigned_to ? (
+                            <div>
+                              <p className="text-sm text-[hsl(var(--foreground))]">{entry.userName || '—'}</p>
+                              <p className="font-mono text-[11px] text-[hsl(var(--muted-foreground))]">
+                                {entry.userPhone || entry.assigned_to.slice(0, 16) + '…'}
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="text-[hsl(var(--muted-foreground))]">—</span>
+                          )}
+                        </td>
+                        <td data-label="Assigned At" className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))]">
+                          {entry.assigned_at ? fmtDate(entry.assigned_at as any) : '—'}
+                        </td>
+                        <td data-label="Actions" className="px-4 py-3 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            {entry.status === 'free' && (
+                              <button
+                                onClick={() => setDirectAssignEntry(entry)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[hsl(var(--border))] px-2.5 py-1.5 text-xs text-[hsl(var(--primary))] hover:bg-[hsl(var(--accent))]"
+                                title="Assign to a user"
+                              >
+                                <UserCheck className="h-3.5 w-3.5" /> Assign
+                              </button>
+                            )}
+                            {entry.status === 'assigned' && (
+                              <>
+                                <button
+                                  onClick={() => setReplaceEntry(entry)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[hsl(var(--border))] px-2.5 py-1.5 text-xs text-[hsl(var(--foreground))] hover:bg-[hsl(var(--muted))]"
+                                  title="Replace with a different IP"
+                                >
+                                  <ArrowLeftRight className="h-3.5 w-3.5" /> Replace
+                                </button>
+                                <button
+                                  onClick={() => setRevokeEntry(entry)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-[hsl(var(--border))] px-2.5 py-1.5 text-xs text-[hsl(var(--warn))] hover:bg-[hsl(var(--warn-bg))]"
+                                  title="Revoke assignment"
+                                >
+                                  <UserX className="h-3.5 w-3.5" /> Revoke
+                                </button>
+                              </>
+                            )}
+                            <button
+                              onClick={() => setDeleteEntry(entry)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[hsl(var(--border))] px-2.5 py-1.5 text-xs text-[hsl(var(--loss))] hover:bg-[hsl(var(--loss-bg))]"
+                              title="Delete IP from pool"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
 
-      {/* ── Requests Tab ── */}
-      {tab === 'requests' && (
-        <div className="record-body overflow-hidden">
-          {reqLoading ? (
-            <div className="space-y-px">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="h-14 aurora-shimmer bg-[hsl(var(--muted)/0.6)]" style={{ opacity: 1 - i * 0.1 }} />
-              ))}
-            </div>
-          ) : filteredReqs.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-16 text-[hsl(var(--muted-foreground))]">
-              <Clock className="h-8 w-8" />
-              <p className="text-sm">{requests.length === 0 ? 'No IP requests yet' : 'No results'}</p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table aria-label="IP inventory and requests" className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-[hsl(var(--border))] text-left text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
-                    <th className="px-4 py-3">User</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Assigned IP</th>
-                    <th className="px-4 py-3">Requested</th>
-                    <th className="px-4 py-3 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[hsl(var(--border))]">
-                  {filteredReqs.map(r => (
-                    <tr key={r.id} className="hover:bg-[hsl(var(--muted)/0.4)] transition-colors">
-                      <td data-label="User" className="px-4 py-3">
-                        <p className="font-semibold text-[hsl(var(--foreground))]">{r.userName || '—'}</p>
-                        <p className="text-[11px] text-[hsl(var(--muted-foreground))]">{r.userPhone || r.user_id.slice(0, 16) + '…'}</p>
-                      </td>
-                      <td data-label="Status" className="px-4 py-3">
-                        <Badge variant={reqVariant(r.status) as any}>
-                          {r.status.toUpperCase()}
-                        </Badge>
-                      </td>
-                      <td data-label="Assigned IP" className="px-4 py-3 font-mono text-sm text-[hsl(var(--foreground))]">
-                        {r.assignedIp ?? '—'}
-                      </td>
-                      <td data-label="Requested" className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))]">
-                        {fmtDate(r.requested_at as any)}
-                      </td>
-                      <td data-label="Action" className="px-4 py-3 text-right">
-                        {r.status === 'pending' ? (
-                          <button
-                            onClick={() => setAssignReq(r)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[hsl(var(--ring))] bg-[hsl(var(--accent))] px-2.5 py-1.5 text-xs text-[hsl(var(--primary))] hover:bg-[hsl(var(--accent))]"
-                          >
-                            <UserCheck className="h-3.5 w-3.5" /> Review
-                          </button>
-                        ) : (
-                          <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                            {fmtDate(r.resolved_at as any)}
-                          </span>
-                        )}
-                      </td>
+        {/* ── Requests Tab ── */}
+        {tab === 'requests' && (
+          <div className="record-body overflow-hidden">
+            {reqLoading ? (
+              <div className="space-y-px">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="h-14 aurora-shimmer bg-[hsl(var(--muted)/0.6)]" style={{ opacity: 1 - i * 0.1 }} />
+                ))}
+              </div>
+            ) : filteredReqs.length === 0 ? (
+              <div className="flex flex-col items-center gap-2 py-16 text-[hsl(var(--muted-foreground))]">
+                <Clock className="h-8 w-8" />
+                <p className="text-sm">{requests.length === 0 ? 'No IP requests yet' : 'No results'}</p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table aria-label="IP assignment requests" className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-[hsl(var(--border))] text-left text-[11px] font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))]">
+                      <th className="px-4 py-3">User</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Assigned IP</th>
+                      <th className="px-4 py-3">Requested</th>
+                      <th className="px-4 py-3 text-right">Action</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
+                  </thead>
+                  <tbody className="divide-y divide-[hsl(var(--border))]">
+                    {filteredReqs.map(r => (
+                      <tr key={r.id} className="hover:bg-[hsl(var(--muted)/0.4)] transition-colors">
+                        <td data-label="User" className="px-4 py-3">
+                          <p className="font-semibold text-[hsl(var(--foreground))]">{r.userName || '—'}</p>
+                          <p className="text-[11px] text-[hsl(var(--muted-foreground))]">{r.userPhone || r.user_id.slice(0, 16) + '…'}</p>
+                        </td>
+                        <td data-label="Status" className="px-4 py-3">
+                          <Badge variant={reqVariant(r.status) as any}>
+                            {r.status.toUpperCase()}
+                          </Badge>
+                        </td>
+                        <td data-label="Assigned IP" className="px-4 py-3 font-mono text-sm text-[hsl(var(--foreground))]">
+                          {r.assignedIp ?? '—'}
+                        </td>
+                        <td data-label="Requested" className="px-4 py-3 text-xs text-[hsl(var(--muted-foreground))]">
+                          {fmtDate(r.requested_at as any)}
+                        </td>
+                        <td data-label="Action" className="px-4 py-3 text-right">
+                          {r.status === 'pending' ? (
+                            <button
+                              onClick={() => setAssignReq(r)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[hsl(var(--ring))] bg-[hsl(var(--accent))] px-2.5 py-1.5 text-xs text-[hsl(var(--primary))] hover:bg-[hsl(var(--accent))]"
+                            >
+                              <UserCheck className="h-3.5 w-3.5" /> Review
+                            </button>
+                          ) : (
+                            <span className="text-xs text-[hsl(var(--muted-foreground))]">
+                              {fmtDate(r.resolved_at as any)}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
       </RecordWorkspace>
 
       {/* Modals / Drawers */}
-      {showAddModal && <AddIpModal onClose={() => setShowAddModal(false)} />}
-      {assignReq    && <AssignDrawer request={assignReq} freeIps={freeIps} onClose={() => setAssignReq(null)} />}
-      {revokeEntry  && <RevokeModal  entry={revokeEntry}                   onClose={() => setRevokeEntry(null)} />}
-      {deleteEntry  && <DeleteIpModal entry={deleteEntry}                  onClose={() => setDeleteEntry(null)} />}
+      {showAddModal       && <AddIpModal        onClose={() => setShowAddModal(false)} />}
+      {assignReq          && <AssignDrawer      request={assignReq} freeIps={freeIps} onClose={() => setAssignReq(null)} />}
+      {directAssignEntry  && <DirectAssignDrawer entry={directAssignEntry}             onClose={() => setDirectAssignEntry(null)} />}
+      {replaceEntry       && <ReplaceDrawer     entry={replaceEntry} freeIps={freeIps} onClose={() => setReplaceEntry(null)} />}
+      {revokeEntry        && <RevokeModal        entry={revokeEntry}                   onClose={() => setRevokeEntry(null)} />}
+      {deleteEntry        && <DeleteIpModal      entry={deleteEntry}                   onClose={() => setDeleteEntry(null)} />}
     </div>
   )
 }

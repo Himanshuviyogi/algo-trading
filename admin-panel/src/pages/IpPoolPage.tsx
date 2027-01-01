@@ -222,8 +222,13 @@ async function fetchUsers(): Promise<UserEntry[]> {
   return entries
 }
 
-// ── Proxy URL parser ──────────────────────────────────────────────────────────
+// IPv6-safe: pool rows written before this fix may carry bracketed hosts/IPs
+// ("[2a0:…]"). Strip brackets whenever copying pool values onto a user doc —
+// the price server adds brackets itself only when building proxy URLs.
+const stripIpBrackets = (s?: string | null) =>
+  (s ?? '').toString().trim().replace(/^\[/, '').replace(/\]$/, '') || null
 
+// ── Proxy URL parser ──────────────────────────────────────────────────────────
 function parseProxyUrl(raw: string): {
   protocol: string; username: string; password: string
   host: string; port: number; egressIp: string
@@ -233,7 +238,10 @@ function parseProxyUrl(raw: string): {
     const protocol = url.protocol.replace(':', '')
     const username = decodeURIComponent(url.username)
     const password = decodeURIComponent(url.password)
-    const host     = url.hostname
+    // WHATWG URLs serialize IPv6 hosts WITH brackets ("[2a0:…]"). Strip them —
+    // proxy_host and ip are stored bracket-free; the price server brackets
+    // IPv6 hosts itself when building proxy agent URLs.
+    const host     = url.hostname.replace(/^\[/, '').replace(/\]$/, '')
     const port     = parseInt(url.port, 10)
     if (!host || !port || !username || !password) return null
     return { protocol, username, password, host, port, egressIp: host }
@@ -264,7 +272,10 @@ function AddIpModal({ onClose }: { onClose: () => void }) {
       if (!parsed) throw new Error('Invalid proxy URL — expected: http://user:pass@host:port')
 
       const { protocol, username, password, host, port } = parsed
-      const finalIp = egressIp.trim() || autoIp
+      // Bracket-free forms everywhere — IPv6 literals must not carry "[ ]"
+      // into Firestore: the price server adds brackets only where URLs need them.
+      const stripBrackets = (s: string) => s.trim().replace(/^\[/, '').replace(/\]$/, '')
+      const finalIp = stripBrackets(egressIp) || autoIp
 
       if (!finalIp) throw new Error('Enter the Egress IP — it is the IPv6 address shown on TrueIP portal')
       if (!isValidIp(finalIp)) throw new Error(`Invalid egress IP: ${finalIp}`)
@@ -441,14 +452,14 @@ function AssignDrawer({
       })
 
       batch.update(doc(db, 'users', request.user_id), {
-        assigned_ip:      ipEntry.ip,
+        assigned_ip:      stripIpBrackets(ipEntry.ip),
         assigned_ip_id:   selectedIpId,
-        proxy_host:       ipEntry.proxy_host     ?? null,
+        proxy_host:       stripIpBrackets(ipEntry.proxy_host),
         proxy_port:       ipEntry.proxy_port     ?? null,
         proxy_username:   ipEntry.proxy_username ?? null,
         proxy_password:   ipEntry.proxy_password ?? null,
         proxy_protocol:   ipEntry.proxy_protocol ?? 'http',
-        proxy_ip:         ipEntry.ip,
+        proxy_ip:         stripIpBrackets(ipEntry.ip),
       })
 
       await batch.commit()
@@ -623,14 +634,14 @@ function ReplaceDrawer({
 
       // 3. Update user doc with new proxy credentials
       batch.update(doc(db, 'users', entry.assigned_to), {
-        assigned_ip:    newIp.ip,
+        assigned_ip:    stripIpBrackets(newIp.ip),
         assigned_ip_id: selectedIpId,
-        proxy_host:     newIp.proxy_host     ?? null,
+        proxy_host:     stripIpBrackets(newIp.proxy_host),
         proxy_port:     newIp.proxy_port     ?? null,
         proxy_username: newIp.proxy_username ?? null,
         proxy_password: newIp.proxy_password ?? null,
         proxy_protocol: newIp.proxy_protocol ?? 'http',
-        proxy_ip:       newIp.ip,
+        proxy_ip:       stripIpBrackets(newIp.ip),
       })
 
       await batch.commit()
